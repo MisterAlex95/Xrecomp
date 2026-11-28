@@ -880,6 +880,14 @@ static void *d3d_watch(void *unused)
         if (!D3D_GIVEN && !s_device) {
             if (!(++tries % 250u))              /* every 250 ms until found */
                 (void)recomp_d3d_locate();
+            /* Said once: without the device there is no fence event, no GPU
+             * semaphore and no RunPushBuffer service, and a title whose D3D
+             * waits on one of them stops after its first frames. */
+            if (tries == 10000u)
+                fprintf(stderr, "[D3D] no D3D device found after 10 s (%s %u%s): no fence event, no GPU semaphore, "
+                        "no RunPushBuffer service; RECOMP_D3D_DEVICE_PTR says where it is\n",
+                        s_lib[0] ? s_lib : "library", s_build,
+                        s_layout ? "" : ", not in the layout table");
             usleep(1000);
             continue;
         }

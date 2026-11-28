@@ -7989,7 +7989,13 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                 s_swm_serviced++;
                 return;
             }
-            s_swm_ignored[param & 0x1Fu]++;
+            /* The first few unserviced ones with their payload: a title on an
+             * XDK build whose numbering the service does not know (Crash
+             * Bandicoot's D3D8 4361 sent one type 2, then stopped flipping)
+             * tells what it asked for. */
+            if (s_swm_ignored[param & 0x1Fu]++ < 4u)
+                fprintf(stderr, "[GPU] software method %u not serviced, payload 0x%07X\n",
+                        param & 0x1Fu, param >> 5);
         }
         if (!nv2a_pb_exec_flip_pacing()) {
             if (!imm_vertex_method(method, param))
