@@ -7675,6 +7675,18 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             *(volatile uint32_t *)(mem + va) = param;
             return;
         }
+        /* No target yet: kept for the hand-over, which may never come (no
+         * D3D device found, XBA-349). The first few are said, with the
+         * offset the title set, so a black screen tells whether D3D waited
+         * on one of them. */
+        {
+            static int shown;
+            if (shown < 4) {
+                shown++;
+                fprintf(stderr, "[GPU] semaphore release 0x%08X with no target (SET_SEMAPHORE_OFFSET 0x%08X): kept\n",
+                        param, s_reg[0x1D6C / 4]);
+            }
+        }
     }
     if (!s_exec_inited) {
         s_exec_inited = 1;
