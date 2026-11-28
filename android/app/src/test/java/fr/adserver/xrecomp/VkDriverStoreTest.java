@@ -239,10 +239,12 @@ public class VkDriverStoreTest {
         assertEquals(c.getString(R.string.VKD_ORIGIN_MANUAL), VkDriverStore.originText(c, r));
         // Its listed release is not offered again: the id its sha256 gives is installed.
         String fullSha = d.sha256;
+        // Another sha256 (the zip carries its build time, so the real one starts with "ab" one run in 256).
+        String otherSha = (fullSha.startsWith("ab") ? "cd" : "ab") + fullSha.substring(2);
         VkDriverIndex.Entry same = new VkDriverIndex.Entry("MrPurple666/purple-turnip", "T1", "", false, 1, "t.zip",
                                                            10, fullSha, "https://github.com/x");
         VkDriverIndex.Entry other = new VkDriverIndex.Entry("MrPurple666/purple-turnip", "T2", "", false, 1, "u.zip",
-                                                            10, "ab" + fullSha.substring(2), "https://github.com/y");
+                                                            10, otherSha, "https://github.com/y");
         VkDriverIndex.Listing l = new VkDriverIndex.Listing(Arrays.asList(same, other), Collections.emptyList());
         assertEquals(2, l.notInstalled(new VkDriverStore.Adapter(vk).installedSha256()).size());
         assertEquals(Collections.singletonList(other), VkDriverStore.toDownload(l, vk));

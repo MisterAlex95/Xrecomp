@@ -43,7 +43,8 @@ public class LauncherUpdateTest {
 
     private Application app;
     private VkDriverIndexTest.FakeHttp http;
-    private final List<File> installed = new ArrayList<>();
+    // Written by the launcher's worker thread.
+    private final List<File> installed = java.util.Collections.synchronizedList(new ArrayList<>());
 
     @Before
     public void setUp() throws Exception {
@@ -136,8 +137,11 @@ public class LauncherUpdateTest {
         TestSupport.screenshot(a.getWindow().getDecorView(), "ui-update-modal");
         // Install now: downloaded, then handed to the installer.
         key(a, KeyEvent.KEYCODE_BUTTON_A);
-        for (int i = 0; i < 50 && installed.isEmpty(); i++)
-            idle(100);
+        // The download runs on a real thread: wait in real time (idle() only moves Robolectric's clock), up to 20 s.
+        for (int i = 0; i < 2000 && installed.isEmpty(); i++) {
+            Thread.sleep(10);
+            idle(10);
+        }
         assertEquals(1, installed.size());
         idle(500);
         assertEquals(app.getString(R.string.UPD_HANDED, "0.13.0"), a.noteForTest());
