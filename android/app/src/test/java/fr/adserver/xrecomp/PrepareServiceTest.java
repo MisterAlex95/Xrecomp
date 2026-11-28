@@ -178,6 +178,10 @@ public class PrepareServiceTest {
         PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(app, TID));
         assertEquals(PrepareProtocol.FAILED, s.state);
         assertEquals(PrepareRunner.NO_TOOLS, s.code);
+        String log = new String(java.nio.file.Files.readAllBytes(PrepareService.logFile(app, TID).toPath()),
+                                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(log, log.contains("Toolchain$MissingAssetException: no toolkit.zip in this APK"));
+        assertTrue(log, log.contains("\tat "));
     }
 
     @Test

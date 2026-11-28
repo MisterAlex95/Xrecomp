@@ -438,6 +438,8 @@ public class PrepareService extends Service {
                 end = runner.run();
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "prepare: failed before tools.prepare ran", e);
+            // Its stack trace in prepare.log, the attachment of « Send report » and the automatic report (XRECOMP-6).
+            runner.logLine("=== failed before tools.prepare ran:\n" + Log.getStackTraceString(e).trim());
             String code = e instanceof Toolchain.MissingAssetException ? PrepareRunner.NO_TOOLS
                           : e instanceof Toolchain.HashMismatchException ? PrepareRunner.ASSET_HASH
                           : PrepareRunner.INSTALL_FAILED;
