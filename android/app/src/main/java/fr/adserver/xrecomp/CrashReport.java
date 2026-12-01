@@ -597,7 +597,8 @@ final class CrashReport {
         r.value = found ? m.group(2).replaceFirst("^[,\\s]+", "").trim() : "";
         game(r, key, title);
         r.tags.put("end", reason);
-        String frame = topFrame(r.log);
+        Matcher pid = Pattern.compile("(?m)^# game process (\\d+) ended").matcher(text);
+        String frame = topFrame(r.log, pid.find() ? pid.group(1) : null);
         r.message = frame.isEmpty() ? "" : "top frame: " + frame;
         r.fingerprint.addAll(Arrays.asList("game", r.tags.get("console"), key == null ? "" : key, reason, frame));
         r.logName = LogProvider.LAST_GAME_LOG;
@@ -619,16 +620,62 @@ final class CrashReport {
         return r;
     }
 
-    /** The first native frame of the crash's backtrace (« #00 pc … lib (symbol+off) »), its addresses dropped. */
+    /**
+     * The first native frame of the crash's backtrace (« #00 pc … lib (symbol+off) »), its addresses dropped. The
+     * crash buffer can hold several crashes (an earlier run, the shader warm-up process): the backtrace of pid (the
+     * game process the header names) when the buffer has it, else the newest one. A first frame without a library
+     * (« <unknown> »: a call through a NULL or stray pointer, XRECOMP-10) names its first symbolised caller too:
+     * « <unknown> called from libmain.so Vulkan::QueryPool::add_pool() ».
+     */
     static String topFrame(byte[] log) {
+        return topFrame(log, null);
+    }
+
+    static String topFrame(byte[] log, String pid) {
         if (log == null)
             return "";
-        Matcher m = Pattern.compile("#00 pc [0-9a-fA-F]+\\s+(\\S+)(?:\\s+\\(([^)+]+))?").matcher(
-                new String(log, StandardCharsets.UTF_8));
+        String text = new String(log, StandardCharsets.UTF_8);
+        // Each tombstone starts with « pid: N, tid: … »; frames before the first one belong to no known process.
+        Matcher t = Pattern.compile("(?m)\\bpid: (\\d+), tid: ").matcher(text);
+        int start = -1, mine = -1;
+        while (t.find()) {
+            int end = text.indexOf("#00 pc ", t.end());
+            if (end < 0)
+                continue;
+            int next = nextTombstone(text, t.end());
+            if (next >= 0 && end > next)
+                continue;   // this tombstone has no backtrace of its own
+            start = t.start();
+            if (pid != null && pid.equals(t.group(1)))
+                mine = t.start();
+        }
+        int from = mine >= 0 ? mine : Math.max(start, 0);
+        int to = nextTombstone(text, from + 1);
+        String block = text.substring(from, to < 0 ? text.length() : to);
+        Matcher m = Pattern.compile("#(\\d\\d) pc [0-9a-fA-F]+\\s+(\\S+)(?:\\s+\\(((?!BuildId)[^\\n]*?)\\+\\d+\\))?")
+                           .matcher(block);
         if (!m.find())
             return "";
-        String lib = m.group(1).replaceAll(".*/", "");
-        return m.group(2) == null ? lib : lib + " " + m.group(2);
+        String first = frameName(m);
+        if (!first.startsWith("<unknown>") && !first.startsWith("["))
+            return first;
+        while (m.find()) {
+            if ("00".equals(m.group(1)))
+                break;   // another backtrace
+            if (m.group(3) != null)
+                return first + " called from " + frameName(m);
+        }
+        return first;
+    }
+
+    private static int nextTombstone(String text, int from) {
+        Matcher n = Pattern.compile("(?m)\\bpid: \\d+, tid: ").matcher(text);
+        return n.find(from) ? n.start() : -1;
+    }
+
+    private static String frameName(Matcher m) {
+        String lib = m.group(2).replaceAll(".*/", "");
+        return m.group(3) == null ? lib : lib + " " + m.group(3);
     }
 
     /** Every item's release (« xrecomp@<version> ») and environment (a debug or a release build). */
@@ -650,7 +697,23 @@ final class CrashReport {
         r.tags.put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         r.tags.put("android", String.valueOf(android.os.Build.VERSION.SDK_INT));
         r.tags.put("abi", android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "");
+        // XRECOMP-10: which Vulkan the GPU has (paraLLEl-RDP takes another path below 1.2) and the SoC.
+        r.tags.put("vulkan", vulkanVersion(c));
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            r.tags.put("soc", android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL);
         return r;
+    }
+
+    /** The highest Vulkan the system says the GPU supports (« 1.1 »), « none », or « ? » when unknown. */
+    static String vulkanVersion(Context c) {
+        android.content.pm.PackageManager pm = c.getPackageManager();
+        if (pm == null)
+            return "?";
+        for (int minor = 4; minor >= 0; minor--)
+            if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
+                                    (1 << 22) | (minor << 12)))
+                return "1." + minor;
+        return "none";
     }
 
     private static void game(CrashReport r, String key, String title) {

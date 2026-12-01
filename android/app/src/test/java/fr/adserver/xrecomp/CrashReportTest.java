@@ -230,6 +230,8 @@ public class CrashReportTest {
         assertEquals(Arrays.asList("game", "n64", "n64-NSME-12345678", "native crash", "libtitle.so func_00012a40"),
                      r.fingerprint);
         assertEquals(LogProvider.LAST_GAME_LOG, r.logName);
+        // XRECOMP-10: the GPU's Vulkan version rides along (Robolectric declares none).
+        assertNotNull(r.tags.get("vulkan"));
         // No record of the end: still a report, said so.
         File none = tmp.newFile("none.log");
         TestSupport.write(none, "# XRecomp: the game's last run\n# no record of how the game's process ended\n");
@@ -237,6 +239,40 @@ public class CrashReportTest {
         assertEquals("Game: unknown end", n.type);
         assertEquals("unknown", n.tags.get("console"));
         assertEquals("", n.message);
+    }
+
+    /**
+     * XRECOMP-10: a call through NULL (« #00 pc 0 <unknown> ») names its first symbolised caller, and of several
+     * crashes in the buffer the game process's one (else the newest) is read.
+     */
+    @Test
+    public void topFrameOfANullCall() {
+        String lib = "/data/app/~~a==/fr.adserver.xrecomp.shell-2/lib/arm64/libmain.so";
+        String warmup = "F DEBUG   : pid: 100, tid: 101, name: ShaderWarmup  >>> fr.adserver.xrecomp.shell:warmup <<<\n"
+                        + "F DEBUG   : backtrace:\n"
+                        + "F DEBUG   :       #00 pc 0000000000001000  /apex/libc.so (abort+8) (BuildId: 9)\n";
+        String game = "F DEBUG   : pid: 200, tid: 201, name: SDLThread  >>> fr.adserver.xrecomp.shell <<<\n"
+                      + "F DEBUG   : backtrace:\n"
+                      + "F DEBUG   :       #00 pc 0000000000000000  <unknown>\n"
+                      + "F DEBUG   :       #01 pc 00000000006d05ac  " + lib + " (BuildId: 2)\n"
+                      + "F DEBUG   :       #02 pc 00000000006d05ac  " + lib
+                      + " (Vulkan::QueryPool::add_pool()+328) (BuildId: 2)\n";
+        String other = "F DEBUG   : pid: 300, tid: 301, name: SDLThread  >>> fr.adserver.xrecomp.shell <<<\n"
+                       + "F DEBUG   : backtrace:\n"
+                       + "F DEBUG   :       #00 pc 0000000000002000  /apex/libc.so (memcpy+4) (BuildId: 9)\n";
+        byte[] log = (warmup + game + other).getBytes(StandardCharsets.UTF_8);
+        assertEquals("<unknown> called from libmain.so Vulkan::QueryPool::add_pool()", CrashReport.topFrame(log, "200"));
+        // The game's own tombstone missing: the newest crash.
+        assertEquals("libc.so memcpy", CrashReport.topFrame(log, "999"));
+        assertEquals("libc.so memcpy", CrashReport.topFrame(log));
+        // No symbolised caller: the bare frame, as before.
+        byte[] bare = "#00 pc 0000000000000000  <unknown>\n".getBytes(StandardCharsets.UTF_8);
+        assertEquals("<unknown>", CrashReport.topFrame(bare));
+        // A symbol with its own parentheses is kept whole.
+        byte[] sym = ("#00 pc 00000000006b634c  " + lib + " (Vulkan::Device::PerFrame::PerFrame(Vulkan::Device*, "
+                      + "unsigned int)+128) (BuildId: 2)\n").getBytes(StandardCharsets.UTF_8);
+        assertEquals("libmain.so Vulkan::Device::PerFrame::PerFrame(Vulkan::Device*, unsigned int)",
+                     CrashReport.topFrame(sym));
     }
 
     @Test

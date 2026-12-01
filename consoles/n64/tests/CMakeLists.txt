@@ -116,6 +116,12 @@ if(TARGET n64_rdp AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/n64_rdp.c)
         add_test(NAME n64_rdp_vulkan_bad_driver COMMAND n64_rdp_test)
         set_tests_properties(n64_rdp_vulkan_bad_driver PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800
                              ENVIRONMENT "RECOMP_N64_RDP=vulkan;RECOMP_VK_DRIVER_DIR=${CMAKE_CURRENT_BINARY_DIR}/vk_drivers/none/;RECOMP_VK_DRIVER_LIB=vulkan.none.so")
+        # A Vulkan 1.1 device as Android's loader shows it (XRECOMP-10: every N64 start crashed in
+        # Vulkan::QueryPool::add_pool on a Retroid Pocket Classic): PARALLEL_RDP_TEST_VK11 takes paraLLEl-RDP's 1.1
+        # path and drops the entry points such a device lacks (third_party/parallel-rdp/README.md).
+        add_test(NAME n64_rdp_vulkan_vk11 COMMAND n64_rdp_test)
+        set_tests_properties(n64_rdp_vulkan_vk11 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800
+                             ENVIRONMENT "RECOMP_N64_RDP=vulkan;PARALLEL_RDP_TEST_VK11=1")
         # The pipeline cache (n64_vk_cache.h): the first device writes pipelines-<uuid>.bin, every later one (a device
         # per test case) starts from it ("pipeline cache loaded" in the log); the tests must pass the same.
         add_test(NAME n64_rdp_vulkan_cache COMMAND n64_rdp_test)

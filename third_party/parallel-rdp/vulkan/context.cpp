@@ -29,6 +29,7 @@
 #include <mutex>
 #include <algorithm>
 #include <string.h>
+#include <stdlib.h>
 
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -940,6 +941,10 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface,
 	vkGetPhysicalDeviceProperties(gpu, &gpu_props);
 	// We can use core device functionality if enabled VkInstance apiVersion and physical device supports it.
 	ext.device_api_core_version = std::min(ext.instance_api_core_version, gpu_props.apiVersion);
+	// xboxrecomp-android patch (third_party/parallel-rdp/README.md): PARALLEL_RDP_TEST_VK11=1 takes the Vulkan 1.1
+	// path (extensions instead of 1.2 core) on a newer device, as a Vulkan 1.1 driver would (n64_rdp_vulkan_vk11).
+	if (const char *vk11 = getenv("PARALLEL_RDP_TEST_VK11"); vk11 && *vk11 && *vk11 != '0')
+		ext.device_api_core_version = std::min(ext.device_api_core_version, uint32_t(VK_API_VERSION_1_1));
 
 	LOGI("Using Vulkan GPU: %s\n", gpu_props.deviceName);
 
@@ -1295,8 +1300,14 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface,
 	}
 	else
 	{
+		// xboxrecomp-android patch (third_party/parallel-rdp/README.md): enable the extension whose feature is read.
+		// Upstream only chained the feature struct: on a Vulkan 1.1 device hostQueryReset came back true while
+		// vkResetQueryPoolEXT stayed NULL, and QueryPool::add_pool called address 0 (Retroid Pocket Classic).
 		if (has_extension(VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME))
+		{
 			ADD_CHAIN(ext.host_query_reset_features, HOST_QUERY_RESET_FEATURES);
+			enabled_extensions.push_back(VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME);
+		}
 
 		if (has_extension(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME))
 		{
@@ -1725,6 +1736,71 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface,
 #endif
 
 	volkLoadDeviceTable(&device_table, device);
+
+	// xboxrecomp-android patch (third_party/parallel-rdp/README.md): with PARALLEL_RDP_TEST_VK11, closer to the
+	// device table a Vulkan 1.1 device gets from Android's loader: no Vulkan 1.2 / 1.3 core entry point (volk.h's
+	// VK_VERSION_1_2 and VK_VERSION_1_3 blocks), and no vkResetQueryPoolEXT unless its extension is enabled. Desktop
+	// loaders return those anyway, so the XRECOMP-10 crash did not show off Android.
+	if (ext.device_api_core_version < VK_API_VERSION_1_2)
+	{
+		if (const char *vk11 = getenv("PARALLEL_RDP_TEST_VK11"); vk11 && *vk11 && *vk11 != '0')
+		{
+			device_table.vkCmdBeginRenderPass2 = nullptr;
+			device_table.vkCmdDrawIndexedIndirectCount = nullptr;
+			device_table.vkCmdDrawIndirectCount = nullptr;
+			device_table.vkCmdEndRenderPass2 = nullptr;
+			device_table.vkCmdNextSubpass2 = nullptr;
+			device_table.vkCreateRenderPass2 = nullptr;
+			device_table.vkGetBufferDeviceAddress = nullptr;
+			device_table.vkGetBufferOpaqueCaptureAddress = nullptr;
+			device_table.vkGetDeviceMemoryOpaqueCaptureAddress = nullptr;
+			device_table.vkGetSemaphoreCounterValue = nullptr;
+			device_table.vkResetQueryPool = nullptr;
+			device_table.vkSignalSemaphore = nullptr;
+			device_table.vkWaitSemaphores = nullptr;
+			device_table.vkCmdBeginRendering = nullptr;
+			device_table.vkCmdBindVertexBuffers2 = nullptr;
+			device_table.vkCmdBlitImage2 = nullptr;
+			device_table.vkCmdCopyBuffer2 = nullptr;
+			device_table.vkCmdCopyBufferToImage2 = nullptr;
+			device_table.vkCmdCopyImage2 = nullptr;
+			device_table.vkCmdCopyImageToBuffer2 = nullptr;
+			device_table.vkCmdEndRendering = nullptr;
+			device_table.vkCmdPipelineBarrier2 = nullptr;
+			device_table.vkCmdResetEvent2 = nullptr;
+			device_table.vkCmdResolveImage2 = nullptr;
+			device_table.vkCmdSetCullMode = nullptr;
+			device_table.vkCmdSetDepthBiasEnable = nullptr;
+			device_table.vkCmdSetDepthBoundsTestEnable = nullptr;
+			device_table.vkCmdSetDepthCompareOp = nullptr;
+			device_table.vkCmdSetDepthTestEnable = nullptr;
+			device_table.vkCmdSetDepthWriteEnable = nullptr;
+			device_table.vkCmdSetEvent2 = nullptr;
+			device_table.vkCmdSetFrontFace = nullptr;
+			device_table.vkCmdSetPrimitiveRestartEnable = nullptr;
+			device_table.vkCmdSetPrimitiveTopology = nullptr;
+			device_table.vkCmdSetRasterizerDiscardEnable = nullptr;
+			device_table.vkCmdSetScissorWithCount = nullptr;
+			device_table.vkCmdSetStencilOp = nullptr;
+			device_table.vkCmdSetStencilTestEnable = nullptr;
+			device_table.vkCmdSetViewportWithCount = nullptr;
+			device_table.vkCmdWaitEvents2 = nullptr;
+			device_table.vkCmdWriteTimestamp2 = nullptr;
+			device_table.vkCreatePrivateDataSlot = nullptr;
+			device_table.vkDestroyPrivateDataSlot = nullptr;
+			device_table.vkGetDeviceBufferMemoryRequirements = nullptr;
+			device_table.vkGetDeviceImageMemoryRequirements = nullptr;
+			device_table.vkGetDeviceImageSparseMemoryRequirements = nullptr;
+			device_table.vkGetPrivateData = nullptr;
+			device_table.vkQueueSubmit2 = nullptr;
+			device_table.vkSetPrivateData = nullptr;
+			bool reset_ext = false;
+			for (auto *e : enabled_device_extensions)
+				reset_ext = reset_ext || strcmp(e, VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME) == 0;
+			if (!reset_ext)
+				device_table.vkResetQueryPoolEXT = nullptr;
+		}
+	}
 
 	if (!device_table.vkCreateRenderPass2)
 		device_table.vkCreateRenderPass2 = device_table.vkCreateRenderPass2KHR;
