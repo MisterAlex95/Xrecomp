@@ -321,8 +321,11 @@ QueryPool::QueryPool(Device *device_)
 	: device(device_)
 	, table(device_->get_device_table())
 {
+	// xboxrecomp-android patch (third_party/parallel-rdp/README.md): timestamps also need the reset entry point
+	// loaded; a driver reporting hostQueryReset without it must not make add_pool call NULL.
 	supports_timestamp = device->get_gpu_properties().limits.timestampComputeAndGraphics &&
-	                     device->get_device_features().vk12_features.hostQueryReset;
+	                     device->get_device_features().vk12_features.hostQueryReset &&
+	                     table.vkResetQueryPool && table.vkCreateQueryPool;
 
 	// Ignore timestampValidBits and friends for now.
 	if (supports_timestamp)

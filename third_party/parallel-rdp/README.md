@@ -115,6 +115,18 @@ The upscaled renderer's memory (XBA-185 at 8x; upstream: about 4.1 GB at 8x, the
 - `vulkan/device.cpp`: `create_buffer` clears a zero-initialized device buffer of 16 MB or more with a GPU fill even
   when its memory is host-visible (every memory type on Turnip), instead of a CPU memset of write-combined memory.
 
+Host query reset on a Vulkan 1.1 device (XRECOMP-10: every N64 start crashed on a Retroid Pocket Classic, the
+call at address 0 in `QueryPool::add_pool`):
+
+- `vulkan/context.cpp`: below Vulkan 1.2, `VK_EXT_host_query_reset` is enabled when its feature struct is chained.
+  Upstream only read the feature, so `hostQueryReset` was true while `vkResetQueryPoolEXT` (hence
+  `vkResetQueryPool`) stayed NULL.
+- `vulkan/query_pool.cpp`: `QueryPool` turns timestamps on only when `vkResetQueryPool` and `vkCreateQueryPool`
+  are loaded.
+- `vulkan/context.cpp`: `PARALLEL_RDP_TEST_VK11=1` (test hook, `n64_rdp_vulkan_vk11`) takes the 1.1 path on a newer
+  device and, as Android's loader does for such a device, leaves out the 1.2 core `vkResetQueryPool` and the entry
+  points of extensions not enabled (desktop loaders return them anyway: the crash only showed on Android).
+
 The pipeline cache is unchanged Granite: `Device::init_pipeline_cache(data, size)`, `get_pipeline_cache_size` and
 `get_pipeline_cache_data`, called by the N64 runtime (`n64_vk_cache.h`), as this tree has no filesystem for Granite's
 own `cache://pipeline_cache.bin`.
