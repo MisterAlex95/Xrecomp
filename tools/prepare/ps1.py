@@ -139,7 +139,8 @@ def exe_key(data):
 
 
 def read_source(path):
-    """(key, boot name, EXE bytes) of a disc image or a PS-X EXE. ValueError with why when it is not one."""
+    """(key, boot name, EXE bytes) of a disc image or a PS-X EXE. ValueError with why when it is not one (a
+    PlayStation 2 disc: ps1_tools.exe.Ps2Disc)."""
     with open(path, "rb") as f:
         head = f.read(8)
         if is_exe(head):
@@ -324,7 +325,10 @@ class Run(gba.Run):
         except PermissionError as e:
             raise cc.StepError("NO_DISC", "%s: %s" % (self.source, e.strerror or e))
         except (OSError, ValueError) as e:
-            raise cc.StepError("BAD_DISC", "%s: %s" % (self.source, getattr(e, "strerror", None) or e))
+            # A PlayStation 2 disc is a good disc of a console no pack is made for: its own code, so that the app
+            # says so and sends no report (XRECOMP-11).
+            code = "UNSUPPORTED_DISC" if isinstance(e, _ps1_tools_exe().Ps2Disc) else "BAD_DISC"
+            raise cc.StepError(code, "%s: %s" % (self.source, getattr(e, "strerror", None) or e))
         self.name = "%s-%s" % (CONSOLE, self.key)
         self.rom_sha = hashlib.sha256(exe).hexdigest()       # the source identity (the boot EXE's)
         base = os.path.basename(self.source)

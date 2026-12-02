@@ -184,6 +184,20 @@ public class PrepareServiceTest {
         assertTrue(log, log.contains("\tat "));
     }
 
+    /** XRECOMP-11: a PlayStation 2 disc found while reading a document (Ps1Disc) ends with its own code. */
+    @Test
+    public void aPlayStation2DiscIsAnUnsupportedDisc() throws Exception {
+        PrepareService.environmentOverride = (c, gameDir, titleId, runner) -> {
+            throw new Ps1Disc.Ps2Exception();
+        };
+        start();
+        waitWorker();
+        PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(app, TID));
+        assertEquals(PrepareProtocol.FAILED, s.state);
+        assertEquals(PrepareRunner.UNSUPPORTED_DISC, s.code);
+        assertTrue(s.msg, s.msg.contains("PlayStation 2"));
+    }
+
     @Test
     public void cancelWithNothingRunningFixesAStaleStatus() throws Exception {
         PrepareProtocol.Status s = new PrepareProtocol.Status();

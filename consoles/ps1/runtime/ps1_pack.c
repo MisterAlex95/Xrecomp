@@ -285,10 +285,27 @@ int ps1_pack_disc_boot_sha256(const char *disc, char hex[65], char *boot, size_t
     return 0;
 }
 
+/* SYSTEM.CNF has a `word \s* =` (case-insensitive). */
+static int cnf_has_key(const char *cnf, const char *word)
+{
+    size_t n = strlen(word);
+    for (const char *p = cnf; *p; p++) {
+        if (strncasecmp(p, word, n))
+            continue;
+        const char *q = p + n;
+        while (*q && isspace((unsigned char)*q))
+            q++;
+        if (*q == '=')
+            return 1;
+    }
+    return 0;
+}
+
 int ps1_pack_disc_boot_exe(const char *disc, uint8_t **exe_out, size_t *exe_n, char *boot, size_t boot_n, char *why,
                            size_t why_n)
 {
     char err[256] = "", path[512] = "PSX.EXE";
+    int ps2 = 0;
     iso_rd r;
     uint32_t ext, len;
     uint8_t pvd[2048];
@@ -315,11 +332,17 @@ int ps1_pack_disc_boot_exe(const char *disc, uint8_t **exe_out, size_t *exe_n, c
             for (uint32_t i = 0; i < len; i++)
                 if (!text[i])
                     text[i] = ' '; /* latin-1 text: a NUL does not end it */
+            /* A PlayStation 2 disc (exe.py is_ps2_cnf): BOOT2 and no BOOT line. */
+            ps2 = cnf_has_key(text, "BOOT2") && !cnf_has_key(text, "BOOT");
             if (cnf_boot(text, path, sizeof path) != 0)
                 snprintf(path, sizeof path, "PSX.EXE");
         }
         free(text);
         free(cnf);
+    }
+    if (ps2) {
+        snprintf(why, why_n, "a PlayStation 2 disc (SYSTEM.CNF boots with BOOT2), not a PlayStation one");
+        goto out;
     }
     if (iso_find(&r, pvd, path, &ext, &len) != 0) {
         snprintf(why, why_n, "the boot EXE %s is not on the disc", path);

@@ -34,6 +34,8 @@
     <string name="LIB_NO_FOLDER">Choose your library folders: the folders where your disc images, game folders and game files are (one per console, say).</string>
     <string name="LIB_EMPTY">No game found in the library folders yet.</string>
     <string name="LIB_OTHERS">Other files (%1$d): %2$s</string>
+    <string name="LIB_PS2">PlayStation 2 discs, which XRecomp does not run (%1$d): %2$s</string>
+    <string name="PREPARE_HINT_PS2_DISC">This is a PlayStation 2 disc. XRecomp runs PlayStation (PS1) games, not PlayStation 2 ones: nothing is wrong with the file.</string>
     <string name="LIB_REGION_NA">North America</string>
     <string name="LIB_REGION_JP">Japan</string>
     <string name="LIB_REGION_WORLD">Rest of the world</string>

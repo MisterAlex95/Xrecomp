@@ -195,6 +195,7 @@ XBA_RESULT ok pack=/data/user/0/<app>/files/packs/12345678
 | `NO_XBE` | no `default.xbe` in the source |
 | `NO_ROM`, `BAD_ROM` | a GBA ROM that cannot be read, or is empty or over 32 MB ([GBA packs](#gba-packs-xba-157-xba-158)) |
 | `NO_DISC`, `BAD_DISC` | a PS1 disc that cannot be read, or whose boot EXE is missing or not one, or a `.chd` hunk the reader cannot decode ([PS1 packs](#ps1-packs-xba-168)) |
+| `UNSUPPORTED_DISC` | a PlayStation 2 disc: an ISO 9660 `PLAYSTATION` volume like a PS1 disc's, whose `SYSTEM.CNF` boots with `BOOT2` and has no `BOOT` line. Nothing failed: the app says what the disc is and sends no automatic report; the library lists it as a PlayStation 2 disc, not as a game |
 | `NO_ROM`, `BAD_ROM` (N64) | an N64 ROM that cannot be read, or is under 4 KB or over 64 MB ([N64 packs](#n64-packs-xba-174)) |
 | `BAD_XBE` | `xbe_parser` cannot read it |
 | `ANALYSE_FAILED`, `LIFT_FAILED` | a pipeline tool failed; details in `prepare.log` |

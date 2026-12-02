@@ -38,10 +38,11 @@ final class LibraryIndex {
      * Item statuses: only « ok » items are games; the rest is the « Other files » line. NOT_ROM: a file named like a
      * game of another console whose content gives no title key (not a game, or a CHD, not read yet). IGNORED: a lone
      * .bin that is no PlayStation disc (firmware, a dump: a name too common to call it a game); kept for the stat-only
-     * rescan, shown nowhere.
+     * rescan, shown nowhere. PS2: a PlayStation 2 disc (Console.isPs2Disc, XRECOMP-11): no game of the app's, named
+     * as such under the grid rather than among the « Other files ».
      */
     static final String OK = "ok", NOT_XISO = "not_xiso", NO_XBE = "no_xbe", BAD_XBE = "bad_xbe",
-            UNREADABLE = "unreadable", NOT_ROM = "not_rom", IGNORED = "ignored";
+            UNREADABLE = "unreadable", NOT_ROM = "not_rom", IGNORED = "ignored", PS2 = "ps2";
 
     String root = "";
     long scannedAt;
@@ -198,7 +199,17 @@ final class LibraryIndex {
     List<Item> others() {
         List<Item> l = new ArrayList<>();
         for (Item i : items) {
-            if (!i.ok() && !IGNORED.equals(i.status))
+            if (!i.ok() && !IGNORED.equals(i.status) && !PS2.equals(i.status))
+                l.add(i);
+        }
+        return l;
+    }
+
+    /** The PlayStation 2 discs found (XRECOMP-11): the app does not run them, and says so. */
+    List<Item> ps2Discs() {
+        List<Item> l = new ArrayList<>();
+        for (Item i : items) {
+            if (PS2.equals(i.status))
                 l.add(i);
         }
         return l;

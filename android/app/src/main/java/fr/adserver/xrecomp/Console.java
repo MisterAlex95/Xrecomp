@@ -226,7 +226,7 @@ enum Console {
             }
             Iso iso = Iso.open(r);
             if (iso != null && iso.playstation())
-                return PS1;
+                return iso.ps2() ? null : PS1;
             byte[] h = new byte[0xC0];
             r.seek(0);
             int hn = r.read(h);
@@ -289,6 +289,20 @@ enum Console {
         }
     }
 
+    /**
+     * A PlayStation 2 disc (XRECOMP-11): an ISO 9660 volume whose system ID is "PLAYSTATION", as a PS1 disc's, whose
+     * SYSTEM.CNF is a PS2 one ({@link #ps2Cnf}). {@link #identify} gives it no identity (the app runs no PS2 game);
+     * the library says what it is with this.
+     */
+    static boolean isPs2Disc(Source src) {
+        try {
+            Iso iso = Iso.open(new Rd(src));
+            return iso != null && iso.playstation() && iso.ps2();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** The PS1 title key of a disc only native code reads (a CHD), from a path or « fd:N »; null when none. */
     interface DiscKeyReader {
         String ps1Key(String nativePath);
@@ -341,7 +355,7 @@ enum Console {
                 return new Identity(GBA, k);
             Iso iso = Iso.open(r);
             if (iso != null && iso.playstation())
-                return new Identity(PS1, iso.ps1Key());
+                return iso.ps2() ? null : new Identity(PS1, iso.ps1Key());   // a PS2 disc: no game of the app's
             byte[] gc = gcHeader(r, h, hn);
             if (gc != null)
                 return new Identity(GC, gcKey(gc));
@@ -856,6 +870,12 @@ enum Console {
             return null;
         }
 
+        /** A PlayStation 2 disc: SYSTEM.CNF is a PS2 one ({@link #ps2Cnf}). */
+        boolean ps2() throws IOException {
+            String cnf = systemCnf();
+            return cnf != null && ps2Cnf(cnf);
+        }
+
         String ps1Key() throws IOException {
             String cnf = systemCnf();
             String serial = cnf == null ? null : ps1Serial(cnf);
@@ -871,6 +891,21 @@ enum Console {
         java.util.regex.Pattern.compile("BOOT[ \\t]*=[ \\t]*([^\\r\\n;]*)");
     private static final java.util.regex.Pattern SERIAL =
         java.util.regex.Pattern.compile("([A-Z]{4})[_-](\\d{3})\\.(\\d{2})");
+
+    private static final java.util.regex.Pattern CNF_BOOT =
+        java.util.regex.Pattern.compile("BOOT\\s*=", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern CNF_BOOT2 =
+        java.util.regex.Pattern.compile("BOOT2\\s*=", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * SYSTEM.CNF of a PlayStation 2 disc (XRECOMP-11): it names its program with BOOT2
+     * (« BOOT2 = cdrom0:\SLES_501.20;1 ») and has no BOOT line. A PS2 disc, CD or DVD, is a "PLAYSTATION" volume
+     * too, so only this tells it from a PS1 disc whose boot file is PSX.EXE. The same rule as recomp_pack.c ps2_cnf
+     * and ps1_tools/exe.py is_ps2_cnf.
+     */
+    static boolean ps2Cnf(String cnf) {
+        return cnf != null && CNF_BOOT2.matcher(cnf).find() && !CNF_BOOT.matcher(cnf).find();
+    }
 
     /** « BOOT = cdrom:\SLUS_005.94;1 » -> « SLUS-00594 »; null when the boot file is not serial-shaped. */
     static String ps1Serial(String cnf) {

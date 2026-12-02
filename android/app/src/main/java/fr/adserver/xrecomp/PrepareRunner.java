@@ -55,6 +55,11 @@ final class PrepareRunner {
     static final String KILLED = "KILLED", CANCELLED_CODE = "CANCELLED", SPAWN_FAILED = "SPAWN_FAILED",
             NO_RESULT = "NO_RESULT", PACK_INVALID = "PACK_INVALID", INSTALL_FAILED = "INSTALL_FAILED",
             NO_TOOLS = "NO_TOOLS", ASSET_HASH = "ASSET_HASH";
+    /**
+     * A disc of a console the app does not run (a PlayStation 2 disc among the PlayStation ones, XRECOMP-11): set by
+     * tools.prepare (ps1.py) and by the app (Ps1Disc). Nothing failed: the screen says so, and no report is sent.
+     */
+    static final String UNSUPPORTED_DISC = "UNSUPPORTED_DISC";
 
     private final File statusFile, logFile;
     private final CommandFactory factory;

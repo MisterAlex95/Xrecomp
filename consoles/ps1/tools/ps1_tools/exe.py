@@ -16,6 +16,17 @@ SECTOR = 2048
 SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
 
 
+class Ps2Disc(ValueError):
+    """The disc is a PlayStation 2 one (is_ps2_cnf): readable, and not a PS1 game."""
+
+
+def is_ps2_cnf(cnf):
+    """SYSTEM.CNF of a PlayStation 2 disc: it names its program with BOOT2 (BOOT2 = cdrom0:\\SLES_501.20;1) and has no
+    BOOT line. Such a disc is an ISO 9660 volume whose system ID is PLAYSTATION too, CD or DVD, so only this tells it
+    from a PS1 disc (the same rule as recomp_pack.c ps2_cnf, ps1_pack.c and the app's Console.ps2Cnf)."""
+    return bool(re.search(r"BOOT2\s*=", cnf, re.I)) and not re.search(r"BOOT\s*=", cnf, re.I)
+
+
 class Exe:
     """A PS-X EXE: text (code + data) loaded at text_addr, entry pc0, gp0, the stack, BSS."""
 
@@ -152,9 +163,11 @@ class Disc:
         return self.read(hit[0], hit[1])
 
     def boot_path(self):
-        """The EXE SYSTEM.CNF boots (BOOT = cdrom:\\X;1), else PSX.EXE."""
+        """The EXE SYSTEM.CNF boots (BOOT = cdrom:\\X;1), else PSX.EXE. Ps2Disc for a PlayStation 2 disc (BOOT2)."""
         if self.find("SYSTEM.CNF"):
             cnf = self.read_file("SYSTEM.CNF").decode("latin-1")
+            if is_ps2_cnf(cnf):
+                raise Ps2Disc("a PlayStation 2 disc (SYSTEM.CNF boots with BOOT2), not a PlayStation one")
             m = re.search(r"BOOT\s*=\s*(\S+)", cnf, re.I)
             if m:
                 p = m.group(1)

@@ -304,6 +304,10 @@ static void test_keys(void)
     make_disc("WIN32", "BOOT = cdrom:\\SLUS_005.94;1\r\n");
     write_file("pc.chd", file, chd_raw());
     CHECK(key_of("pc.chd", key, sizeof key) == -1, "pc.chd: %s", key);
+    /* XRECOMP-11: a PlayStation 2 disc (the same system ID, SYSTEM.CNF boots with BOOT2) is no PS1 game */
+    make_disc("PLAYSTATION", "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\n");
+    write_file("ps2.chd", file, chd_cdzl(0));
+    CHECK(key_of("ps2.chd", key, sizeof key) == -1, "ps2.chd: %s", key);
     make_disc("PLAYSTATION", "BOOT = cdrom:\\SLUS_005.94;1\r\n");
     write_file("badmap.chd", file, chd_cdzl(1));
     CHECK(key_of("badmap.chd", key, sizeof key) == -1, "badmap.chd: %s", key);
