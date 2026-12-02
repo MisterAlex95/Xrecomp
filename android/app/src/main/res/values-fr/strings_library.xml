@@ -32,6 +32,8 @@
     <string name="LIB_NO_FOLDER">Choisissez les dossiers de votre bibliothèque : ceux où sont vos images disque, dossiers et fichiers de jeu (un par console, par exemple).</string>
     <string name="LIB_EMPTY">Aucun jeu trouvé dans les dossiers de la bibliothèque pour l\'instant.</string>
     <string name="LIB_OTHERS">Autres fichiers (%1$d) : %2$s</string>
+    <string name="LIB_PS2">Disques PlayStation 2, que XRecomp ne lance pas (%1$d) : %2$s</string>
+    <string name="PREPARE_HINT_PS2_DISC">C\'est un disque PlayStation 2. XRecomp lance les jeux PlayStation (PS1), pas ceux de la PlayStation 2 : le fichier n\'a rien d\'anormal.</string>
     <string name="LIB_REGION_NA">Amérique du Nord</string>
     <string name="LIB_REGION_JP">Japon</string>
     <string name="LIB_REGION_WORLD">Reste du monde</string>

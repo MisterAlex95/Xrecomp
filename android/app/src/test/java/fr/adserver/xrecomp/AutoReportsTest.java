@@ -332,6 +332,19 @@ public class AutoReportsTest {
         log.delete();
     }
 
+    /** XRECOMP-11: a disc of another console (a PlayStation 2 one) is no failure of the app's: nothing is sent. */
+    @Test
+    public void anUnsupportedDiscIsNotReported() {
+        Telemetry.setAuto(c, true);
+        PrepareProtocol.Status s = new PrepareProtocol.Status();
+        s.state = PrepareProtocol.FAILED;
+        s.code = PrepareRunner.UNSUPPORTED_DISC;
+        s.msg = "Racer.cue: a PlayStation 2 disc (SYSTEM.CNF boots with BOOT2), not a PlayStation one";
+        s.updatedAt = now() + 1000;
+        assertFalse(AutoReports.prepareFailed(c, "ps1-PSX-AB5FB1F2", "Racer", s, null));
+        assertEquals(0, AutoReports.pending(c));
+    }
+
     @Test
     public void aQueuedOrDonePrepareIsNotAFailure() {
         Telemetry.setAuto(c, true);

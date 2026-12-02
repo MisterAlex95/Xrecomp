@@ -59,7 +59,7 @@ final class LibraryScanner {
      * The revision of the identification (Console.identify, the image peek, the native readers). Bump it when they
      * learn to read a file they gave up on: the next scan opens every failed item again.
      */
-    static final int IDENTIFY_REV = 2;
+    static final int IDENTIFY_REV = 3;
     /**
      * The identification of this build, stored in the index (LibraryIndex.identify): « r&lt;IDENTIFY_REV&gt; », plus
      * the app's install time in the app (scanLibrary), so an update re-reads the failures even when no one bumped
@@ -329,6 +329,11 @@ final class LibraryScanner {
                 return null;
             if (!p.ok() && (LibraryIndex.UNREADABLE.equals(p.status) || !r.index.identify.equals(prev.identify)))
                 return null;   // a failure: read again (UNREADABLE always, the others by a new identification)
+            // XRECOMP-11: a PlayStation disc without a serial (« PSX-<CRC32> ») may be a PlayStation 2 disc an older
+            // build took for one: a new identification reads it again (a PS1 disc gets the same key back).
+            if (p.ok() && p.console == Console.PS1 && p.key.startsWith("PSX-")
+                && !r.index.identify.equals(prev.identify))
+                return null;
             if (p.ok() && !p.otherConsole()) {
                 File x = xbeOf(p);
                 if (x == null || !x.isFile())
@@ -480,6 +485,8 @@ final class LibraryScanner {
             Console.Identity id = null;
             try (Opened o = t.open(n)) {
                 id = Console.identify(o.source());
+                if (id == null && Console.isPs2Disc(o.source()))
+                    i.status = LibraryIndex.PS2;   // XRECOMP-11: named as what it is
             } catch (IOException | RuntimeException e) {
                 warn("launcher: library: cannot read " + n.loc + ": " + e);
             }

@@ -201,6 +201,13 @@ public class Ps1DiscTest {
         } catch (IOException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("GONE.EXE"));
         }
+        try {   // XRECOMP-11: a PlayStation 2 disc says so, not « the boot EXE PSX.EXE is not on the disc »
+            Ps1Disc.extract(Console.source(disc(true, "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\nVMODE = PAL\r\n",
+                                                "SLES_123.45;1", false, exe(100))), out);
+            fail("a PlayStation 2 disc");
+        } catch (Ps1Disc.Ps2Exception e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("PlayStation 2"));
+        }
         try {
             Ps1Disc.extract(Console.source(new byte[100000]), out);
             fail("not a disc");

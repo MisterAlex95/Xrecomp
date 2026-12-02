@@ -187,6 +187,11 @@ static void test_disc_boot(const char *root, const char *homebrew)
     snprintf(iso, sizeof iso, "%s/gone.iso", root);
     make_iso(iso, "BOOT=cdrom:\\SLUS_005.94;1\n", "GAME.EXE;1", 0, exe, sizeof exe);
     CHECK(ps1_pack_disc_boot_sha256(iso, hex, boot, sizeof boot, why, sizeof why) == -1 && strstr(why, "SLUS_005.94"));
+    /* XRECOMP-11: a PlayStation 2 disc (SYSTEM.CNF boots with BOOT2) says so, not "PSX.EXE is not on the disc". */
+    snprintf(iso, sizeof iso, "%s/ps2.iso", root);
+    make_iso(iso, "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\n", "SLES_123.45;1", 0, exe, sizeof exe);
+    CHECK(ps1_pack_disc_boot_sha256(iso, hex, boot, sizeof boot, why, sizeof why) == -1);
+    CHECK(strstr(why, "PlayStation 2") && !strstr(why, "PSX.EXE"));
     /* Not an image at all. */
     snprintf(iso, sizeof iso, "%s/none.iso", root);
     CHECK(ps1_pack_disc_boot_sha256(iso, hex, NULL, 0, why, sizeof why) == -1);

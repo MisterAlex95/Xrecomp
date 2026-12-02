@@ -227,6 +227,8 @@ final class AutoReports {
         seen.add(id);   // one per title, the last PREPARE_SEEN titles
         write(f(c, "prepare-seen"), String.join("\n", seen.subList(Math.max(0, seen.size() - PREPARE_SEEN),
                                                                    seen.size())));
+        if (PrepareRunner.UNSUPPORTED_DISC.equals(s.code))
+            return false;   // XRECOMP-11: a disc of another console, nothing of the app's failed: no report, no offer
         if (enabled(c) && s.updatedAt >= parse(read(f(c, "since")))) {
             outbox(c, s.updatedAt + "-prepare", CrashReport.prepare(c, tid, title, s.code, s.msg, log));
             prune(c);

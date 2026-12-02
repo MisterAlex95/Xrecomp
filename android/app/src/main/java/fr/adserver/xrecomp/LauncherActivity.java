@@ -5618,6 +5618,8 @@ public class LauncherActivity extends Activity {
             else if ("NO_SPACE".equals(s.code))
                 why = getString(R.string.PREPARE_HINT_NO_SPACE, size(internalFree()))
                       + (why.isEmpty() ? "" : " " + why);
+            else if (PrepareRunner.UNSUPPORTED_DISC.equals(s.code))   // XRECOMP-11: a PlayStation 2 disc
+                why = getString(R.string.PREPARE_HINT_PS2_DISC);
             prepMsg.setText(why);
         } else if (stopped) {
             prepStatus.set(getString(R.string.PREPARE_CANCELLED_HEAD), Theme.WARN);
@@ -7056,6 +7058,14 @@ public class LauncherActivity extends Activity {
                 names.add(others.get(i).name);
             parts.add(getString(R.string.LIB_OTHERS, others.size(), TextUtils.join(", ", names)
                                                                    + (others.size() > 3 ? ", …" : "")));
+        }
+        List<LibraryIndex.Item> ps2 = index.ps2Discs();   // XRECOMP-11
+        if (!ps2.isEmpty()) {
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < ps2.size() && i < 3; i++)
+                names.add(ps2.get(i).name);
+            parts.add(getString(R.string.LIB_PS2, ps2.size(), TextUtils.join(", ", names)
+                                                              + (ps2.size() > 3 ? ", …" : "")));
         }
         libCaption.setText(TextUtils.join("\n", parts));
     }

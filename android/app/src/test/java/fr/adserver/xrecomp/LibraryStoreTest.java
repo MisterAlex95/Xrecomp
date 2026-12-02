@@ -92,6 +92,25 @@ public class LibraryStoreTest {
         assertEquals("no temporary file left", Arrays.asList("index.json"), Arrays.asList(files.list()));
     }
 
+    /** XRECOMP-11: a PlayStation 2 disc's status is kept by the index file, apart from the other files. */
+    @Test
+    public void aPlayStation2DiscStatusRoundTrips() throws Exception {
+        LibraryIndex x = new LibraryIndex();
+        LibraryIndex.Item i = new LibraryIndex.Item();
+        i.loc = "file:/sdcard/ps1/Racer.cue";
+        i.kind = LibraryIndex.KIND_ROM;
+        i.name = "Racer.cue";
+        i.status = LibraryIndex.PS2;
+        x.items.add(i);
+        File f = new File(files, "ps2-index.json");
+        LibraryIndex.write(f, x);
+        LibraryIndex back = LibraryIndex.read(f);
+        assertEquals(1, back.ps2Discs().size());
+        assertEquals("Racer.cue", back.ps2Discs().get(0).name);
+        assertTrue(back.others().isEmpty());
+        assertFalse(back.find(i.loc).ok());
+    }
+
     @Test
     public void gamesRoundTrip() throws Exception {
         Library.Games g = new Library.Games();

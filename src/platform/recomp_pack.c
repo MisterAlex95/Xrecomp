@@ -390,14 +390,43 @@ static int ps1_serial(const char *cnf, char *key, size_t key_n)
     return -1;
 }
 
-/* The key of a PlayStation volume whose PVD t has read. */
+/* SYSTEM.CNF of a PlayStation 2 disc (XRECOMP-11): it names its program with
+ * BOOT2 ("BOOT2 = cdrom0:\\SLES_501.20;1") and has no BOOT line. A PS2 disc, CD
+ * or DVD, is an ISO 9660 volume whose system ID is "PLAYSTATION" too, so only
+ * this tells it from a PS1 disc. The same rule as ps1_tools/exe.py is_ps2_cnf,
+ * ps1_pack.c and the app's Console.ps2Cnf. */
+static int cnf_has_key(const char *cnf, const char *word)
+{
+    size_t n = strlen(word);
+    for (const char *p = cnf; *p; p++) {
+        if (strncasecmp(p, word, n))
+            continue;
+        const char *q = p + n;
+        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n' || *q == '\f' || *q == '\v') q++;
+        if (*q == '=')
+            return 1;
+    }
+    return 0;
+}
+
+static int ps2_cnf(const char *cnf)
+{
+    return cnf_has_key(cnf, "BOOT2") && !cnf_has_key(cnf, "BOOT");
+}
+
+/* The key of a PlayStation volume whose PVD t has read; -1 for another
+ * volume, a PlayStation 2 disc included. */
 static int ps1_volume_key(const iso_track *t, const unsigned char pvd[2048], char *key, size_t key_n)
 {
     char cnf[2049];
     if (pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) || memcmp(pvd + 8, "PLAYSTATION", 11))
         return -1;
-    if (iso_system_cnf(t, pvd, cnf, sizeof cnf) == 0 && ps1_serial(cnf, key, key_n) == 0)
-        return 0;
+    if (iso_system_cnf(t, pvd, cnf, sizeof cnf) == 0) {
+        if (ps2_cnf(cnf))
+            return -1;
+        if (ps1_serial(cnf, key, key_n) == 0)
+            return 0;
+    }
     snprintf(key, key_n, "PSX-%08X", (unsigned)crc32_update(0, pvd, 2048));
     return 0;
 }

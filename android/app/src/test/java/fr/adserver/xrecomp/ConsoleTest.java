@@ -342,6 +342,42 @@ public class ConsoleTest {
     }
 
     /**
+     * XRECOMP-11: a PlayStation 2 disc is a « PLAYSTATION » ISO 9660 volume too, whose SYSTEM.CNF boots with BOOT2.
+     * It was taken for a PS1 disc without a serial (« PSX-… »), and its Prepare failed on a missing PSX.EXE. It has
+     * no identity (no game of the app's), raw or cooked, through its .cue, as a plain .iso; isPs2Disc names it.
+     */
+    @Test
+    public void aPlayStation2DiscIsNotAPs1Game() throws Exception {
+        String cnf = "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\nVMODE = PAL\r\n";
+        File bin = file("Racer (Track 1).bin", ps1(true, cnf, "PLAYSTATION"));
+        File cue = file("Racer.cue", "FILE \"Racer (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                     .getBytes(StandardCharsets.US_ASCII));
+        File iso = file("Racer.iso", ps1(false, cnf, "PLAYSTATION"));
+        assertNull(Console.identify(bin));
+        assertNull(Console.identify(cue));
+        assertNull(Console.identify(iso));
+        assertNull(Console.sniffIso(iso));
+        assertNull(Console.detect(iso));
+        assertTrue(Console.isPs2Disc(Console.source(ps1(true, cnf, "PLAYSTATION"))));
+        assertTrue(Console.isPs2Disc(Console.source(ps1(false, cnf, "PLAYSTATION"))));
+
+        // A PS1 disc stays one: a serial, PSX.EXE, no SYSTEM.CNF, and a BOOT line next to a BOOT2 one.
+        for (String ps1Cnf : new String[] { "BOOT = cdrom:\\SLUS_005.94;1\r\n", "BOOT = cdrom:\\PSX.EXE;1\n", "TCB=4\n",
+                                            null, "BOOT2 = cdrom0:\\A.ELF;1\r\nBOOT = cdrom:\\SLUS_005.94;1\r\n" }) {
+            assertFalse(String.valueOf(ps1Cnf), Console.isPs2Disc(Console.source(ps1(true, ps1Cnf, "PLAYSTATION"))));
+            assertEquals(Console.PS1, Console.identify(Console.source(ps1(true, ps1Cnf, "PLAYSTATION"))).console);
+        }
+        assertFalse(Console.isPs2Disc(Console.source(ps1(true, cnf, "WIN32"))));   // another CD
+        assertFalse(Console.isPs2Disc(Console.source(new byte[4096])));
+
+        assertTrue(Console.ps2Cnf(cnf));
+        assertTrue(Console.ps2Cnf("boot2=cdrom0:\\X.ELF;1"));
+        assertFalse(Console.ps2Cnf("BOOT = cdrom:\\SLUS_005.94;1\r\nTCB = 4\r\n"));
+        assertFalse(Console.ps2Cnf(""));
+        assertFalse(Console.ps2Cnf(null));
+    }
+
+    /**
      * A .chd (XBA-159) goes to the native CHD reader with its path, by content (the « MComprHD » magic, whatever its
      * name), and its key is the one the same disc has as a .bin.
      */

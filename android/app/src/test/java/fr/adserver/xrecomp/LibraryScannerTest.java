@@ -791,6 +791,65 @@ public class LibraryScannerTest {
         }
     }
 
+    /**
+     * XRECOMP-11: a PlayStation 2 disc (a « PLAYSTATION » volume whose SYSTEM.CNF boots with BOOT2) is no PS1 game:
+     * its own status, as a .cue, a lone .bin or an .iso, kept by a rescan. An index of a build that took it for a PS1
+     * disc without a serial (« PSX-… ») is corrected by the first scan of a new identification, where a real PS1
+     * disc without a serial gets its key back and a disc with a serial is not opened at all.
+     */
+    @Test
+    public void aPlayStation2DiscIsNamedNotListedAsAPs1Game() throws Exception {
+        String stamp = LibraryScanner.identifyStamp;
+        try {
+            String ps2 = "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\nVMODE = PAL\r\n";
+            FakeTree t = new FakeTree("ps1:")
+                    .file("Racer.cue", text("FILE \"Racer.bin\" BINARY\n  TRACK 01 MODE2/2352\n"), 1)
+                    .file("Racer.bin", ConsoleTest.ps1(true, ps2, "PLAYSTATION"), 2)
+                    .file("Lone.bin", ConsoleTest.ps1(true, ps2, "PLAYSTATION"), 3)
+                    .file("Dvd.iso", ConsoleTest.ps1(false, ps2, "PLAYSTATION"), 4)
+                    .file("Homebrew.iso", ConsoleTest.ps1(false, "BOOT = cdrom:\\PSX.EXE;1\n", "PLAYSTATION"), 5)
+                    .file("Serial.iso", ConsoleTest.ps1(false, "BOOT = cdrom:\\SLUS_005.94;1\r\n", "PLAYSTATION"), 6);
+            LibraryScanner.identifyStamp = "r3/100";
+            LibraryScanner.Result r = scan(Arrays.asList(root("t:ps1", t)), null);
+            for (String name : new String[] { "Racer.cue", "Lone.bin", "Dvd.iso" }) {
+                LibraryIndex.Item i = r.index.find("ps1:/" + name);
+                assertEquals(name, LibraryIndex.PS2, i.status);
+                assertFalse(name, i.ok());
+            }
+            assertEquals(3, r.index.ps2Discs().size());
+            assertTrue("named apart from the other files", r.index.others().isEmpty());
+            LibraryIndex.Item homebrew = r.index.find("ps1:/Homebrew.iso");
+            assertTrue(homebrew.ok());
+            assertTrue(homebrew.key, homebrew.key.startsWith("PSX-"));
+            assertEquals("ps1-SLUS-00594", r.index.find("ps1:/Serial.iso").tid);
+
+            // The status is kept by a rescan of the same build, without opening the files.
+            LibraryIndex back = r.index;
+            LibraryScanner.Result same = scan(Arrays.asList(root("t:ps1", t)), back);
+            assertEquals(0, same.peeks);
+            assertEquals(3, same.index.ps2Discs().size());
+
+            // What 0.19.3 wrote: the PS2 discs as PS1 games keyed « PSX-… ». The update's first scan corrects it.
+            for (String name : new String[] { "Racer.cue", "Lone.bin", "Dvd.iso" }) {
+                LibraryIndex.Item i = back.find("ps1:/" + name);
+                i.status = LibraryIndex.OK;
+                i.console = Console.PS1;
+                i.key = "PSX-AB5FB1F2";
+                i.tid = "ps1-PSX-AB5FB1F2";
+            }
+            LibraryScanner.Result stale = scan(Arrays.asList(root("t:ps1", t)), back);
+            assertTrue("the same build trusts its index", stale.index.find("ps1:/Racer.cue").ok());
+            LibraryScanner.identifyStamp = "r3/200";   // the update
+            LibraryScanner.Result updated = scan(Arrays.asList(root("t:ps1", t)), back);
+            assertEquals(3, updated.index.ps2Discs().size());
+            assertEquals("the three and the PS1 disc without a serial; not the one with a serial", 4, updated.peeks);
+            assertEquals(homebrew.key, updated.index.find("ps1:/Homebrew.iso").key);
+            assertTrue(updated.index.find("ps1:/Serial.iso").ok());
+        } finally {
+            LibraryScanner.identifyStamp = stamp;
+        }
+    }
+
     /** An unreadable item (a document that could not be opened) is tried again by every scan. */
     @Test
     public void unreadableItemsAreTriedAgain() {

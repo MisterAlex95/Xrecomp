@@ -93,6 +93,14 @@ def make_iso(exe, cnf=b"BOOT = cdrom:\\SLUS_005.94;1\r\nTCB = 4\r\n", exe_name="
     return bytes(out), bytes(pvd)
 
 
+# SYSTEM.CNF of a PlayStation 2 disc (ours: no game's).
+PS2_CNF = b"BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\nVMODE = PAL\r\n"
+
+
+def _ps1_tools_exe():
+    return ps1._ps1_tools_exe()
+
+
 def env_fake(**kv):
     e = dict(os.environ, XBA_PS1_RECOMP="fake_ps1_recomp", XBA_PS1_TOOLS_DIR=FAKE_DIR)
     e.pop("FAKE_PS1_RECOMP_FAIL", None)
@@ -165,6 +173,21 @@ def test_read_source(tmp_path):
     assert not ps1.is_ps1(str(tmp_path / "pc.iso"))
     (tmp_path / "default.xbe").write_bytes(b"XBEH" + bytes(300))
     assert not ps1.is_ps1(str(tmp_path / "default.xbe")) and not ps1.is_ps1(str(tmp_path))
+    # A PlayStation 2 disc (XRECOMP-11): the same « PLAYSTATION » volume, SYSTEM.CNF boots with BOOT2. Not a PS1 disc
+    # whose PSX.EXE is missing: told as what it is, raw or cooked, through a .cue too.
+    ps2 = _ps1_tools_exe().Ps2Disc
+    for raw in (False, True):
+        img, _ = make_iso(exe, cnf=PS2_CNF, exe_name="SLES_123.45;1", raw=raw)
+        (tmp_path / ("ps2-%d.bin" % raw)).write_bytes(img)
+        with pytest.raises(ps2, match="PlayStation 2"):
+            ps1.read_source(str(tmp_path / ("ps2-%d.bin" % raw)))
+    (tmp_path / "ps2.cue").write_text('FILE "ps2-1.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+    with pytest.raises(ps2, match="PlayStation 2"):
+        ps1.read_source(str(tmp_path / "ps2.cue"))
+    is_ps2 = _ps1_tools_exe().is_ps2_cnf
+    assert is_ps2("BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\n") and is_ps2("boot2=cdrom0:\\X.ELF;1")
+    assert not is_ps2("BOOT = cdrom:\\SLUS_005.94;1\r\nTCB = 4\r\n") and not is_ps2("TCB=4\n") and not is_ps2("")
+    assert not is_ps2("BOOT2 = cdrom0:\\A.ELF;1\r\nBOOT = cdrom:\\SLUS_005.94;1\r\n")   # a BOOT line: a PS1 disc
     # Readable but wrong: a boot file that is not there, a .chd that is no CHD v5.
     img, _ = make_iso(exe, cnf=b"BOOT=cdrom:\\GONE.EXE;1\n")
     (tmp_path / "gone.bin").write_bytes(img)
@@ -226,6 +249,14 @@ def test_errors(tmp_path):
     (tmp_path / "lost.cue").write_text('FILE "lost.bin" BINARY\n  TRACK 01 MODE2/2352\n')
     rc, lines = prepare([str(tmp_path / "lost.cue"), "--work", str(tmp_path / "w2")], env_fake())
     assert rc == 1 and lines[-1]["code"] == "NO_DISC"
+    # XRECOMP-11: a PlayStation 2 disc is not « BAD_DISC: PSX.EXE not on the disc » but its own code, saying which.
+    img, _ = make_iso(make_exe(), cnf=PS2_CNF, exe_name="SLES_123.45;1", raw=True)
+    (tmp_path / "ps2.bin").write_bytes(img)
+    (tmp_path / "ps2.cue").write_text('FILE "ps2.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+    rc, lines = prepare([str(tmp_path / "ps2.cue"), "--work", str(tmp_path / "w5"), "--pack-dir", str(tmp_path / "p")],
+                        env_fake())
+    assert rc == 1 and lines[-1]["code"] == "UNSUPPORTED_DISC" and "PlayStation 2" in lines[-1]["msg"]
+    assert "PSX.EXE" not in lines[-1]["msg"]
     img, _ = make_iso(make_exe())
     (tmp_path / "g.bin").write_bytes(img)
     rc, lines = prepare([str(tmp_path / "g.bin"), "--android", "--work", str(tmp_path / "w3")], env_fake())

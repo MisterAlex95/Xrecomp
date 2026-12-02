@@ -36,6 +36,13 @@ final class Ps1Disc {
     private static final Pattern BOOT = Pattern.compile("BOOT\\s*=\\s*(\\S+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern CDROM = Pattern.compile("^cdrom:?", Pattern.CASE_INSENSITIVE);
 
+    /** The disc is a PlayStation 2 one (Console.ps2Cnf): readable, and no game the app prepares (XRECOMP-11). */
+    static final class Ps2Exception extends IOException {
+        Ps2Exception() {
+            super("a PlayStation 2 disc (SYSTEM.CNF boots with BOOT2), not a PlayStation one");
+        }
+    }
+
     /** What extract copied: the boot EXE's path on the disc, its size, the sectors written. */
     static final class Result {
         String boot = "";
@@ -213,7 +220,7 @@ final class Ps1Disc {
 
     /**
      * Copies the sectors that lead to src's boot EXE into out (a cooked, sparse ISO image; replaced). IOException
-     * when src is not a PS1 data track or its boot EXE cannot be found or read.
+     * when src is not a PS1 data track or its boot EXE cannot be found or read; Ps2Exception for a PlayStation 2 disc.
      */
     static Result extract(Console.Source src, File out) throws IOException {
         Track t = new Track(src);
@@ -231,6 +238,8 @@ final class Ps1Disc {
             long[] cnf = find(c, rootLba, rootSize, "SYSTEM.CNF");
             if (cnf != null) {
                 String text = new String(c.extent(cnf[0], cnf[1], CNF_MAX, "SYSTEM.CNF"), StandardCharsets.ISO_8859_1);
+                if (Console.ps2Cnf(text))
+                    throw new Ps2Exception();
                 String b = bootPath(text);
                 if (b != null)
                     boot = b;
@@ -246,7 +255,7 @@ final class Ps1Disc {
         } catch (IOException | RuntimeException e) {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
-            throw e instanceof IOException ? (IOException)e : new IOException(e);
+            throw e instanceof IOException ? (IOException)e : new IOException(e);   // (a Ps2Exception as it is)
         }
         if (!tmp.renameTo(out))
             throw new IOException("cannot write " + out);

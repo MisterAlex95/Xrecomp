@@ -616,6 +616,16 @@ static void test_consoles(void)
     CHECK(recomp_pack_rom_identify(path, &c, key, sizeof key) == 0 && !strncmp(key, "PSX-", 4) && strlen(key) == 12);
     make_ps1(path, 0, NULL);
     CHECK(recomp_pack_rom_identify(path, &c, key, sizeof key) == 0 && !strncmp(key, "PSX-", 4));
+    /* XRECOMP-11: a PlayStation 2 disc is a "PLAYSTATION" volume too; its
+     * SYSTEM.CNF boots with BOOT2. Not a PS1 game (raw or cooked, by its
+     * .cue); with a BOOT line as well, a PS1 disc. */
+    make_ps1(path, 1, "BOOT2 = cdrom0:\\SLES_123.45;1\r\nVER = 1.00\r\nVMODE = PAL\r\n");
+    CHECK(recomp_pack_rom_identify(path, &c, key, sizeof key) == -1);
+    CHECK(recomp_pack_rom_identify(path2, &c, key, sizeof key) == -1);
+    make_ps1(path, 0, "boot2=cdrom0:\\SLUS_123.45;1\n");
+    CHECK(recomp_pack_rom_identify(path, &c, key, sizeof key) == -1);
+    make_ps1(path, 0, "BOOT2 = cdrom0:\\A.ELF;1\r\nBOOT = cdrom:\\SLUS_005.94;1\r\n");
+    CHECK(recomp_pack_rom_identify(path, &c, key, sizeof key) == 0 && c == RECOMP_CONSOLE_PS1 && !strcmp(key, "SLUS-00594"));
 
     /* An Xbox image (XISO magic at 0x10000, no PLAYSTATION volume), an XBE,
      * a missing file: none is another console's game. */

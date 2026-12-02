@@ -119,7 +119,8 @@ const char *recomp_pack_console_name(int console);
  *   ps1  "<serial>" from SYSTEM.CNF's BOOT line     SLUS-00594
  *        (ISO 9660 in 2048- or 2352-byte sectors, system ID "PLAYSTATION";
  *        no serial-shaped boot file: "PSX-<CRC32 of the volume descriptor>";
- *        a .cue: its first FILE)
+ *        a .cue: its first FILE; not a PlayStation 2 disc, the same kind of
+ *        volume whose SYSTEM.CNF has BOOT2 and no BOOT line: none of these)
  *   gc   "DOL-<CRC32 of the file>"                    DOL-1A2B3C4D
  *        (a GameCube program, XBA-259: no magic, so a strict header check:
  *        7 text + 11 data sections inside the file and MEM1, a text section,
