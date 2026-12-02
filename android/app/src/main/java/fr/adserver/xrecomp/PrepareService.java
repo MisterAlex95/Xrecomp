@@ -396,7 +396,10 @@ public class PrepareService extends Service {
                         return factory[0].workingDir();
                     }
                 },
-                () -> Pack.check(filesDir, titleId) == Pack.Check.VALID ? null : PrepareRunner.PACK_INVALID,
+                () -> {   // which check failed goes into the message (XRECOMP-12)
+                    Pack.Check k = Pack.check(filesDir, titleId);
+                    return k == Pack.Check.VALID ? null : PrepareRunner.PACK_INVALID + " " + k;
+                },
                 this::onStatus);
         runner.setBackground(background);
         runner.setOpt(opt);

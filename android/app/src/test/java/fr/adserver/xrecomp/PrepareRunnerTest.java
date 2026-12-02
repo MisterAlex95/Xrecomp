@@ -111,6 +111,114 @@ public class PrepareRunnerTest {
         assertEquals(PrepareRunner.PACK_INVALID, end.code);
     }
 
+    /** The validator's « CODE what » (PrepareService: which Pack.check failed) goes into the message. */
+    @Test
+    public void okButPackInvalidSaysWhichCheck() throws Exception {
+        File s = script("echo 'XBA_RESULT ok pack=/x'\nexit 0\n");
+        PrepareRunner r = runner(s, 2, () -> PrepareRunner.PACK_INVALID + " LIB_SIZE");
+        r.begin();
+        PrepareProtocol.Status end = r.run();
+        assertEquals(PrepareRunner.PACK_INVALID, end.code);
+        assertEquals("the pack made is not usable (LIB_SIZE)", end.msg);
+    }
+
+    /**
+     * XRECOMP-12: exit 0, no result line, no pack. Nothing made a pack, so it is not PACK_INVALID: NO_RESULT, with
+     * what was seen of the command and the check that failed. With a usable pack it is still done.
+     */
+    @Test
+    public void exitZeroWithoutResult() throws Exception {
+        PrepareRunner r = runner(script("echo hello\nexit 0\n"), 2, () -> PrepareRunner.PACK_INVALID + " NO_PACK");
+        r.begin();
+        PrepareProtocol.Status end = r.run();
+        assertEquals(PrepareProtocol.FAILED, end.state);
+        assertEquals(PrepareRunner.NO_RESULT, end.code);
+        assertTrue(end.msg, end.msg.contains("without a result (1 lines of output, "));
+        assertTrue(end.msg, end.msg.contains("no usable pack (NO_PACK)"));
+        String log = PrepareProtocol.readText(r.logFile(), 1 << 20);
+        assertTrue(log, log.contains("=== no result line: 1 lines of output, "));
+
+        r = runner(script("exit 0\n"), 2, () -> null);
+        r.begin();
+        end = r.run();
+        assertEquals(PrepareProtocol.DONE, end.state);
+        assertEquals("", end.msg);
+    }
+
+    /**
+     * A stand-in for Android 11's setsid (toybox 0.8.3: setpgid(0, 0), so setsid() fails, so vfork): the command
+     * goes on in a child, and the parent exits with 0 at once unless -w, then with the child's status.
+     */
+    private File android11Setsid() throws Exception {
+        File f = tmp.newFile("setsid11_" + System.nanoTime());
+        TestSupport.write(f, "#!/bin/sh\n"
+                             + "if [ \"$1\" = -w ]; then shift; \"$@\"; exit $?; fi\n"
+                             + "\"$@\" &\nexit 0\n");
+        assertTrue(f.setExecutable(true));
+        return f;
+    }
+
+    /** XRECOMP-12: under Android 11's setsid the runner waits for the command (-w) and reads its result. */
+    @Test
+    public void android11SetsidIsWaitedFor() throws Exception {
+        String[] paths = PrepareRunner.setsidPaths;
+        PrepareRunner.setsidPaths = new String[] { android11Setsid().getAbsolutePath() };
+        try {
+            File s = script("sleep 1\necho 'XBA_PROGRESS step=1/5 id=identify pct=0 msg=finding default.xbe'\n"
+                            + "echo 'XBA_RESULT ok pack=/x'\nexit 0\n");
+            PrepareRunner r = runner(s, 2, () -> null);
+            r.begin();
+            PrepareProtocol.Status end = r.run();
+            assertEquals(end.code + " " + end.msg, PrepareProtocol.DONE, end.state);
+            String log = PrepareProtocol.readText(r.logFile(), 1 << 20);
+            assertTrue(log, log.contains("XBA_PROGRESS step=1/5"));
+            assertFalse(log, log.contains("no result line"));
+
+            r = runner(script("echo 'XBA_RESULT error code=CC_FAILED msg=x'\nexit 1\n"), 2, () -> null);
+            r.begin();
+            assertEquals("the command's own exit status and result", "CC_FAILED", r.run().code);
+
+            List<String> w = PrepareRunner.wrap(Arrays.asList("x"));
+            assertEquals(PrepareRunner.setsidPaths[0], w.get(0));
+            assertEquals("-w", w.get(1));
+        } finally {
+            PrepareRunner.setsidPaths = paths;
+        }
+    }
+
+    /**
+     * XRECOMP-12, what a command that leaves its launcher looks like (Android 11's setsid without -w): exit 0 and no
+     * output while it still runs. It is ended, and the failure says so (it was « PACK_INVALID »).
+     */
+    @Test
+    public void commandThatLeavesItsLauncher() throws Exception {
+        Assume.assumeTrue("setsid", hasSetsid());
+        File pid = new File(tmp.getRoot(), "left.pid");
+        File s = script("(echo $$ > '" + pid + "'; exec sleep 30) > /dev/null 2>&1 &\n"
+                        + "while [ ! -s '" + pid + "' ]; do sleep 0.05; done\nexit 0\n");
+        PrepareRunner r = runner(s, 2, () -> PrepareRunner.PACK_INVALID + " NO_PACK");
+        r.begin();
+        PrepareProtocol.Status end = r.run();
+        assertEquals(PrepareProtocol.FAILED, end.state);
+        assertEquals(PrepareRunner.NO_RESULT, end.code);
+        assertTrue(end.msg, end.msg.contains("0 lines of output, group "));
+        assertTrue(end.msg, end.msg.contains(", still running: ended"));
+        int left = Integer.parseInt(PrepareProtocol.readText(pid, 64).trim());
+        long until = System.currentTimeMillis() + 10000;
+        while (new File("/proc/" + left + "/stat").exists() && !zombie(left) && System.currentTimeMillis() < until)
+            Thread.sleep(50);
+        assertTrue("what it left running is ended", !new File("/proc/" + left).exists() || zombie(left));
+    }
+
+    private static boolean zombie(int pid) {
+        try {
+            String st = PrepareProtocol.readText(new File("/proc/" + pid + "/stat"), 4096);
+            return st.substring(st.lastIndexOf(')') + 1).trim().startsWith("Z");
+        } catch (java.io.IOException | RuntimeException e) {
+            return true;
+        }
+    }
+
     @Test
     public void error() throws Exception {
         File s = script("echo 'XBA_PROGRESS step=4/5 id=compile pct=10 msg=x'\n"

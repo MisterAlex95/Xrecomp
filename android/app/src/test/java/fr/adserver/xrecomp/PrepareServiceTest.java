@@ -132,6 +132,19 @@ public class PrepareServiceTest {
         PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(app, TID));
         assertEquals(PrepareProtocol.FAILED, s.state);
         assertEquals(PrepareRunner.PACK_INVALID, s.code);
+        assertEquals("the pack made is not usable (NO_PACK)", s.msg);
+    }
+
+    /** XRECOMP-12: a command that exits with 0 and says nothing made no pack; that is not PACK_INVALID. */
+    @Test
+    public void exitZeroWithoutAResultOrAPackFails() throws Exception {
+        useScript("exit 0\n");
+        start();
+        waitWorker();
+        PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(app, TID));
+        assertEquals(PrepareProtocol.FAILED, s.state);
+        assertEquals(PrepareRunner.NO_RESULT, s.code);
+        assertTrue(s.msg, s.msg.endsWith("and there is no usable pack (NO_PACK)"));
     }
 
     @Test

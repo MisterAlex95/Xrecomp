@@ -3012,7 +3012,7 @@ hashes are cached per APK install (`lastUpdateTime`), so a second start opens no
 **The service** (`PrepareService`, process `:prepare`, foreground type `specialUse`: `dataSync` is capped at 6 h a day
 on Android 15). The launcher starts it with the game folder and the title ID (from `default.xbe`'s certificate,
 `cert + 0x08`). It takes a partial wake lock (6 h at most), installs the tools, then runs, in its own process group
-(`setsid`):
+(`setsid -w`: Android 11's goes on in a child, and without `-w` its parent, the process waited for, exits at once):
 
 ```
 <nativeLibraryDir>/libxbapython.so -m tools.prepare <game dir> --android --work <files>/work/<TID>
@@ -3027,7 +3027,10 @@ PYTHONUNBUFFERED=1 XBA_PYTHON=<nativeLibraryDir>/libxbapython.so
 The notification shows the step, a progress bar, the time left and **Cancel**. Cancel (notification or launcher)
 sends SIGTERM to the group, then SIGKILL 5 s later. A child killed by a signal it did not ask for (Android's
 phantom-process killer, low memory) runs once more with half the jobs; a second kill fails with `KILLED`. After an
-« ok », the pack is checked (`Pack.check`); a pack that does not pass fails with `PACK_INVALID`. Starting again after
+« ok », the pack is checked (`Pack.check`); a pack that does not pass fails with `PACK_INVALID`, its message naming
+the check (« the pack made is not usable (LIB_SIZE) »). An exit 0 without a result line is trusted when the pack
+passes; when it does not, nothing made a pack: `NO_RESULT`, with what was seen of the command (lines of output, its
+group id, whether it still ran: it is then ended) and the check that failed. Starting again after
 any end runs the same command: tools.prepare's stamps skip what was done.
 
 **Files**, per title in `<files dir>/prepare/<TID>/`:
@@ -3040,7 +3043,7 @@ any end runs the same command: tools.prepare's stamps skip what was done.
   (2 MB) of tools.prepare's own `<work>/prepare.log`. « Share log » sends it through `LogProvider`
   (`content://<app id>.logs/prepare/<TID>/prepare.log`, read-only grant).
 
-Codes the app sets itself: `KILLED`, `CANCELLED`, `SPAWN_FAILED`, `NO_RESULT` (exit without a result line),
+Codes the app sets itself: `KILLED`, `CANCELLED`, `SPAWN_FAILED`, `NO_RESULT` (exit without a result line, and after an exit 0 no usable pack),
 `PACK_INVALID`, `INSTALL_FAILED`, `NO_TOOLS`, `ASSET_HASH`, `START_FAILED`; the others come from tools.prepare.
 
 **A pack is valid** when `pack.json` parses, `format` is 1, `title_id` is the game's, `shell_abi` is the app's

@@ -459,8 +459,10 @@ The app's side:
   After `MAX_RESUMES` (3) the title is failed with `KILLED`. A redelivered start of a Prepare that is not `running`
   any more does nothing. If the system does not let it go to the foreground then, it stops, and the launcher shows the
   Prepare as interrupted (« Resume », as before).
-- tools.prepare runs under `setsid`, out of the app's process group: a kill of the app's process can leave it and its
-  compilers running. Its group id is written to `<files>/prepare/<TID>/pgid` when it starts; the next Prepare of the
+- tools.prepare runs under `setsid -w`, out of the app's process group: a kill of the app's process can leave it and
+  its compilers running. `-w` because Android 11's `setsid` (toybox 0.8.3) always goes on in a child: without it the
+  process the app waits for exits with 0 at once, the app closes its end of the pipe and tools.prepare dies on its
+  first line (XRECOMP-12: every Prepare on Android 11 failed in seconds, as `PACK_INVALID`). Its group id is written to `<files>/prepare/<TID>/pgid` when it starts; the next Prepare of the
   title ends that group before anything else (`PrepareRunner.killOrphans`).
 - A killed compiler (not the whole process) is the runner's retry with half the jobs, as before.
 

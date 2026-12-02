@@ -46,7 +46,10 @@ final class PrepareRunner {
         void onStatus(PrepareProtocol.Status s);
     }
 
-    /** Checks the outcome of a run that said ok: null when the pack is usable, else an error code. */
+    /**
+     * Checks the outcome of a run that said ok: null when the pack is usable, else an error code, which may be
+     * followed by a space and what failed (« PACK_INVALID NO_PACK »: it goes into the message and the log).
+     */
     interface Validator {
         String validate();
     }
@@ -271,8 +274,17 @@ final class PrepareRunner {
                 return finish(PrepareProtocol.CANCELLED, CANCELLED_CODE, "");
             if (o.kind == Outcome.OK) {
                 String bad = validator == null ? null : validator.validate();
-                if (bad != null)
-                    return finish(PrepareProtocol.FAILED, bad, "the pack made is not usable (" + bad + ")");
+                if (bad != null) {
+                    int sp = bad.indexOf(' ');
+                    String code = sp > 0 ? bad.substring(0, sp) : bad, why = sp > 0 ? bad.substring(sp + 1) : bad;
+                    // XRECOMP-12: nothing said « ok », so no pack was made: that is not an invalid pack.
+                    if (o.noResult)
+                        return finish(PrepareProtocol.FAILED, NO_RESULT, "tools.prepare exited with 0 without a result ("
+                                      + o.msg + "), and there is no usable pack (" + why + ")");
+                    return finish(PrepareProtocol.FAILED, code, "the pack made is not usable (" + why + ")");
+                }
+                if (o.noResult)
+                    o.msg = "";
                 status.step = status.n;
                 status.pct = 100;
                 status.id = PrepareProtocol.STEPS[PrepareProtocol.STEPS.length - 1];
@@ -306,6 +318,8 @@ final class PrepareRunner {
     private static final class Outcome {
         static final int OK = 0, ERROR = 1, CANCELLED = 2, KILLED_KIND = 3;
         int kind = ERROR, signal;
+        /** OK only: the command exited with 0 and no result line; msg says what was seen of it. */
+        boolean noResult;
         String code = "", msg = "";
     }
 
@@ -340,6 +354,7 @@ final class PrepareRunner {
         if (cancelRequested)
             startKiller(p);
         PrepareProtocol.Result result = null;
+        int lines = 0;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(),
                                                                          StandardCharsets.UTF_8))) {
             String line;
@@ -361,6 +376,7 @@ final class PrepareRunner {
                         signal(Signal.TERM);
                     continue;
                 }
+                lines++;
                 logLine(line);
                 PrepareProtocol.Progress pr = PrepareProtocol.parseProgress(line);
                 if (pr != null) {
@@ -421,7 +437,17 @@ final class PrepareRunner {
             return out;
         }
         if (code == 0) {   // exit 0 without a result line: trust the pack check
+            // XRECOMP-12: what was seen of the command goes with a failed check. A group that still runs is a
+            // command that left its launcher (Android 11's setsid without -w): its output is lost, it is ended.
+            int id = pgid;
+            boolean alive = id > 0 && groupIsThatOne(id, pgidStart);
+            out.msg = lines + " lines of output, " + (id > 0 ? "group " + id : "no group id")
+                      + (alive ? ", still running: ended" : "");
+            logLine("=== no result line: " + out.msg);
+            if (alive)
+                signal(Signal.KILL);
             out.kind = Outcome.OK;
+            out.noResult = true;
             return out;
         }
         out.code = NO_RESULT;
@@ -484,18 +510,29 @@ final class PrepareRunner {
         return null;
     }
 
+    /** The setsid of {@link #wrap}; a field for the tests. */
+    static String[] setsidPaths = { "/system/bin/setsid", "/usr/bin/setsid", "/bin/setsid" };
+
     /**
-     * sh -c 'echo XBA_PGID $$; exec "$0" "$@"' cmd..., under setsid when there is one: the shell prints its pid,
+     * sh -c 'echo XBA_PGID $$; exec "$0" "$@"' cmd..., under setsid -w when there is one: the shell prints its pid,
      * which setsid made the group's id, then becomes the command (same pid).
+     *
+     * -w (XRECOMP-12): Android 11's setsid (toybox 0.8.3) makes itself a group leader first, so its setsid() always
+     * fails and it goes on in a child; without -w the parent, the process we wait for, exits with 0 at once. The
+     * Prepare then « ended » before it began, and tools.prepare died on its first line (our end of the pipe closed).
+     * With -w that parent waits and exits with the child's status. Android 12 and later, and util-linux, do not fork
+     * here (we are no group leader), with or without -w; all of them know the option (minSdk 30).
      */
     static List<String> wrap(List<String> cmd) {
         List<String> out = new ArrayList<>();
         String sh = findBinary("/system/bin/sh", "/bin/sh");
         if (sh == null)
             return new ArrayList<>(cmd);
-        String setsid = findBinary("/system/bin/setsid", "/usr/bin/setsid", "/bin/setsid");
-        if (setsid != null)
+        String setsid = findBinary(setsidPaths);
+        if (setsid != null) {
             out.add(setsid);
+            out.add("-w");
+        }
         out.add(sh);
         out.add("-c");
         out.add("echo XBA_PGID $$; exec \"$0\" \"$@\"");
