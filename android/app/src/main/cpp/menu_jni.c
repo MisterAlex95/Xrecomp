@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "apu_volume.h"
@@ -254,6 +255,22 @@ JNIEXPORT jintArray JNICALL JNI_FN(nativeShaderProgress)(JNIEnv *env, jclass cls
     if (out)
         (*env)->SetIntArrayRegion(env, out, 0, 3, v);
     return out;
+}
+
+/* XRECOMP-13: the game's speed in percent of full speed (the perf line's live figures over the last half second), or
+ * -1 without fresh figures (held, in the background, not started) or without a full rate. SlowNote polls it once a
+ * second: a copy under the perf line's own short lock, never the game's. */
+JNIEXPORT jint JNICALL JNI_FN(nativeSpeedPercent)(JNIEnv *env, jclass cls)
+{
+    (void)env;
+    (void)cls;
+    struct timespec ts;
+    host_perf_figures f;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    if (!host_perf_live_get(now, &f) || f.full_hz <= 0)
+        return -1;
+    return (jint)(f.speed_pct + 0.5);
 }
 
 /* The Benchmark (docs/android/app-shell.md « Game performance »): its window starts at the game's next host frame

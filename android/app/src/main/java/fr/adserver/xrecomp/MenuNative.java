@@ -88,6 +88,13 @@ final class MenuNative {
      */
     static native int[] nativeShaderProgress();
 
+    /**
+     * XRECOMP-13: the running game's speed in percent of full speed over the last half second (the perf line's live
+     * figures, host_perf_live_get), or -1 when there are none (held by the menu, in the background, not started). For
+     * SlowNote.
+     */
+    static native int nativeSpeedPercent();
+
     /** The Benchmark: its window starts at the game's next host frame (host_perf_bench_mark). */
     static native void nativeBenchMark();
 
