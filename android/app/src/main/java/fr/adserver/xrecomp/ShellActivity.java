@@ -44,6 +44,8 @@ public class ShellActivity extends SDLActivity {
     /** The overlay pad both the companion panel and the on-screen pad drive (XBA-42). */
     private final OverlayMixer mixer = new OverlayMixer(new NativeOverlay(this));
     private TouchControls touch;
+    /** A console game without a valid pack: its interpreter runs it (SlowNote says so when far below speed). */
+    private boolean unprepared;
     /** « shell: fps N » every 10 s while started, panel or not (Device check: fps with the panel on and off). */
     private final android.os.Handler fpsLog = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable fpsTick = new Runnable() {
@@ -89,8 +91,10 @@ public class ShellActivity extends SDLActivity {
          * device check. */
         if (dir != null && new File(dir).isFile()) {
             Pack.Route r = Pack.route(getFilesDir(), new File(dir));
-            if (r != null && r.console != Console.XBOX)
+            if (r != null && r.console != Console.XBOX) {
                 Log.i(LauncherActivity.TAG, "shell: " + r.console.id + " game " + r.key + ", pack " + r.check);
+                unprepared = r.check != Pack.Check.VALID;   // the interpreter runs it (XRECOMP-13: SlowNote)
+            }
         }
         /* A disc image read in place (XBA-126): the folder is its companion (XBEs and disc.json); the runtime gets
          * the image itself, its path or fds opened here from the persisted documents. Opened again at every
@@ -132,6 +136,8 @@ public class ShellActivity extends SDLActivity {
         touch.checkRun(checked);   // never the on-screen pad during a library check
         if (console == Console.N64)   // « Compilation des shaders… 7/13 » while the Vulkan RDP builds its pipelines
             new ShaderOverlay(this, MenuNative::nativeShaderProgress).attach();
+        if (unprepared)   // « Not prepared: running at 7 % speed. Prepare it for a playable speed. » (XRECOMP-13)
+            new SlowNote(this, MenuNative::nativeSpeedPercent).attach();
         touch.attach();   // under the menu
         menu.attach();
         companion = new CompanionScreen(this, "shell", ctx -> {

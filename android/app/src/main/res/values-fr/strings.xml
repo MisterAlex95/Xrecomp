@@ -451,6 +451,8 @@
     <string name="SHADERS_COMPILING_N">Compilation des shaders… %1$d</string>
     <string name="SHADERS_COMPILING_COUNT">Compilation des shaders… %1$d/%2$d</string>
     <string name="SHADERS_READY">Shaders prêts</string>
+    <!-- XRECOMP-13: over an unprepared console game far below speed (SlowNote) -->
+    <string name="SLOW_UNPREPARED">Non préparé : le jeu tourne à %1$d %% de sa vitesse. Préparez-le pour une vitesse jouable.</string>
     <string name="VKD_SELECT_FAILED">Le choix n\'a pas pu être enregistré.</string>
     <string name="VKD_GAME_RUNNING">Un jeu est en cours : un nouveau choix s\'applique à son prochain démarrage.</string>
     <string name="VKD_DOWNLOADING">Téléchargement du pilote…</string>

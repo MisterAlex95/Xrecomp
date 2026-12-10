@@ -1900,7 +1900,7 @@ as the client side, and Dolphin's behaviour read for facts only.
   GPU only) that first picture is whatever RAM holds.
 - `gc_runtime`: states in `<save dir>/gc-<KEY>/state<N>.st` beside the memory cards (`recomp_states_attach`, console
   `gc`), saved and loaded between fields under the run's mutex by any thread, a thumbnail of the XFB, the clock reset
-  after a load, the automatic slot when the player leaves (Resume). Rewind (`recomp_rewinder`) is off unless
+  after a load, the automatic slot when the player leaves (Resume), once the VI has shown a picture in the run (XRECOMP-13: before that it is refused, and an automatic slot resumed in that run is removed; ctest `gc_resume`). Rewind (`recomp_rewinder`) is off unless
   `RECOMP_REWIND=1` (a capture every 4 fields; a state is up to ~42 MB with MEM1 and ARAM full, XOR-delta coded in the
   ring, `RECOMP_REWIND_MB` caps it: about 15-25 KB a capture for our homebrew, 2-8 ms each). The hotkeys
   (`recomp_hotkeys.h`): pad chords and the desktop keys (Tab hold fast-forward, F1-F4, Shift+F1-F4) save / load /

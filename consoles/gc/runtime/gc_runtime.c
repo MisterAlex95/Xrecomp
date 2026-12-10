@@ -15,7 +15,7 @@
  * Save states, rewind, cheats (XBA-264; recomp_states.h, recomp_rewind.h, recomp_cheats.h), the N64 runtime's way:
  * states (gc_state.c) in <save dir>/gc-<KEY>/state<N>.st beside the memory cards, saved and loaded between fields
  * under s_mu by any thread (the in-game menu, the hotkeys), a thumbnail from the XFB in RAM, the clock reset after a
- * load; the automatic slot (Resume) when the player leaves. Rewind is on unless RECOMP_REWIND=0 (XBA-278; a capture
+ * load; the automatic slot (Resume) when the player leaves, once the VI has shown a picture (XRECOMP-13). Rewind is on unless RECOMP_REWIND=0 (XBA-278; a capture
  * is gc_state_save_rewind's 41 MB, every page in a fixed layout, XOR-delta coded in the ring under RECOMP_REWIND_MB,
  * spaced out by recomp_rewinder_frame when it costs more than 1 ms per field). Cheats: RECOMP_CHEATS_FILE's Action Replay / Gecko codes after every field, on MEM1 through
  * gc_cheat_read32 / _write32 (a code patch makes the lifted code there check its span again: the interpreter runs
@@ -502,6 +502,12 @@ static void pack_line(gc_machine *m, int run)
 static char s_state_dir[1200]; /* <save dir>/gc-<KEY>, "" without a save dir */
 static char s_state_key[48];   /* the title key states are written with and checked against */
 static int s_state_loaded;     /* a state was loaded: the loop resets its clock (under s_mu) */
+/* XRECOMP-13: the VI has scanned out a framebuffer in this run (or the machine holds one now, a state loaded with a
+ * picture). Until then the automatic slot is not written: a resume would bring back a start that never showed a
+ * picture (an unprepared game interpreted far below speed, quit before its first picture, black at every resume).
+ * Under s_mu. s_resumed_auto: this run's start loaded the automatic slot, which then goes when the player leaves
+ * before any picture (it held no picture either): the next start is a cold boot. */
+static int s_vi_seen, s_resumed_auto;
 
 /* recomp_states_save's callback, any thread: the state and a thumbnail of the XFB in RAM, taken under s_mu (between
  * fields), then written to <dir>/state<slot>.st. */
@@ -522,6 +528,17 @@ static int state_save_op(int slot, void *user)
     if (!s_m) {
         pthread_mutex_unlock(&s_mu);
         return RECOMP_STATE_ENOGAME;
+    }
+    if (!s_vi_seen && gc_xfb_addr(s_m))
+        s_vi_seen = 1;
+    if (slot == RECOMP_STATE_AUTO && !s_vi_seen) {
+        int drop = s_resumed_auto;
+        pthread_mutex_unlock(&s_mu);
+        printf("gc: automatic slot not written: no picture shown yet (a resume would start black)%s\n",
+               drop && remove(path) == 0 ? "; the one resumed, as black, removed: the next start is a cold boot"
+                                         : "");
+        fflush(stdout);
+        return RECOMP_STATE_EREFUSED;
     }
     size_t cap = gc_state_size(s_m), n = 0;
     uint8_t *blob = malloc(cap);
@@ -567,8 +584,11 @@ static int state_load_op(int slot, void *user)
             rc = RECOMP_STATE_ENOGAME;
         } else {
             rc = gc_state_load(s_m, s_state_key, blob, n, why, sizeof why); /* GC_STATE_* = RECOMP_STATE_* */
-            if (rc == GC_STATE_OK)
+            if (rc == GC_STATE_OK) {
                 s_state_loaded = 1;
+                if (gc_xfb_addr(s_m))
+                    s_vi_seen = 1;
+            }
         }
         pthread_mutex_unlock(&s_mu);
     }
@@ -715,8 +735,14 @@ started:;
     recomp_cheat_bus cheat_bus = {m, NULL, NULL, cheat_read32, cheat_write32, 1, NULL, 0, NULL};
     unsigned cheat_polls = 0;
     int resume = recomp_states_resume_enabled() && s_state_dir[0];
+    pthread_mutex_lock(&s_mu);
+    s_vi_seen = s_resumed_auto = 0;
+    pthread_mutex_unlock(&s_mu);
     if (resume) {
         int r = recomp_states_resume();
+        pthread_mutex_lock(&s_mu);
+        s_resumed_auto = r == RECOMP_STATE_OK;
+        pthread_mutex_unlock(&s_mu);
         printf("gc: resume from the automatic slot: %s\n", r == RECOMP_STATE_EEMPTY ? "nothing saved yet"
                                                                                     : recomp_states_error(r));
     }
@@ -875,6 +901,8 @@ started:;
                     recomp_cheats_apply(&cheats, &cheat_bus);
                 recomp_rewinder_frame(&rw, rewind_size, rewind_save, m);
             }
+            if (!r && !s_vi_seen && gc_xfb_addr(m))
+                s_vi_seen = 1; /* the first picture of the run: the automatic slot may be written */
             if (s_state_loaded) { /* a state came in (the menu, a hotkey): the clock starts again from it */
                 s_state_loaded = 0;
                 next = now_ns();
