@@ -238,7 +238,7 @@ public class LauncherPrepareTest {
             Widgets.PillButton report = pillNamed(a.getWindow().getDecorView(), app.getString(R.string.REPORT_BUTTON));
             assertNotNull("the Send report pill", report);
             report.performClick();
-            shadowOf(Looper.getMainLooper()).idle();
+            awaitSheet(a);
             assertNotNull(a.sheetForTest());
             CrashReport r = a.reportShownForTest();
             assertNotNull(r);
@@ -252,7 +252,7 @@ public class LauncherPrepareTest {
             assertTrue(posted.isEmpty());
             // Again, then Send (the sheet's first row).
             report.performClick();
-            shadowOf(Looper.getMainLooper()).idle();
+            awaitSheet(a);
             a.focusForTest().performClick();
             for (int i = 0; i < 200 && posted.isEmpty(); i++)
                 Thread.sleep(10);
@@ -266,6 +266,29 @@ public class LauncherPrepareTest {
         } finally {
             CrashReport.transport = CrashReport.HTTP;
         }
+    }
+
+    /** The report is made off the UI thread (its log is masked), then its sheet opens. */
+    private static void awaitSheet(LauncherActivity a) throws Exception {
+        for (int i = 0; i < 500 && a.sheetForTest() == null; i++) {
+            Thread.sleep(10);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    /** No prepare.log (deleted, never written): the report is offered without it. */
+    @Test
+    public void aMissingLogDoesNotBlockTheReport() throws Exception {
+        withToolchain();
+        status(PrepareProtocol.FAILED, "compile", 4, 37, -1, "3 files failed", "CC_FAILED");
+        PrepareService.logFile(app, TID).delete();
+        LauncherActivity a = launch(null);
+        pillNamed(a.getWindow().getDecorView(), app.getString(R.string.REPORT_BUTTON)).performClick();
+        awaitSheet(a);
+        CrashReport r = a.reportShownForTest();
+        assertNotNull(r);
+        assertNull(r.log);
+        assertEquals("CC_FAILED: 3 files failed", r.value);
     }
 
     /** The report sheet on 4:3 and square screens: Send and Cancel stay on screen. */
@@ -287,7 +310,7 @@ public class LauncherPrepareTest {
         status(PrepareProtocol.FAILED, "compile", 4, 37, -1, "clang: error: 3 files failed to compile", "CC_FAILED");
         LauncherActivity a = launch(null);
         pillNamed(a.getWindow().getDecorView(), app.getString(R.string.REPORT_BUTTON)).performClick();
-        shadowOf(Looper.getMainLooper()).idle();
+        awaitSheet(a);
         View send = a.focusForTest();
         assertTrue(send instanceof Widgets.MenuRow);
         int[] at = new int[2];

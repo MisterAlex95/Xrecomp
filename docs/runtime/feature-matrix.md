@@ -63,7 +63,7 @@ runtimes now call instead of four copies; the window, its shaders, frame generat
 Crash reports (« Send report », XBA-334: a failed Prepare or the last game's run, sent to the project's Rustrak server
 only when the player presses Send): the Android app (`app/CrashReport`, XBA-335) and the macOS launcher
 (`macos/Sources/XRecompCore/CrashReport.swift`, XBA-342), for every console they run, with the same envelope,
-fingerprint and scrubbing (home folders included, one set of test vectors on both sides) and the same tags but the
+fingerprint and scrubbing (home folders included, a Prepare's file names too, one set of test vectors on both sides) and the same tags but the
 host's own: Android's `android` (SDK level) and `abi`, the Mac's `os` (macOS version) and `arch`. Not on Linux or
 Windows: neither has a launcher, only the `xrecomp` command line and the game window, so there is no screen to show
 the report and its Send button, and a command line that posted logs by itself would break the rule that nothing leaves

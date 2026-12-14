@@ -3158,13 +3158,30 @@ environment `release` or `debug`, tags `kind` (`prepare` / `game`), `console`, `
 `android`, `abi`, plus `prepare_code` or `end` (how the process ended, from the header of `last-game.log`); the
 fingerprint groups by console, game, code or end, and the crash's first native frame (`#00 pc …`, addresses dropped).
 The log is `prepare.log` or the dump of « Share the last game's log », trimmed to 256 KB (its first 32 KB and its end,
-the cut said in the file).
+the cut said in the file). A failed Prepare without a readable log is reported without one.
 
-Everything is scrubbed first: shared storage, SD card and USB paths keep only the file name (`<path>/Halo.iso`), the
-app's own folders keep their names (`<app:fr.adserver.xrecomp.shell>/files/…`), desktop home folders (`/Users/<name>/…`,
-`/home/<name>/…`, `C:\Users\<name>\…`, XBA-342, the macOS launcher's patterns) keep only the file name and the Mac
-launcher's data folder its names (`<app:xboxrecomp>/…`), URLs lose their host and login
-(`smb://<host>/…`), magnet links, IPv4 / IPv6 and e-mail addresses go. No game data is ever read into a report.
+In Rustrak the log is an attachment of the event, not a field of it: the event's page lists it, as does
+`GET /api/projects/<id>/issues/<issue>/events/<event>/attachments`; the MCP's `get_event` says nothing of it.
+
+**A failed Prepare** (`PrepareMask`, the message and `prepare.log`): no folder and no file name of the player's, only
+the file's type. A path, a `content://` or network address reads `<path>/<name>.iso` (spaces, accents and all: it goes
+on until something that cannot be part of a name, so words after it may go too); a game file named without its folder,
+`<name>.cue`; and the name of the file this Prepare read, wherever it is written. PrepareService notes that name in
+`files/prepare/<TID>/sources` (never sent). What stays: the app's own folders (`<app:…>/files/work/<TID>/…`), the
+system's, `default.xbe` and the like, source files (`x.py`, `recomp_01.c`). It fails closed: when the masking fails or
+a path is left, the report goes without its log (or its message). The game's name is its own field of the report, as
+the sheet shows; a ROM's or a PlayStation disc's is often its file's name.
+
+What can still get through a Prepare's masking: a folder's or a file's name written alone, with neither a path nor a
+game file's type, when it is not the file the Prepare read; the part of a folder's name after text that looks like the
+end of a path (`: `, ` --word`); a source file's name (`.py`, `.c`…).
+
+**A game's run and « Report a problem »** are scrubbed: shared storage, SD card and USB paths keep only the file name
+(`<path>/Halo.iso`), the app's own folders keep their names (`<app:fr.adserver.xrecomp.shell>/files/…`), desktop home
+folders (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`, XBA-342, the macOS launcher's patterns) keep only
+the file name and the Mac launcher's data folder its names (`<app:xboxrecomp>/…`), URLs lose their host and login
+(`smb://<host>/Halo.iso`, a document's `content://<host>/Halo.iso`: the folders too), magnet links, IPv4 / IPv6 and
+e-mail addresses go. No game data is ever read into a report.
 
 Offline or refused (not 2xx): one retry, then the envelope waits in `files/reports/` (the newest 5) and leaves after
 the next report that gets through.
@@ -3177,7 +3194,7 @@ Check on the device (Alex):
 1. Make a Prepare fail (for example fill the storage): the failed screen shows **Send report**.
 2. Press it: the sheet shows the four lines, Send focused. B: nothing sent.
 3. Again, Send: « Report sent. Thank you! ». On rustrak.adserver.fr › XRecomp, a new issue with the console, title id,
-   device and `prepare.log` attached, no `/storage` or `/sdcard` path in it.
+   device and `prepare.log` attached, no folder and no file name of yours in it (`<path>/<name>.iso`).
 4. Crash a game, come back to the launcher, Settings › Advanced › **Send a report about the last game** › Send: a
    second issue, « Game: native crash … », with `last-game.log` and the top frame.
 5. Airplane mode, send a report: « Could not send … ». Network back, send another: both arrive.
@@ -3260,7 +3277,7 @@ With it on:
 | Item | When | What it holds |
 |---|---|---|
 | Crash report | a game run ended in a crash or « not responding » | the envelope « Send report » sends (`CrashReport.game`, same scrubbing): how it ended, the game's name and key, console, device model, Android and app version, the scrubbed `last-game.log`, the run's breadcrumbs |
-| Prepare failure report | the launcher shows a failed Prepare (the Preparing screen with **Send report**; once per title and failure, after the option was turned on) | the envelope of `CrashReport.prepare` with `prepare.log`, scrubbed |
+| Prepare failure report | the launcher shows a failed Prepare (the Preparing screen with **Send report**; once per title and failure, after the option was turned on) | the envelope of `CrashReport.prepare` with `prepare.log`, masked (`PrepareMask`) |
 | Session (release health) | every game run, once it has ended | `sid` (random, per run), `did` (the random install id), `init` true, `started`, `timestamp`, `status` (`exited`, `crashed` or `abnormal`), `errors` (1 for a crash), `duration` (launch to the process's end), `attrs.release` (`xrecomp@<version>`) and `attrs.environment`. Nothing else: no title, no device, no user |
 
 Nothing identifies a device but the install id: a UUID made when the option is turned on, replaced by **Reset**,

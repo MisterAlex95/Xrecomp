@@ -107,6 +107,10 @@ final class CrashReport {
 
     private static final Pattern MAGNET = Pattern.compile("magnet:\\?\\S+");
     private static final Pattern URL_ANY = Pattern.compile("\\b([A-Za-z][A-Za-z0-9+.-]{1,15})://[^/\\s\"'<>]+");
+    /** The folders of a document's or a network file's address (after URL_ANY): the share, « primary%3AGames%2F ». */
+    private static final Pattern URL_DIRS = Pattern.compile(
+            "\\b((?:content|file|smb|ftps?|sftp|nfs|davs?)://(?:<host>)?)/(?:[^/\\n\\t\"<>:]+/)++");
+    private static final Pattern DOC_DIRS = Pattern.compile("(content://<host>/)[^\\s\"'<>]*%(?i:2F|3A)");
     private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}");
     private static final Pattern IPV4 = Pattern.compile("(?<![\\d.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![\\d.])");
     private static final Pattern IPV6 = Pattern.compile("(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])");
@@ -134,6 +138,8 @@ final class CrashReport {
             return "";
         s = MAGNET.matcher(s).replaceAll("magnet:<link>");
         s = URL_ANY.matcher(s).replaceAll("$1://<host>");
+        s = URL_DIRS.matcher(s).replaceAll("$1/");
+        s = DOC_DIRS.matcher(s).replaceAll("$1");
         s = EMAIL.matcher(s).replaceAll("<email>");
         s = IPV4.matcher(s).replaceAll("<ip>");
         s = IPV6.matcher(s).replaceAll("<ip>");
@@ -568,17 +574,21 @@ final class CrashReport {
 
     // ---- The two kinds -----------------------------------------------------------------------------------------
 
-    /** A failed Prepare: its code and message, the title, and prepare.log. */
+    /**
+     * A failed Prepare: its code and message, the title, and prepare.log when there is one. The message and the log go
+     * through PrepareMask (no folder or file name of the player's); what it cannot mask is left out.
+     */
     static CrashReport prepare(Context c, String key, String title, String code, String msg, File log) {
         CrashReport r = base(c, KIND_PREPARE);
         r.type = "PrepareFailed";
-        r.value = (code == null || code.isEmpty() ? "?" : code) + (msg == null || msg.isEmpty() ? "" : ": " + msg);
+        String m = PrepareMask.message(msg, log);
+        r.value = (code == null || code.isEmpty() ? "?" : code) + (m == null || m.isEmpty() ? "" : ": " + m);
         game(r, key, title);
         r.tags.put("prepare_code", code);
         r.fingerprint.addAll(Arrays.asList("prepare", r.tags.get("console"), key == null ? "" : key,
                                            code == null ? "" : code));
         r.logName = "prepare.log";
-        r.log = read(log);
+        r.log = PrepareMask.log(log);
         return r;
     }
 

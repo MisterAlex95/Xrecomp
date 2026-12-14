@@ -848,8 +848,13 @@ final class AppStore: LauncherActions {
         case .prepare(let id):
             guard let g = model.game(id), case .failed(let code, let message, _, let log)? = g.prepare else { return }
             // The key as AppPaths names the title's folder (Xbox IDs upper case), the same on every path here.
-            report = .prepare(host: host, key: g.titleId.map { paths.title($0).titleId }, title: g.name, code: code,
-                              message: message, log: log)
+            let key = g.titleId.map { paths.title($0).titleId }, name = g.name, source = g.entry.path
+            reportWork.async {   // masking a long log takes a moment
+                let r = CrashReport.prepare(host: host, key: key, title: name, code: code, message: message, log: log,
+                                            source: source)
+                DispatchQueue.main.async { AppStore.current?.model.report = ReportDraft(report: r, server: dsn.host) }
+            }
+            return
         case .game(let id):
             guard let g = model.game(id), let tid = g.titleId else { return }
             let t = paths.title(tid)

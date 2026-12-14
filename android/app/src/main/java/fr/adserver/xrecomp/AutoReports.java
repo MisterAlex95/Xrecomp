@@ -243,7 +243,7 @@ final class AutoReports {
             File d = dir(c, "outbox");
             if (d.mkdirs() || d.isDirectory())
                 Files.write(new File(d, name + ".envelope").toPath(), r.envelope(id, System.currentTimeMillis()));
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             Log.w(TAG, "reports: cannot keep the report: " + e);
         }
     }

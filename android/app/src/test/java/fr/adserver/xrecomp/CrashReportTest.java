@@ -91,13 +91,15 @@ public class CrashReportTest {
         assertEquals("<app:fr.adserver.xrecomp.shell>/files/x",
                      CrashReport.scrub("/data/data/fr.adserver.xrecomp.shell/files/x"));
         // The network library: logins, NAS hosts, magnet links, addresses.
-        assertEquals("smb://<host>/share/Halo.iso", CrashReport.scrub("smb://alex:hunter2@nas.local/share/Halo.iso"));
+        assertEquals("smb://<host>/Halo.iso", CrashReport.scrub("smb://alex:hunter2@nas.local/share/Halo.iso"));
         assertEquals("GET https://<host>/a?b=1", CrashReport.scrub("GET https://user:pw@192.168.1.20:8080/a?b=1"));
         assertEquals("added magnet:<link> ok", CrashReport.scrub("added magnet:?xt=urn:btih:ABCDEF&dn=Halo&tr=udp ok"));
         assertEquals("peer <ip>:6881", CrashReport.scrub("peer 10.0.0.12:6881"));
         assertEquals("peer <ip>", CrashReport.scrub("peer fe80:0:0:0:1c2b:3a4d:5e6f:7a8b"));
         assertEquals("by <email>", CrashReport.scrub("by someone.name+x@example.co.uk"));
-        assertEquals("content://<host>/document/1", CrashReport.scrub("content://com.android.externalstorage.documents/document/1"));
+        assertEquals("content://<host>/1", CrashReport.scrub("content://com.android.externalstorage.documents/document/1"));
+        assertEquals("open content://<host>/Halo.iso ok", CrashReport.scrub("open content://com.android.externalstorage"
+                     + ".documents/tree/primary%3AMes%20Jeux/document/primary%3AMes%20Jeux%2FHalo.iso ok"));
         // What the crash needs stays.
         String bt = "#00 pc 000000000012a40c  /data/app/~~x==/fr.adserver.xrecomp.shell-1/lib/arm64/libtitle.so (func_00012a40+12)";
         assertTrue(CrashReport.scrub(bt), CrashReport.scrub(bt).contains("libtitle.so (func_00012a40+12)"));
