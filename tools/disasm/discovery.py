@@ -1008,7 +1008,7 @@ class StaticDiscovery:
         stop = min(hi, self.d._alias_entries.get(addr) or hi)
         data = self.image.read_bytes_at_va(addr, max(0, stop - addr)) or b""
         end, last = addr, None
-        for insn in self.engine._cs.disasm(data, addr):
+        for insn in self.engine.decode_stream(data, addr):
             if insn.mnemonic in ("int3", "nop") or not any(insn.bytes):
                 break                       # padding: int3, nop, zero fill
             end, last = insn.address + insn.size, insn.mnemonic
