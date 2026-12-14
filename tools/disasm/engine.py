@@ -19,7 +19,7 @@ from capstone.x86_const import (
 from capstone import x86_const
 
 from . import config, ranges
-from .loader import BinaryImage, SectionInfo
+from .loader import MAX_INSN_LEN, BinaryImage, SectionInfo
 
 
 @dataclass
@@ -102,6 +102,10 @@ def _file_end(section, data) -> int:
     return section.virtual_addr + min(raw, len(data))
 
 
+# The most instructions one Capstone call decodes (DisasmEngine.decode_stream).
+DECODE_BATCH = 4096
+
+
 class DisasmEngine:
     """
     x86-32 disassembly engine backed by Capstone.
@@ -140,6 +144,39 @@ class DisasmEngine:
         # the dword table it feeds. disp -> addresses of the reads, so that
         # index_table_length() can find the bound check in front of one.
         self.byte_tables: Dict[int, List[int]] = {}
+
+    def decode_stream(self, data: bytes, addr: int, offset: int = 0):
+        """
+        The instructions Capstone decodes from data[offset:], whose first byte
+        is at `addr`, up to the first undecodable byte or the end of the data:
+        what `self._cs.disasm(data[offset:], addr)` yields, in bounded memory.
+
+        Without a count, Capstone decodes its whole input before it returns,
+        and with detail on every instruction holds its own 1864-byte malloc
+        until the last one is read: some 2 GB for a million instructions.
+        Android's allocator keeps 256 MB per size class, then maps each block
+        by itself, until the process has vm.max_map_count mappings (65530).
+        Capstone does not check that malloc: past some 650,000 instructions
+        tools.disasm died there with SIGSEGV, or with SIGABRT when the
+        allocator gave up first (XRECOMP-14).
+
+        The batches start small because decode_at and the gap sweep mostly
+        want a few instructions out of a long buffer. An x86 instruction is at
+        most MAX_INSN_LEN bytes, so a window never cuts one that belongs to
+        its batch, and a short batch means the decode stopped.
+        """
+        batch = 32
+        while offset < len(data):
+            window = data[offset:offset + batch * MAX_INSN_LEN]
+            count = 0
+            for insn in self._cs.disasm(window, addr, batch):
+                count += 1
+                offset += insn.size
+                addr += insn.size
+                yield insn
+            if count < batch:
+                return
+            batch = min(batch * 2, DECODE_BATCH)
 
     def _classify_instruction(self, cs_insn: CsInsn) -> Instruction:
         """Convert a Capstone instruction to our Instruction type."""
@@ -255,11 +292,9 @@ class DisasmEngine:
 
         while offset < total:
             # Decode from current offset to end of section
-            chunk = data[offset:]
-            chunk_va = va_start + offset
             last_end_offset = offset
 
-            for cs_insn in self._cs.disasm(chunk, chunk_va):
+            for cs_insn in self.decode_stream(data, va_start + offset, offset):
                 if cs_insn.address >= file_end:
                     break  # the loader's zero fill finishes, never starts, code
                 insn = self._classify_instruction(cs_insn)
@@ -609,7 +644,7 @@ class DisasmEngine:
         added = 0
         new_addrs = []
         overlaps = set()
-        for cs_insn in self._cs.disasm(data[offset:], addr):
+        for cs_insn in self.decode_stream(data, addr, offset):
             if cs_insn.address >= file_end:
                 break
             if cs_insn.address != addr and cs_insn.address in self.instructions:
@@ -665,7 +700,7 @@ class DisasmEngine:
             return None
 
         count = 0
-        for decoded in self._cs.disasm(data, addr):
+        for decoded in self.decode_stream(data, addr):
             count += 1
             if count > max_insns:
                 return None
@@ -746,7 +781,7 @@ class DisasmEngine:
             limit = resume + len(data)
             start = resume
             resume = None
-            for decoded in self._cs.disasm(data, start):
+            for decoded in self.decode_stream(data, start):
                 count += 1
                 mnemonic = decoded.mnemonic.lower()
                 if mnemonic == "int3":
@@ -827,7 +862,7 @@ class DisasmEngine:
             # writer defines only its own flags: inc and dec leave CF.
             pending = {"AF", "CF", "OF", "PF", "SF", "ZF"}
             flag = lambda kind, name: getattr(x86_const, f"X86_EFLAGS_{kind}_{name}")
-            for insn in self._cs.disasm(raw[addr - lower:], addr):
+            for insn in self.decode_stream(raw, addr, addr - lower):
                 if (X86_REG_EFLAGS in insn.regs_read
                         and (not insn.eflags or any(
                             insn.eflags & flag("TEST", f) for f in pending))):

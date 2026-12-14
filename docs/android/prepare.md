@@ -429,6 +429,17 @@ slowest cluster, from `cpu_capacity` or `cpuinfo_max_freq`; absent when unreadab
 never its message), `prepare_kind` (`foreground` / `background`), `opt` (`O1` / `O2`), `jobs`, `attempt`, `resumes`.
 No title, no path, no file name, no install id.
 
+## The memory of disasm (XRECOMP-14)
+
+Capstone, given no count, decodes its whole input before it returns, with one 1864-byte malloc per instruction while
+detail is on, and it does not check that malloc. `tools.disasm` gave it whole sections. Android's allocator (scudo)
+keeps 256 MB per size class, then maps every block by itself, until the process has `vm.max_map_count` mappings
+(65530): past some 650,000 instructions decoded in one run, `tools.disasm` ended with SIGSEGV (`malloc(1864) failed`,
+exit -11) or SIGABRT (`Scudo ERROR: internal map failure`, exit -6). Desktop allocators do not show it.
+
+`DisasmEngine.decode_stream` decodes at most 4096 instructions a call. Use it, not `_cs.disasm`, for any buffer whose
+size is the title's (a section, a gap). `tools/disasm/test_decode_stream.py` holds the bound.
+
 ## When the Prepare's process dies (XBA-128)
 
 What a kill costs, step by step: identify, analyse (`disasm`, `func_id`, `abi`) and link have their stamps, so a
