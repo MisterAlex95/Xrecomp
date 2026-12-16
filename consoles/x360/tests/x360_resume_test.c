@@ -6,7 +6,9 @@
  *   still without a frame (the next start is a cold boot); one that was not resumed is left alone.
  * - lit: once the title has swapped, the automatic slot saves, from the menu and when the window closes, resumes at
  *   the next start, and saves again from the resumed state (its swap count came with it). */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
