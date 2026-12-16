@@ -143,6 +143,13 @@ static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
 static x360_machine *s_x;
 static char s_work[1100], s_key[48], s_state_dir[1200];
 static int s_state_loaded;
+/* XRECOMP-15 (XRECOMP-13's rule, the GameCube's): this run's start loaded the automatic slot. The automatic slot is
+ * written only once the machine has swapped a frame (the command processor's swap count, which a loaded state brings
+ * with it): a title quit before its first picture (an unprepared or unsupported title still black) would otherwise
+ * resume to that black start at every launch, and keep doing so after an update or a Prepare that would let it boot.
+ * An automatic slot this run resumed and still picture-less when the player leaves is removed: the next start is a
+ * cold boot. Under s_mu. */
+static int s_resumed_auto;
 static unsigned s_saved_missed;
 static pthread_t s_machine_thread; /* runs the machine and owns the renderer's GL context */
 static int s_machine_thread_set;
@@ -310,6 +317,19 @@ static int state_save_op(int slot, void *user)
         pthread_mutex_unlock(&s_mu);
         return RECOMP_STATE_ENOGAME;
     }
+    x360_stats xs;
+    if (slot == RECOMP_STATE_AUTO) {
+        x360_get_stats(s_x, &xs);
+        if (!xs.gpu_swaps) {
+            int drop = s_resumed_auto;
+            pthread_mutex_unlock(&s_mu);
+            printf("x360: automatic slot not written: no frame swapped yet (a resume would start black)%s\n",
+                   drop && remove(path) == 0 ? "; the one resumed, as black, removed: the next start is a cold boot"
+                                             : "");
+            fflush(stdout);
+            return RECOMP_STATE_EREFUSED;
+        }
+    }
     /* Lazy resolves (RECOMP_X360_RESOLVE=lazy) into memory first, where the GL context is: on the machine's thread
      * (a hotkey, the automatic slot at quit). Elsewhere (the menu, the automatic save thread) the state goes without
      * the resolves of the last 2 frames: after a load the renderer starts over and the title resolves them again. */
@@ -319,7 +339,6 @@ static int state_save_op(int slot, void *user)
     uint8_t *blob = malloc(cap);
     if (blob)
         n = x360_state_save(s_x, s_key, blob, cap);
-    x360_stats xs;
     x360_get_stats(s_x, &xs);
     meta.frames = xs.vblanks;
     int w = 0, h = 0;
@@ -603,9 +622,15 @@ int x360_runtime_run(const x360_runtime_opts *o)
     recomp_cheat_bus cheat_bus = {x, NULL, NULL, cheat_read32, cheat_write32, 1, NULL, 0, NULL};
     unsigned cheat_polls = 0;
     int resume_on = recomp_states_resume_enabled() && s_state_dir[0];
+    pthread_mutex_lock(&s_mu);
+    s_resumed_auto = 0;
+    pthread_mutex_unlock(&s_mu);
     if (resume_on) {
         stage("resume from the automatic slot");
         int r = recomp_states_resume();
+        pthread_mutex_lock(&s_mu);
+        s_resumed_auto = r == RECOMP_STATE_OK;
+        pthread_mutex_unlock(&s_mu);
         printf("x360: resume from the automatic slot: %s\n",
                r == RECOMP_STATE_EEMPTY ? "nothing saved yet" : recomp_states_error(r));
     }

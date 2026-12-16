@@ -2168,7 +2168,10 @@ What is there:
   per shown frame (`x360_run_until`, `X360_FRAME`: waiting threads never take the clock past the frame), paced and
   nudged by the audio queue; pads through `console_pad` (`CONSOLE_PAD_X360`, `RECOMP_X360_PAD_MAP`: the host pad's own
   layout, analog triggers), the keyboard on user 0, the motors to `host_pad_rumble`; save states in
-  `<save dir>/x360-<KEY>/` (the eDRAM is not saved: a load clears the renderer's surfaces), rewind, fast-forward and
+  `<save dir>/x360-<KEY>/` (the eDRAM is not saved: a load clears the renderer's surfaces), the automatic slot
+  (Resume) once the title has swapped a frame (XRECOMP-15, the GameCube's XRECOMP-13 rule: the command processor's swap
+  count, which a loaded state brings; before that it is refused, and an automatic slot resumed in that run is removed;
+  ctest `x360_resume`, on the test title without and with `make_hello.py --swap`), rewind, fast-forward and
   the hotkeys through `recomp_play`, cheats (`RECOMP_CHEAT_X360`: raw big-endian codes on allocated memory), the perf
   line, lifecycle pause; the addresses the pack missed and the shaders met go to the work directory for the next pack.
 
