@@ -76,6 +76,8 @@ def stwu(rs, d, ra):
 
 
 LINGER_MS = 0  # --linger: main sleeps this long before it returns (x360_play's test runs frames; default: none)
+SWAP = False  # --swap: main swaps one frame through a ring of its own before it lingers (x360_resume's lit title)
+SWAP_KRNL = ["MmAllocatePhysicalMemoryEx", "MmGetPhysicalAddress", "VdInitializeRingBuffer", "VdSwap"]
 
 
 def program(addr):
@@ -280,6 +282,18 @@ def program(addr):
     p(A.li(4, 0))
     la(3, "s_end")
     call("DbgPrint")
+    if SWAP:  # --swap: a ring (8 KB of physical memory), VdSwap's 64 words at its start, the write pointer past them
+        p(A.li(3, 0), A.li(4, 0x2000), A.li(5, 4), A.li(6, 0), A.li(7, -1), A.li(8, 0))
+        call("MmAllocatePhysicalMemoryEx")
+        p(A.mr(31, 3))
+        call("MmGetPhysicalAddress")
+        p(A.li(4, 10))
+        call("VdInitializeRingBuffer")
+        # no front buffer, no fetch constant; the width / height pointers (stack arguments 9 and 10) null
+        p(A.li(0, 0), A.stw(0, 0x54, 1), A.stw(0, 0x5C, 1), A.mr(3, 31), A.li(4, 0), A.li(5, 0), A.li(6, 0),
+          A.li(7, 0), A.li(8, 0), A.li(9, 0), A.li(10, 0))
+        call("VdSwap")
+        p(A.li(0, 64), A.lis(11, 0x7FC8), A.stw(0, 4 * 0x1C5, 11))  # CP_RB_WPTR: the command processor runs it
     if LINGER_MS:  # one long relative delay (negative 100 ns units), only with --linger: the default title is unchanged
         v = (-LINGER_MS * 10000) & 0xFFFFFFFF
         p(A.li(0, -1), A.stw(0, 0x60, 1), A.lis(0, (v >> 16) - (0x10000 if v >> 31 else 0)), A.ori(0, 0, v & 0xFFFF),
@@ -387,9 +401,13 @@ def main():
     ap.add_argument("--compression", default="basic", choices=("none", "basic", "normal"))
     ap.add_argument("--key-file")
     ap.add_argument("--linger", type=int, default=0, help="main sleeps MS milliseconds before it returns")
+    ap.add_argument("--swap", action="store_true", help="main swaps one frame (a ring of its own) before it lingers")
     a = ap.parse_args()
-    global LINGER_MS
+    global LINGER_MS, SWAP
     LINGER_MS = a.linger
+    SWAP = a.swap
+    if SWAP:
+        KRNL.extend(SWAP_KRNL)
     key = None
     if a.key_file:
         with open(a.key_file, "rb") as f:

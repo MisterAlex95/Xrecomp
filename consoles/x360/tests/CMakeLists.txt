@@ -20,6 +20,8 @@ project(console_x360_tests C)
 #                    xenon_rt.h) keep their order through two views of one physical page, at -O1 and -O2
 #   x360_window      the renderer on a window's context (xenos_gl_attach at scale 2, the frame texture presented,
 #                    the drawable captured): needs a display (xvfb-run -a ctest -R x360_window), 77 without
+#   x360_resume      the automatic slot waits for the first swapped frame (XRECOMP-15): the test title without and
+#                    with a swap (make_hello.py --swap) under x360_runtime headless (run_resume.sh)
 #   x360_play        the test title played by x360_play headless, frame by frame, to its end (run_play.sh;
 #                    built when SDL2 is there)
 #   x360_hle         the kernel HLE called directly (x360_hle_test.c): formatters, memory, objects, waits, timers,
@@ -171,6 +173,18 @@ if(TARGET x360_runtime)
     add_test(NAME x360_window COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_window.sh $<TARGET_FILE:x360_window_test>
                                        ${CMAKE_CURRENT_BINARY_DIR}/x360_window)
     set_tests_properties(x360_window PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
+if(TARGET x360_runtime)
+    # XRECOMP-15: the automatic slot waits for the first swapped frame (run_resume.sh builds the two titles)
+    add_executable(x360_resume_test x360_resume_test.c)
+    target_link_libraries(x360_resume_test PRIVATE x360_runtime)
+    target_compile_options(x360_resume_test PRIVATE -Wall -Wextra)
+    add_test(NAME x360_resume COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_resume.sh $<TARGET_FILE:x360_resume_test>
+                                       ${CMAKE_CURRENT_BINARY_DIR}/x360_resume)
+    set_tests_properties(x360_resume PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    if(CMAKE_CROSSCOMPILING_EMULATOR) # the script skips a cross build (its packs come from the host's cc)
+        set_property(TEST x360_resume APPEND PROPERTY ENVIRONMENT "XBR_TEST_EMULATOR=${_x360_emu}")
+    endif()
 endif()
 if(TARGET x360_play)
     add_test(NAME x360_play COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_play.sh $<TARGET_FILE:x360_play>
