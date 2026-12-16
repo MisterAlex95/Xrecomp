@@ -410,11 +410,16 @@ the Android app's come from its own event ring; the Mac host keeps none.
 DSN: `$XBA_REPORT_DSN` when set (empty: no report buttons), else the Info.plist key `XBAReportDsn`, else the
 project's server (the same public DSN as the APK's `xba_report_dsn`).
 
-Scrubbing (the Android patterns, both sides in step with the same test vectors: `CrashReportTest.scrubsHomeFolders`
+A failed Prepare's message and log go through `PrepareMask.swift` (the Android app's `PrepareMask`, the same test
+vectors): no folder and no file name of the player's, `<path>/<name>.iso`; a log that cannot be read or masked is left
+out, the report goes without ([app-shell.md](../android/app-shell.md) « Send report » says what stays and what can
+still get through).
+
+Scrubbing a run's log (the Android patterns, both sides in step with the same test vectors: `CrashReportTest.scrubsHomeFolders`
 and `xrecomp-check`'s `report:` checks): the launcher's data folder keeps its names
 (`<app:xboxrecomp>/titles/4D530004/…`), any other path in a home folder (`/Users/<name>/…`, `/home/<name>/…`,
 `C:\Users\<name>\…`) keeps only its file name (`<path>/Halo.iso`), a bare home folder goes whole (`<path>`); URLs
-lose host and login, magnet links, IP and e-mail addresses go; on the Mac the account's short and full names (4
+lose host, login and folders, magnet links, IP and e-mail addresses go; on the Mac the account's short and full names (4
 characters or more) become `<user>` too.
 
 Offline or refused (not 2xx): one retry, then the envelope waits in `<data folder>/reports/` (the newest 5) and leaves

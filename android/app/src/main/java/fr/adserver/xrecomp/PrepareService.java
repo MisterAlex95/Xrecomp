@@ -429,6 +429,9 @@ public class PrepareService extends Service {
         PrepareProtocol.Status end;
         try {
             runner.begin();
+            // What its report must not say (PrepareMask): the source's path or address, a document's own name.
+            PrepareMask.note(statusDir(this, titleId), true, gameDir,
+                             gameDir.startsWith("content:") ? documentName(this, gameDir) : null);
             Environment env = environmentOverride != null ? environmentOverride : PrepareService::realEnvironment;
             try {
                 factory[0] = env.prepare(this, gameDir, titleId, runner);
@@ -773,6 +776,8 @@ public class PrepareService extends Service {
             List<String> files = Console.cueFiles(text);
             if (files.isEmpty())
                 throw new IOException(name + " names no track (no FILE line)");
+            if (runner != null)
+                PrepareMask.note(runner.logFile().getParentFile(), false, files.get(0));
             String want = Ps1Cue.baseName(files.get(0));
             track = null;
             for (String part : cueParts(filesDir(c), spec)) {

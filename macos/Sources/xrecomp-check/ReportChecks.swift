@@ -47,6 +47,7 @@ final class FakeTransport: @unchecked Sendable {
 }
 
 func registerReportChecks() {
+    registerPrepareMaskChecks()
     check("report: DSN") {
         let d = CrashReport.Dsn.parse(CrashReport.defaultDsn)
         expectEq(d?.endpoint, "https://rustrak.adserver.fr/api/1/envelope/")
@@ -75,7 +76,9 @@ func registerReportChecks() {
         expectEq(s("/mnt/media_rw/1A2B-3C4D/x.bin"), "<path>/x.bin")
         expectEq(s("/data/user/0/fr.adserver.xrecomp.shell/files/work/4D530004/prepare.log"),
                  "<app:fr.adserver.xrecomp.shell>/files/work/4D530004/prepare.log")
-        expectEq(s("smb://alex:hunter2@nas.local/share/Halo.iso"), "smb://<host>/share/Halo.iso")
+        expectEq(s("smb://alex:hunter2@nas.local/share/Halo.iso"), "smb://<host>/Halo.iso")
+        expectEq(s("open content://a.documents/tree/primary%3AMes%20Jeux/document/primary%3AMes%20Jeux%2FHalo.iso ok"),
+                 "open content://<host>/Halo.iso ok")
         expectEq(s("GET https://user:pw@192.168.1.20:8080/a?b=1"), "GET https://<host>/a?b=1")
         expectEq(s("added magnet:?xt=urn:btih:ABCDEF&dn=Halo&tr=udp ok"), "added magnet:<link> ok")
         expectEq(s("peer 10.0.0.12:6881"), "peer <ip>:6881")
@@ -255,5 +258,107 @@ func registerReportChecks() {
         let last = CrashReport.lastRun(paths: paths)
         expectEq(last?.titleId, "gba-AXVE-1A2B3C4D")
         expectEq(last?.log.lastPathComponent, "run-20261101-100000.log")
+    }
+}
+
+/// in, masked: the same vectors as the Android app's PrepareMaskTest.VECTORS.
+let prepareMaskVectors: [(String, String)] = [
+    // Shared storage, SD cards: spaces, brackets, apostrophes, accents, other scripts.
+    ("open /storage/emulated/0/Mes Jeux/Été à la mer (Europe) (Fr,De).iso: No such file",
+     "open <path>/<name>.iso: No such file"),
+    ("/storage/1A2B-3C4D/Alex's stuff/ゲーム/ドラゴン 2.cue: PSX.EXE not on the disc",
+     "<path>/<name>.cue: PSX.EXE not on the disc"),
+    ("/sdcard/Alex's stuff/xbox/default.xbe", "<path>/default.xbe"),
+    ("/mnt/media_rw/1A2B-3C4D/x.BIN", "<path>/<name>.bin"),
+    ("/storage/emulated/0/Famille Martin/Halo: no default.xbe in this folder", "<path>: no default.xbe in this folder"),
+    // The command, then Python's own messages.
+    ("x -m tools.prepare /storage/emulated/0/My Games/Night Ops.iso --android --work /data/user/0/fr.adserver.xrecomp.shell/files/work/58410001 --opt 2",
+     "x -m tools.prepare <path>/<name>.iso --android --work <app:fr.adserver.xrecomp.shell>/files/work/58410001 --opt 2"),
+    ("FileNotFoundError: [Errno 2] No such file or directory: '/storage/emulated/0/a b/Les Amis.gba'",
+     "FileNotFoundError: [Errno 2] No such file or directory: '<path>/<name>.gba'"),
+    ("PermissionError: [Errno 13] Permission denied: \"/storage/emulated/0/Alex's/x y.iso\"",
+     "PermissionError: [Errno 13] Permission denied: \"<path>/<name>.iso\""),
+    // Documents and network addresses.
+    ("rom: content://com.android.externalstorage.documents/tree/primary%3AMes%20Jeux/document/primary%3AMes%20Jeux%2F%C3%89t%C3%A9.gba copied to /data/user/0/fr.adserver.xrecomp.shell/files/work/g/rom.gba (9 bytes)",
+     "rom: content://<path>/<name>.gba copied to <app:fr.adserver.xrecomp.shell>/files/work/g/rom.gba (9 bytes)"),
+    ("no access to content://com.android.providers.media.documents/document/alex: denied",
+     "no access to content://<path>: denied"),
+    ("open smb://alex:123@nas.local:445/Famille Martin/Halo 2.iso", "open smb://<path>/<name>.iso"),
+    // Home folders, drives, the launchers' own folders.
+    ("File \"/Users/zoé martin/src/Xrecomp/tools/prepare/x.py\", line 5", "File \"<path>/x.py\", line 5"),
+    ("/home/zoe/b/gen/recomp_01.c:12:5: error: expected ';'", "<path>/recomp_01.c:12:5: error: expected ';'"),
+    ("cc -I/Users/zoe/inc", "cc -I<path>"),
+    ("/Volumes/Disque de Zoé/Jeux/Halo.iso: short read", "<path>/<name>.iso: short read"),
+    ("log C:\\Users\\Zoé Martin\\Jeux\\x.iso", "log <path>/<name>.iso"),
+    ("/Users/zoé/Library/Application Support/xboxrecomp/titles/58410004/work/a.log",
+     "<app:xboxrecomp>/titles/58410004/work/a.log"),
+    ("/custom mount/zoe/Halo.iso", "<path>/<name>.iso"),
+    ("/data/data/com.other.app/files/zoe/x.iso", "<path>/<name>.iso"),
+    // Names without a folder.
+    ("Été 2.cue names Piste 1.bin, not found beside it", "<name>.cue <name>.bin, not found beside it"),
+    ("/storage/emulated/0/Zoé/Été.cue names Piste 1.bin", "<path>/<name>.bin"),
+    ("Games/Zoé/Halo 2.iso is cut short", "<name>.iso is cut short"),
+    ("Games (Zoé)/Halo 2.iso is cut short", "<name>.iso is cut short"),
+    // What a report is for stays.
+    ("XBA_PROGRESS step=1/5 id=identify pct=0 msg=finding default.xbe",
+     "XBA_PROGRESS step=1/5 id=identify pct=0 msg=finding default.xbe"),
+    ("$ /data/app/~~r2==/fr.adserver.xrecomp.shell-x==/lib/arm64/libxbapython.so -m tools.disasm /data/user/0/fr.adserver.xrecomp.shell/files/work/55530018/xbe/default.xbe --force --lean",
+     "$ /data/app/~~r2==/fr.adserver.xrecomp.shell-x==/lib/arm64/libxbapython.so -m tools.disasm <app:fr.adserver.xrecomp.shell>/files/work/55530018/xbe/default.xbe --force --lean"),
+    ("tools.disasm failed (exit -11), see /data/user/0/fr.adserver.xrecomp.shell/files/work/55530018/prepare.log",
+     "tools.disasm failed (exit -11), see <app:fr.adserver.xrecomp.shell>/files/work/55530018/prepare.log"),
+    ("$ /data/app/a/libxbapython.so -m tools.xbe_parser /sdcard/Zoé/a b.xbe --json /sdcard/Zoé/a.json",
+     "$ /data/app/a/libxbapython.so -m tools.xbe_parser <path>/<name>.xbe --json <path>"),
+    ("   /* 0x00011000 */ x = a / b; // y", "   /* 0x00011000 */ x = a / b; // y"),
+    ("/system/bin/sh: 1/2", "/system/bin/sh: 1/2"),
+    ("", ""),
+]
+
+func registerPrepareMaskChecks() {
+    check("report: Prepare mask, folders and names (the same vectors as PrepareMaskTest)") {
+        for (text, masked) in prepareMaskVectors {
+            expectEq(PrepareMask.mask(text), masked)
+            expectEq(CrashReport.scrub(PrepareMask.mask(PrepareMask.mask(text))), masked)   // twice changes nothing
+        }
+    }
+
+    check("report: Prepare mask, the known name outside paths") {
+        let name = "Zoé & Léo – vacances", src = "/Users/zoe/Jeux/\(name).chd"
+        for n in [name, name.uppercased(), name.decomposedStringWithCanonicalMapping] {
+            expectEq(PrepareMask.mask("msg=\(n) (PS1, key 4009E1ED)", sources: [src]), "msg=<name> (PS1, key 4009E1ED)")
+        }
+        expectEq(PrepareMask.mask("reading /Volumes/Zoé/Mon Jeu.iso\r\nmsg=Mon Jeu (PS1)"),
+                 "reading <path>/<name>.iso\nmsg=<name> (PS1)")
+    }
+
+    check("report: Prepare mask, no log or a cut one") {
+        let d = tempDir("mask"), log = d.appendingPathComponent("prepare.log")
+        let line = "copy /Users/zoe/Mes Jeux/Secrets de Zoé/Été.iso: done\n"
+        let key = ["prepare", "xbox", "55530018", "ANALYSE_FAILED"]
+        func report(_ log: URL?, _ message: String = "x") -> CrashReport {
+            .prepare(host: reportHost, key: "55530018", title: "T", code: "ANALYSE_FAILED", message: message, log: log,
+                     source: "/Users/zoe/Mes Jeux/Été.iso")
+        }
+        for missing in [nil, log, d] {
+            let r = report(missing)
+            expectNil(r.log)
+            expectEq(r.value, "ANALYSE_FAILED: x")
+            expectEq(r.fingerprint, key)
+            expectEq(envelopeItems(r.envelope(eventId: "x", now: Date()))?.items.count, 1)
+        }
+        // What would still name a place of the player's is not sent.
+        expectNil(PrepareMask.safe("left /Users/zoe/x"))
+        expectNil(PrepareMask.safe("left smb://nas/x"))
+        write(log, "FIRST\n" + String(repeating: line, count: PrepareMask.readMax / line.utf8.count + 2000) + "LAST\n")
+        for l in String(decoding: PrepareMask.read(log, max: 100_003) ?? Data(), as: UTF8.self).split(separator: "\n") {
+            expect(l == "FIRST" || l == "LAST" || l + "\n" == line || l.hasSuffix(" bytes cut ----"), String(l))
+        }
+        let r = report(log, "/Users/zoe/Mes Jeux/Été.iso: bad")
+        expectEq(r.value, "ANALYSE_FAILED: <path>/<name>.iso: bad")
+        expectEq(r.fingerprint, key)
+        let sent = envelopeItems(r.envelope(eventId: "x", now: Date()))?.items.last?.1 ?? Data()
+        expectEq(sent.count, CrashReport.logMax)
+        let s = String(decoding: sent, as: UTF8.self)
+        expect(s.hasPrefix("FIRST\n") && s.hasSuffix("LAST\n"), "the first lines and the end")
+        for w in ["Jeux", "Secrets", "Zoé", "Été", "zoe"] { expect(!s.contains(w), w) }
     }
 }

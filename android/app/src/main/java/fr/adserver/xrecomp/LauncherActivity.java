@@ -5721,16 +5721,23 @@ public class LauncherActivity extends Activity {
 
     // ---- « Send report » (XBA-335) -----------------------------------------------------------------------------
 
-    /** « Send report » beside a failed Prepare: its code, message and prepare.log. */
+    /** « Send report » beside a failed Prepare: its code, message and prepare.log (masked: PrepareMask). */
     private void reportPrepare() {
         String tid = prepTid();
-        if (tid == null || !PrepareService.logFile(this, tid).isFile()) {
+        PrepareProtocol.Status s = readPrepStatus();
+        if (tid == null || s == null && !PrepareService.logFile(this, tid).isFile()) {
             setNote(getString(R.string.SHARE_LOG_NONE), NOTE_INFO);
             return;
         }
-        PrepareProtocol.Status s = readPrepStatus();
-        confirmReport(CrashReport.prepare(this, tid, prepTitle(), s == null ? "" : s.code, s == null ? "" : s.msg,
-                                          PrepareService.logFile(this, tid)));
+        String title = prepTitle();
+        new Thread(() -> {   // masking the log takes a moment; no log: the report goes without
+            CrashReport r = CrashReport.prepare(this, tid, title, s == null ? "" : s.code, s == null ? "" : s.msg,
+                                                PrepareService.logFile(this, tid));
+            runOnUiThread(() -> {
+                if (!isFinishing())
+                    confirmReport(r);
+            });
+        }, "report-prepare").start();
     }
 
     /** « Send a report about the last game » (Settings › Advanced): the dump of « Share the last game's log ». */

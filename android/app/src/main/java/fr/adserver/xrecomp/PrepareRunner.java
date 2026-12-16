@@ -253,6 +253,8 @@ final class PrepareRunner {
             long len = r.length(), from = Math.max(0, len - TOOL_LOG_TAIL);
             log.println("=== " + f + (from > 0 ? " (last " + TOOL_LOG_TAIL + " of " + len + " bytes)" : ""));
             r.seek(from);
+            if (from > 0)
+                r.readLine();   // from a whole line: the end of a cut path is no path to a report's masking
             byte[] buf = new byte[1 << 16];
             int n;
             while ((n = r.read(buf)) > 0)

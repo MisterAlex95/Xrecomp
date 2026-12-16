@@ -69,6 +69,10 @@ public struct CrashReport: Sendable {
 
     private static let magnet = re(#"magnet:\?\S+"#)
     private static let urlAny = re(#"\b([A-Za-z][A-Za-z0-9+.-]{1,15})://[^/\s"'<>]+"#)
+    /// The folders of a document's or a network file's address (after urlAny).
+    private static let urlDirs = re(
+        #"\b((?:content|file|smb|ftps?|sftp|nfs|davs?)://(?:<host>)?)/(?:[^/\n\t"<>:]+/)++"#)
+    private static let docDirs = re(#"(content://<host>/)[^\s"'<>]*%(?i:2F|3A)"#)
     private static let email = re(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"#)
     private static let ipv4 = re(#"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"#)
     private static let ipv6 = re(#"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])"#)
@@ -110,6 +114,8 @@ public struct CrashReport: Sendable {
         guard var s = text, !s.isEmpty else { return "" }
         s = replace(magnet, s, "magnet:<link>")
         s = replace(urlAny, s, "$1://<host>")
+        s = replace(urlDirs, s, "$1/")
+        s = replace(docDirs, s, "$1")
         s = replace(email, s, "<email>")
         s = replace(ipv4, s, "<ip>")
         s = replace(ipv6, s, "<ip>")
@@ -242,18 +248,21 @@ public struct CrashReport: Sendable {
 
     // ---- The two kinds -------------------------------------------------------------------------------------------
 
-    /// A failed Prepare: its code and message, the title, and prepare.log (or launcher-prepare.log).
+    /// A failed Prepare: its code and message, the title, and prepare.log (or launcher-prepare.log) when there is
+    /// one. The message and the log go through PrepareMask (no folder or file name of the player's; source: the game's
+    /// file); what it cannot mask is left out.
     public static func prepare(host: Host, key: String?, title: String?, code: String?, message: String?,
-                               log: URL?) -> CrashReport {
+                               log: URL?, source: String? = nil) -> CrashReport {
         var r = base(host, kindPrepare)
-        let c = code ?? "", m = message ?? ""
+        let sources = source.map { [$0] } ?? []
+        let c = code ?? "", m = PrepareMask.message(message ?? "", sources: sources) ?? ""
         r.type = "PrepareFailed"
         r.value = (c.isEmpty ? "?" : c) + (m.isEmpty ? "" : ": " + m)
         r.setGame(key, title)
         r.tags["prepare_code"] = c
         r.fingerprint = ["prepare", r.tags["console"] ?? "", key ?? "", c]
         r.logName = log?.lastPathComponent ?? "prepare.log"
-        r.log = read(log)
+        r.log = PrepareMask.log(log, sources: sources)
         return r
     }
 

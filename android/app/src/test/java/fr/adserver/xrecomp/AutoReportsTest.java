@@ -106,7 +106,7 @@ public class AutoReportsTest {
     }
 
     @Test
-    public void nothingLeavesWithTheOptionOff() {
+    public void nothingLeavesWithTheOptionOff() throws Exception {
         long t = now();
         run(t + 1000, t + 5000, 100, "native crash", 0);
         AutoReports.Run r = AutoReports.collect(c, false);
@@ -121,7 +121,14 @@ public class AutoReportsTest {
         s.state = PrepareProtocol.FAILED;
         s.code = "RECOMP_FAILED";
         s.updatedAt = t + 9000;
-        assertTrue(AutoReports.prepareFailed(c, "4D530004", "Halo", s, null));
+        PrepareMask.masker = (text, names) -> {
+            throw new AssertionError("a log was read with the option off");
+        };
+        File log = File.createTempFile("prepare", ".log");
+        TestSupport.write(log, "a line\n");
+        assertTrue(AutoReports.prepareFailed(c, "4D530004", "Halo", s, log));
+        log.delete();
+        PrepareMask.masker = PrepareMask.MASK;
         assertEquals(0, AutoReports.pending(c));
         assertTrue(c.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
         assertEquals(0, CrashReport.queued(c).length);
@@ -306,7 +313,7 @@ public class AutoReportsTest {
     public void aFailedPrepareIsReportedOnceWithTheOptionOn() throws Exception {
         Telemetry.setAuto(c, true);
         File log = File.createTempFile("prepare", ".log");
-        TestSupport.write(log, "error in /storage/emulated/0/Games/Halo/default.xbe\n");
+        TestSupport.write(log, "error in /storage/emulated/0/Games/Halo/Zoé 1.iso\n");
         PrepareProtocol.Status s = new PrepareProtocol.Status();
         s.state = PrepareProtocol.FAILED;
         s.code = "RECOMP_FAILED";
@@ -328,7 +335,7 @@ public class AutoReportsTest {
         assertEquals(1, posted.size());
         String body = new String(posted.get(0), StandardCharsets.UTF_8);
         assertTrue(body.contains("PrepareFailed"));
-        assertFalse(body.contains("/storage/"));   // scrubbed as « Send report » is
+        assertTrue(body.contains("error in <path>/<name>.iso"));   // masked as « Send report » is (PrepareMask)
         log.delete();
     }
 
