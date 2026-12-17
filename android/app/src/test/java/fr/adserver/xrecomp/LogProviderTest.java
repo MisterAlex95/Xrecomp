@@ -120,6 +120,31 @@ public class LogProviderTest {
         assertEquals("reason 999", LogProvider.reasonName(999));
     }
 
+    /**
+     * XRECOMP-17: MIUI / HyperOS ends a process the player swipes away from the recent apps as REASON_OTHER
+     * « SwipeUpClean »: the player closing the game, not an unknown end. Real kills keep their names.
+     */
+    @Test
+    public void removalFromRecentsIsAPlayersClose() {
+        int other = android.app.ApplicationExitInfo.REASON_OTHER;
+        assertEquals(LogProvider.CLOSED_FROM_RECENTS, LogProvider.reasonName(other, "SwipeUpClean"));
+        assertEquals(LogProvider.CLOSED_FROM_RECENTS, LogProvider.reasonName(other, "OneKeyClean"));
+        assertEquals(LogProvider.CLOSED_FROM_RECENTS, LogProvider.reasonName(other, "remove task"));
+        // The system cleaning by itself, or no description: still an unknown end.
+        assertEquals("reason 13", LogProvider.reasonName(other, "GarbageClean"));
+        assertEquals("reason 13", LogProvider.reasonName(other, "AutoPowerKill"));
+        assertEquals("reason 13", LogProvider.reasonName(other, null));
+        // A crash, not responding or a low-memory kill whatever the description says.
+        assertEquals("killed for memory", LogProvider.reasonName(
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY, "SwipeUpClean"));
+        assertEquals("native crash", LogProvider.reasonName(
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE, "SwipeUpClean"));
+        assertEquals("not responding", LogProvider.reasonName(android.app.ApplicationExitInfo.REASON_ANR,
+                                                              "SwipeUpClean"));
+        assertEquals("stopped by the user", LogProvider.reasonName(
+                android.app.ApplicationExitInfo.REASON_USER_REQUESTED, "remove task"));
+    }
+
     /** No record of the game's end (a fresh install): the dump still says so and is written. */
     @Test
     public void dumpLastGameWithoutARecord() throws Exception {

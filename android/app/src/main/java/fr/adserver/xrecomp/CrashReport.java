@@ -45,6 +45,8 @@ final class CrashReport {
     String kind = KIND_GAME;
     String type = "", value = "", message = "";
     String release = "", environment = "release";
+    /** The event's level: info for feedback and for a game the player closed, else error (level()). */
+    String level = "";
     final Map<String, String> tags = new LinkedHashMap<>();
     final List<String> fingerprint = new ArrayList<>();
     String logName = "log.txt";
@@ -182,6 +184,10 @@ final class CrashReport {
 
     // ---- The envelope ------------------------------------------------------------------------------------------
 
+    String level() {
+        return !level.isEmpty() ? level : KIND_FEEDBACK.equals(kind) ? "info" : "error";
+    }
+
     /** The Sentry envelope: a header, the event and (when there is one) the log as a text attachment. */
     byte[] envelope(String eventId, long now) {
         String ts = iso(now);
@@ -189,7 +195,7 @@ final class CrashReport {
         field(ev, "event_id", eventId).append(',');
         field(ev, "timestamp", ts).append(',');
         field(ev, "platform", "java").append(',');
-        field(ev, "level", KIND_FEEDBACK.equals(kind) ? "info" : "error").append(',');
+        field(ev, "level", level()).append(',');
         field(ev, "logger", "xrecomp." + kind).append(',');
         field(ev, "release", release).append(',');
         field(ev, "environment", environment).append(',');
@@ -607,6 +613,8 @@ final class CrashReport {
         r.value = found ? m.group(2).replaceFirst("^[,\\s]+", "").trim() : "";
         game(r, key, title);
         r.tags.put("end", reason);
+        if (LogProvider.CLOSED_FROM_RECENTS.equals(reason) || "stopped by the user".equals(reason))
+            r.level = "info";   // XRECOMP-17: the player ended the game; what the report says is in its log
         Matcher pid = Pattern.compile("(?m)^# game process (\\d+) ended").matcher(text);
         String frame = topFrame(r.log, pid.find() ? pid.group(1) : null);
         r.message = frame.isEmpty() ? "" : "top frame: " + frame;

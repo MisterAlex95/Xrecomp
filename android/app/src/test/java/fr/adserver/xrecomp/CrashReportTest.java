@@ -243,6 +243,25 @@ public class CrashReportTest {
         assertEquals("", n.message);
     }
 
+    /** XRECOMP-17: a report on a game the player swiped away from the recent apps says so, at level info. */
+    @Test
+    public void aGameClosedFromRecentsIsNotAnError() throws Exception {
+        File log = tmp.newFile("last-game.log");
+        TestSupport.write(log, "# XRecomp: the game's last run\n" + LogProvider.exitHeader(
+                4242, 1_700_000_000_000L, LogProvider.reasonName(android.app.ApplicationExitInfo.REASON_OTHER,
+                                                                 "SwipeUpClean"), 0, "SwipeUpClean"));
+        CrashReport r = CrashReport.game(c, "x360-X360-12345678-ABCDEF01", null, log);
+        assertEquals("Game: closed from recents", r.type);
+        assertEquals("(SwipeUpClean)", r.value);
+        assertEquals("info", r.level());
+        assertTrue(new String(r.envelope("e", 0L), StandardCharsets.UTF_8).contains("\"level\":\"info\""));
+        // A crash stays an error.
+        File crash = tmp.newFile("crash.log");
+        TestSupport.write(crash, "# XRecomp: the game's last run\n"
+                                 + LogProvider.exitHeader(4242, 1_700_000_000_000L, "killed for memory", 0, "lmk"));
+        assertEquals("error", CrashReport.game(c, null, null, crash).level());
+    }
+
     /**
      * XRECOMP-10: a call through NULL (« #00 pc 0 <unknown> ») names its first symbolised caller, and of several
      * crashes in the buffer the game process's one (else the newest) is read.

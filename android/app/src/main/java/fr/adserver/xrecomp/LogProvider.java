@@ -110,7 +110,8 @@ public class LogProvider extends ContentProvider {
             if (exit == null)
                 head.append("# no record of how the game's process ended: the last lines of the app's log\n");
             else
-                head.append(exitHeader(exit.getPid(), exit.getTimestamp(), reasonName(exit.getReason()),
+                head.append(exitHeader(exit.getPid(), exit.getTimestamp(), reasonName(exit.getReason(),
+                                                                                 exit.getDescription()),
                                        exit.getStatus(), exit.getDescription()));
             out.write(head.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if (exit != null) {
@@ -158,6 +159,31 @@ public class LogProvider extends ContentProvider {
         return "# game process " + pid + " ended " + fmt.format(new java.util.Date(time)) + ": " + reason
                + (status != 0 ? ", status " + status : "")
                + (description == null || description.isEmpty() ? "" : " (" + description + ")") + "\n";
+    }
+
+    /** What reasonName calls the player closing the game from the recent apps (CLOSED_FROM_RECENTS). */
+    static final String CLOSED_FROM_RECENTS = "closed from recents";
+
+    /**
+     * Descriptions that some systems give a process the player removed from the recent apps, as REASON_OTHER
+     * (XRECOMP-17): MIUI / HyperOS « SwipeUpClean » (swiped away) and « OneKeyClean » (the clear-all button), and
+     * AOSP's « remove task ». Exact words only: the same systems also end processes by themselves under similar names
+     * (« GarbageClean », « LockScreenClean », « AutoPowerKill »…), which stay unknown ends. Stock Android reports the
+     * removal as REASON_USER_REQUESTED, already « stopped by the user ».
+     */
+    private static final java.util.Set<String> RECENTS_REMOVAL = new java.util.HashSet<>(
+        java.util.Arrays.asList("swipeupclean", "onekeyclean", "remove task"));
+
+    /**
+     * ApplicationExitInfo's reason in words, its description read for REASON_OTHER: the player closing the game from
+     * the recent apps is CLOSED_FROM_RECENTS. A crash, not responding or a low-memory kill keeps its name whatever
+     * the description says.
+     */
+    static String reasonName(int r, String description) {
+        if (r == android.app.ApplicationExitInfo.REASON_OTHER && description != null
+            && RECENTS_REMOVAL.contains(description.trim().toLowerCase(java.util.Locale.ROOT)))
+            return CLOSED_FROM_RECENTS;
+        return reasonName(r);
     }
 
     /** ApplicationExitInfo's reason, in words. */

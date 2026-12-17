@@ -152,6 +152,8 @@ public class AutoReportsTest {
         assertEquals("exited", AutoReports.status("exited", 0, false));
         assertEquals("abnormal", AutoReports.status("exited", 1, false));
         assertEquals("exited", AutoReports.status("stopped by the user", 0, false));
+        assertEquals("exited", AutoReports.status(LogProvider.CLOSED_FROM_RECENTS, 0, false));   // XRECOMP-17
+        assertEquals("abnormal", AutoReports.status("reason 13", 0, false));
         assertEquals("exited", AutoReports.status("killed by a signal", 9, true));
         assertEquals("abnormal", AutoReports.status("killed by a signal", 9, false));
         assertEquals("abnormal", AutoReports.status("not responding", 0, false));

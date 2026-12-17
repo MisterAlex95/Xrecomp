@@ -80,7 +80,7 @@ final class AutoReports {
         try {
             for (android.app.ApplicationExitInfo x : am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 16))
                 if (c.getPackageName().equals(x.getProcessName()))
-                    out.add(new Exit(x.getPid(), x.getTimestamp(), LogProvider.reasonName(x.getReason()),
+                    out.add(new Exit(x.getPid(), x.getTimestamp(), LogProvider.reasonName(x.getReason(), x.getDescription()),
                                      x.getStatus()));
         } catch (RuntimeException e) {
             // no record
@@ -90,8 +90,8 @@ final class AutoReports {
 
     /**
      * A run's session status from how its process ended: a crash (native or Java) is crashed; the game leaving by
-     * itself (status 0), the player stopping it, or the launcher ending it (endedByLauncher: the pid it killed) is
-     * exited; everything else (not responding, killed for memory, a signal from elsewhere, a failing exit) abnormal.
+     * itself (status 0), the player stopping it or closing it from the recent apps (XRECOMP-17), or the launcher
+     * ending it (endedByLauncher: the pid it killed) is exited; everything else (not responding, killed for memory, a signal from elsewhere, a failing exit) abnormal.
      */
     static String status(String reason, int exitStatus, boolean endedByLauncher) {
         if (reason == null)
@@ -103,6 +103,7 @@ final class AutoReports {
         case "exited":
             return exitStatus == 0 ? EXITED : ABNORMAL;
         case "stopped by the user":
+        case LogProvider.CLOSED_FROM_RECENTS:
             return EXITED;
         case "killed by a signal":
             return endedByLauncher ? EXITED : ABNORMAL;
