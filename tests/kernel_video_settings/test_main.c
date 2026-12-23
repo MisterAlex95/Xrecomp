@@ -151,6 +151,13 @@ int main(void)
     if (xbox_AvRefreshHz() != 60) { fprintf(stderr, "FAIL: PAL 60 mode is not 60 Hz\n"); failures++; }
     xbox_AvSetDisplayMode(NULL, 0, 0x88070701u /* 640x480 to 480p */, 0, 2560, 0);
     if (xbox_AvRefreshHz() != 60) { fprintf(stderr, "FAIL: 480p mode is not 60 Hz\n"); failures++; }
+    if (xbox_AvActiveLines() != 480) { fprintf(stderr, "FAIL: 480p mode is not 480 lines\n"); failures++; }
+    xbox_AvSetDisplayMode(NULL, 0, 0x880B0A02u /* 1280x720 to 720p */, 0, 5120, 0);
+    if (xbox_AvActiveLines() != 720) { fprintf(stderr, "FAIL: 720p mode is not 720 lines\n"); failures++; }
+    xbox_AvSetDisplayMode(NULL, 0, 0x880E0C03u /* 1920x1080 to 1080i */, 0, 7680, 0);
+    if (xbox_AvActiveLines() != 1080) { fprintf(stderr, "FAIL: 1080i mode is not 1080 lines\n"); failures++; }
+    xbox_AvSetDisplayMode(NULL, 0, 0x44030307u /* 640x480 to PAL-I */, 0, 2560, 0);
+    if (xbox_AvActiveLines() != 576) { fprintf(stderr, "FAIL: PAL-I mode is not 576 lines\n"); failures++; }
     env("RECOMP_PAL60", NULL);
 
     /* The XDK's option numbers (XBA-133): 2 enables closed captions and

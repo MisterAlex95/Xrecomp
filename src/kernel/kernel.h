@@ -1394,6 +1394,9 @@ ULONG xbox_AvCapabilities(void);
 /* The refresh the title's display runs at: 50 for a PAL-I 576-line mode set
  * by AvSetDisplayMode, else 60; before any mode, the console's refresh. */
 ULONG xbox_AvRefreshHz(void);
+/* The lines that display shows: 480, 576 at 50 Hz, 720 or 1080 in those HDTV
+ * modes. What the scanline register counts up to (nv2a_raster_line.h). */
+ULONG xbox_AvActiveLines(void);
 
 /* Older spellings kept so existing call sites still build. */
 #define XC_PARENTAL_CONTROL       XC_P_CONTROL_GAMES
@@ -1450,6 +1453,7 @@ void xbox_log(int level, const char* subsystem, const char* fmt, ...);
  * one field per vblank, so its low bit is the field parity that the field pin
  * (port 0x80C0) reports. */
 uint32_t xbox_VblankCount(void);
+uint64_t xbox_VblankStartNs(void);   /* when the last one was, 0 before any (nv2a_raster_line.h) */
 /* A function to run on every vblank, on the timer thread right after the
  * count (either schedule); NULL removes it. One hook: a later call replaces
  * it. It must be short and must not wait on guest threads -- the vblank's

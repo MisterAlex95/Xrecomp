@@ -1814,6 +1814,18 @@ ULONG xbox_AvRefreshHz(void)
     return (xbox_ConsoleVideoFlags() & XC_VIDEO_FLAGS_60Hz) ? 60 : 50;
 }
 
+/* HDTV mode words name their output in bits 16-23: 0x0B is 720p (0x880B0A02),
+ * 0x0E 1080i (0x880E0C03); 480p and VGA have others. */
+ULONG xbox_AvActiveLines(void)
+{
+    ULONG mode = g_av_display_mode;
+    if ((mode & AV_MODE_OUT_MASK) == 0x80000000u) {
+        if (((mode >> 16) & 0xFFu) == 0x0Bu) return 720;
+        if (((mode >> 16) & 0xFFu) == 0x0Eu) return 1080;
+    }
+    return xbox_AvRefreshHz() == 50 ? 576 : 480;
+}
+
 ULONG __stdcall xbox_AvGetSavedDataAddress(void)
 {
     return g_av_saved_data_address;
