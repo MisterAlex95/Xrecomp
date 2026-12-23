@@ -495,8 +495,13 @@ void nv2a_backend_register(const Nv2aBackend *backend);
 void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
                                              void (*present_sync)(void));
 
-/* The surface a flip presents (FLIP_STALL): the biggest colour surface
- * drawn since the previous flip, as the CPU path presents it. */
+/* The bytes a row of the display mode the title set (AvSetDisplayMode): how
+ * the executor tells the frame from the title's other render targets. */
+void nv2a_pb_set_display_pitch(uint32_t pitch);
+
+/* The surface a flip presents (FLIP_STALL): the biggest colour surface drawn
+ * since the previous flip among those the display can show (linear, the
+ * display mode's pitch first), as the CPU path presents it. */
 typedef struct {
     uint32_t va;                /* guest address of pixel (0,0), resolved */
     uint32_t pitch;             /* bytes per row */

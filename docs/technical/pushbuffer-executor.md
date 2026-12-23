@@ -216,6 +216,16 @@ where unclipped ones do. The framebuffer window takes every other pixel of a
 2×-wide surface instead of showing it black, and the host-side depth buffer is
 wide enough for 1280×960.
 
+## Which Surface a Flip Shows
+
+`FLIP_STALL` names no surface. The executor shows one drawn since the previous
+flip (`note_drawn`), chosen by what the display can scan (`frame_rank`), then by
+size: a linear surface with the pitch `AvSetDisplayMode` gave (doubled when it
+is anti-aliased), then any other linear surface, then a swizzled one. By size
+alone, a title that draws 640x480 frames and also a 1024x512 texture had the
+texture shown, its picture in the left 640 of 1024 columns
+(`tests/nv2a_ffp_backend`, `nv2a-present-surface`).
+
 ## Index Width
 
 The index list was `uint16_t` and held 4096 entries, but `DRAW_ARRAYS` starts

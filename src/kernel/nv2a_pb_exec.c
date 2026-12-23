@@ -324,7 +324,8 @@ static struct {
      * render targets (Burnout 3: 128x128 shadow/reflection maps, pitch 512),
      * often after the main scene, so "last surface drawn" alone picked one of
      * those and read it with the framebuffer's pitch: horizontal noise. The
-     * biggest surface drawn since the last flip is the one being presented. */
+     * biggest surface drawn since the last flip is the one being presented,
+     * among those the display can show (frame_rank). */
     uint32_t drawn_pitch, drawn_x, drawn_y, drawn_w, drawn_h, drawn_bpp;
     uint32_t drawn_format;  /* SET_SURFACE_FORMAT of that surface */
     int drawn_stale;      /* set at a flip: the next draw starts a new frame */
@@ -817,15 +818,41 @@ static uint32_t surface_bpp(void);
 
 static int surface_color_valid(int masked);
 
+/* Bytes a row of the mode the title set (AvSetDisplayMode); 0: none yet. */
+static uint32_t s_display_pitch;
+
+void nv2a_pb_set_display_pitch(uint32_t pitch) { s_display_pitch = pitch; }
+
+/* How likely a surface is the one a flip shows, before its size counts. The
+ * display scans rows, so a swizzled surface is never on screen (0), and a
+ * frame has the display mode's pitch, times the width its anti-aliasing
+ * doubles (2); another linear surface is in between (1), as every linear one
+ * is before a mode is set. By size alone, a title whose 640x480 scene also
+ * goes through a 1024x512 texture had the texture presented: its picture in
+ * the left 640 of 1024 columns. */
+static int frame_rank(uint32_t format, uint32_t pitch)
+{
+    uint32_t sx = (format >> 12) & 0xF ? 2 : 1;
+
+    if (((format >> 8) & 0xF) == 2)
+        return 0;
+    return s_display_pitch && pitch == s_display_pitch * sx ? 2 : 1;
+}
+
 static void note_drawn(void)
 {
+    int rank, held;
+
     /* A depth-only pass (a shadow map at colour offset 0) is not the frame:
      * left to count, its 768x768 surface became "the surface drawn" and the
      * flip presented colour offset 0 by luck of the size check below. */
     if (!surface_color_valid(1))
         return;
+    rank = frame_rank(s_gpu.format, s_gpu.pitch);
+    held = frame_rank(s_gpu.drawn_format, s_gpu.drawn_pitch);
     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
-        && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
+        && (rank < held || (rank == held
+            && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)))
         return;
     s_gpu.drawn_stale = 0;
     s_gpu.drawn_offset = s_gpu.color_offset;
