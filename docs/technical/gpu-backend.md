@@ -1508,7 +1508,7 @@ counted for both. The names:
 | `volume texture, DXT` | a DXT volume on the GPU (not decoded: white). |
 | `texture stage mode 0xNN <name>` | BRDF (8, reads zero), a code that is not a mode, or a mode on a stage it is not valid on (xemu `psh_regs.h`: bump-env on stage 0, DOT_ST on stage 1, ...), on both paths. |
 | `dot-product depth replace (CPU rasteriser)` | a DOT_ZW stage on the CPU path: its colour is drawn, its depth is not replaced. |
-| `logic op`, `polygon mode point`, `polygon mode line`, `flat shading` | the state is set for the batch; nothing models it. |
+| `logic op`, `polygon mode point`, `polygon mode line` | the state is set for the batch; nothing models it. |
 | `stencil test (CPU rasteriser)` | stencil on, CPU path. |
 | `fixed-function texgen mode`, `fixed-function skin mode` | a fixed-function batch with a texgen value the channel does not have (sphere map on R or Q, a map on Q, an unknown value) or a skin mode above `_4`: read as off. |
 | `two-sided lighting (side per vertex)` | lit with two-sided lighting on: the side is picked per vertex (XBA-306). |

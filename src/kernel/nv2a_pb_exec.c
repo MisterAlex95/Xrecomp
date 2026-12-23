@@ -5328,6 +5328,50 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
         raster_xf_triangle(&p0[0], &p0[i], &p0[i + 1]);
 }
 
+/* About 7 MB, so allocated by the first batch that transforms rather than
+ * carried in every build that never turns the executor on. */
+static Nv2aVshOutput *s_xf;
+
+/* SET_SHADE_MODE GL_FLAT: a primitive has one diffuse and one specular
+ * colour, those of its provoking vertex; fog and texture coordinates are
+ * interpolated all the same (xemu's flat varyings). SET_PROVOKING_VERTEX says
+ * which vertex that is, 0 the last and 1 the first (what D3D8 sets), in
+ * OpenGL's convention: a fan's first is i + 1, a polygon's always 0. Quads
+ * count as whole primitives. */
+static int batch_is_flat(void)
+{
+    return s_reg[0x037C / 4] == 0x1D00;
+}
+
+static int flat_first(void)
+{
+    return (s_reg[0x09FC / 4] & 1) != 0;
+}
+
+static void xf_flat_colours(Nv2aVshOutput *o, const Nv2aVshOutput *pv)
+{
+    memcpy(o->d0, pv->d0, sizeof o->d0);
+    memcpy(o->d1, pv->d1, sizeof o->d1);
+}
+
+/* Triangle a, b, c of a batch, provoked by vertex `first` or `last`. */
+static void raster_xf_primitive(uint32_t a, uint32_t b, uint32_t c,
+                                uint32_t first, uint32_t last)
+{
+    const Nv2aVshOutput *pv = &s_xf[flat_first() ? first : last];
+    Nv2aVshOutput v[3];
+    int k;
+
+    if (!batch_is_flat()) {
+        raster_xf_clipped(&s_xf[a], &s_xf[b], &s_xf[c]);
+        return;
+    }
+    v[0] = s_xf[a]; v[1] = s_xf[b]; v[2] = s_xf[c];
+    for (k = 0; k < 3; k++)
+        xf_flat_colours(&v[k], pv);
+    raster_xf_clipped(&v[0], &v[1], &v[2]);
+}
+
 /* Points and lines from transformed vertices, for a back end that draws
  * them: a point is kept when it lies in front of both planes the triangle
  * clipper uses (w > NV_CLIP_W, z at or past the near plane); a segment is
@@ -5423,15 +5467,18 @@ static void xf_points_lines(const Nv2aVshOutput *xf, uint32_t n)
     } else {
         for (k = 0; k < line_segments(s_gpu.prim, n); k++) {
             line_segment(s_gpu.prim, n, k, &a, &b);
-            xf_line(&xf[a], &xf[b]);
+            if (batch_is_flat()) {
+                Nv2aVshOutput v[2];
+                v[0] = xf[a]; v[1] = xf[b];
+                xf_flat_colours(&v[flat_first() ? 1 : 0], &v[flat_first() ? 0 : 1]);
+                xf_line(&v[0], &v[1]);
+            } else {
+                xf_line(&xf[a], &xf[b]);
+            }
         }
     }
     backend_flush(!s_xf_no_tex, 0);
 }
-
-/* About 7 MB, so allocated by the first batch that transforms rather than
- * carried in every build that never turns the executor on. */
-static Nv2aVshOutput *s_xf;
 
 /* Does this batch run the title's vertex program? RECOMP_NO_VSH turns the
  * interpreter off (the batch then falls to the screen-space heuristics). */
@@ -5980,31 +6027,34 @@ static void raster_batch_program(void)
     switch (s_gpu.prim) {
     case NV_PRIM_TRIANGLES:
         for (i = 0; i + 2 < n; i += 3)
-            raster_xf_clipped(&s_xf[i], &s_xf[i+1], &s_xf[i+2]);
+            raster_xf_primitive(i, i + 1, i + 2, i, i + 2);
         break;
     case NV_PRIM_TRIANGLE_STRIP:
         for (i = 0; i + 2 < n; i++) {
             if ((i & 1) && strip_alt_winding())
-                raster_xf_clipped(&s_xf[i+1], &s_xf[i], &s_xf[i+2]);
+                raster_xf_primitive(i + 1, i, i + 2, i, i + 2);
             else
-                raster_xf_clipped(&s_xf[i], &s_xf[i+1], &s_xf[i+2]);
+                raster_xf_primitive(i, i + 1, i + 2, i, i + 2);
         }
         break;
     case NV_PRIM_TRIANGLE_FAN:
+        for (i = 1; i + 1 < n; i++)
+            raster_xf_primitive(0, i, i + 1, i, i + 1);
+        break;
     case NV_PRIM_POLYGON:
         for (i = 1; i + 1 < n; i++)
-            raster_xf_clipped(&s_xf[0], &s_xf[i], &s_xf[i+1]);
+            raster_xf_primitive(0, i, i + 1, 0, 0);
         break;
     case NV_PRIM_QUADS:
         for (i = 0; i + 3 < n; i += 4) {
-            raster_xf_clipped(&s_xf[i], &s_xf[i+1], &s_xf[i+2]);
-            raster_xf_clipped(&s_xf[i], &s_xf[i+2], &s_xf[i+3]);
+            raster_xf_primitive(i, i + 1, i + 2, i, i + 3);
+            raster_xf_primitive(i, i + 2, i + 3, i, i + 3);
         }
         break;
     case NV_PRIM_QUAD_STRIP:
         for (i = 0; i + 3 < n; i += 2) {
-            raster_xf_clipped(&s_xf[i], &s_xf[i+1], &s_xf[i+3]);
-            raster_xf_clipped(&s_xf[i], &s_xf[i+3], &s_xf[i+2]);
+            raster_xf_primitive(i, i + 1, i + 3, i, i + 3);
+            raster_xf_primitive(i, i + 3, i + 2, i, i + 3);
         }
         break;
     default:
@@ -6330,7 +6380,12 @@ static void raster_batch(void)
                            : prim_is_point_line(s_gpu.prim) ? 2u : 3u))
         return;
     if (batch_uses_program() || batch_is_ffp()) {
-        if ((batch_uses_program() || gpu_ffp_enabled()) && raster_batch_backend_program())
+        /* Flat-shaded batches are transformed here, where a primitive's
+         * vertices can be given its colour; the back end draws the result.
+         * ponytail: `flat` varyings would keep them on the GPU, for a second
+         * vertex shader per program; do that if a title spends time here. */
+        if ((batch_uses_program() || gpu_ffp_enabled()) && !batch_is_flat()
+            && raster_batch_backend_program())
             return;
         raster_batch_program();
         return;
@@ -6591,8 +6646,6 @@ static void note_batch_gaps(void)
                 nv2a_gap_note("polygon mode line", 1);
         }
     }
-    if (s_reg[0x037C / 4] == 0x1D00)                    /* SET_SHADE_MODE: GL_FLAT */
-        nv2a_gap_note("flat shading", 1);
     if (!gpu && s_reg[0x032C / 4])                      /* SET_STENCIL_TEST_ENABLE */
         nv2a_gap_note("stencil test (CPU rasteriser)", 1);
     if (batch_is_ffp()) {
