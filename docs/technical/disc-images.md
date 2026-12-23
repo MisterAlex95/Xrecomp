@@ -16,6 +16,11 @@ disc, any format the player has (plain, redump layout, FAT32 split parts, CSO / 
   array of nodes whose children are contiguous and sorted ignoring case. A lookup is a binary search per path
   component; it never touches the image. The log line: `[DISC] mounted <spec>: cso split, 2 part(s), 6900.0 MB, 2311
   entries, tree read in 41 ms`.
+- **A damaged entry does not stop the game.** A bad name, a link out of its table, a directory that loops or a file past
+  the image's end is said (`[DISC] directory "media": 1 damaged entry (a link leaves the table), the rest is
+  read`) and left out, or fails when
+  read; the rest of the disc plays (`xiso_list_damaged`), what a bad link no longer reaches included. Prepare's reader reads past the same things, so without this
+  a disc could be prepared and then exit at once with « Cannot open XBE ». Extraction still refuses such an image.
 - **Reads at the file's offset.** A file read is `xiso_source_pread` at the file's offset in the image: a `pread`
   on the image (or on the right split part), or, for a compressed image, the blocks decoded through a small cache
   (4 MB; a streaming read loads a batch of stored bytes ahead in one `pread`, a random read only its own blocks).

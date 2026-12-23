@@ -688,6 +688,41 @@ static void test_extract_file(void)
     printf("extract one file: ok\n");
 }
 
+/* xiso_list refuses a table with one bad entry; xiso_list_damaged lists the rest and counts it. */
+static void test_list_damaged(void)
+{
+    static const struct { const char *img; uint32_t damaged; const char *lost, *what; } k[] = {
+        { "small.iso", 0, NULL, NULL }, { "self_loop.iso", 1, NULL, "two links lead to one entry" },
+        { "dotdot.iso", 1, "dotdot", "a name no path can hold" }, { "slash.iso", 1, "slash", "a name no path can hold" },
+        { "duplicate.iso", 1, NULL, "the same name twice" }, { "sector_range.iso", 1, NULL, "a file ends past the image" },
+    };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        int fd = open(fixture(k[i].img), O_RDONLY), xbe = 0;
+        xiso_image *img = NULL;
+        xiso_dirent *d = NULL;
+        size_t n = 0;
+        uint32_t damaged = 99;
+        const char *what = "unset";
+        CHECK_RC(xiso_open_fd(fd, &img), 0);
+        CHECK_RC(xiso_list(img, NULL, &d, &n), k[i].damaged ? XISO_ECORRUPT : 0);
+        free(d);
+        CHECK_RC(xiso_list_damaged(img, NULL, &d, &n, &damaged, &what), 0);
+        CHECK(k[i].what ? what && !strncmp(what, k[i].what, strlen(k[i].what)) : what == NULL);
+        CHECK(damaged == k[i].damaged && n > 0);
+        for (size_t e = 0; e < n; e++) {
+            xbe |= !strcmp(d[e].name, "default.xbe");
+            CHECK(!k[i].lost || strcmp(d[e].name, k[i].lost) != 0);
+        }
+        CHECK(xbe);                          /* self_loop.iso: the loop replaces the link that led to it */
+        free(d);
+        CHECK_RC(xiso_list(img, NULL, &d, &n), k[i].damaged ? XISO_ECORRUPT : 0);   /* strict again after it */
+        free(d);
+        xiso_close(img);
+        close(fd);
+    }
+    printf("damaged lists: ok\n");
+}
+
 /* xiso_extract_xbes_source: the app's companion folder (every XBE, nothing else); a crafted directory cycle is
  * refused, not walked. */
 static int xbes_from(const char *image, const char *out_dir, uint64_t max_bytes, int max_count)
@@ -775,6 +810,11 @@ static void test_mutations(void)
                 int n = xiso_pread(img, &st, b, sizeof b, 0);
                 lrc = n < 0 ? n : 0;
             }
+            xiso_dirent *d = NULL;
+            size_t dn = 0;
+            uint32_t bad = 0;
+            CHECK_RC(xiso_list_damaged(img, NULL, &d, &dn, &bad, NULL), 0);    /* never refuses, never reads outside */
+            free(d);
             xiso_close(img);
         }
         CHECK(lrc == 0 || lrc == XISO_ECORRUPT || lrc == XISO_ENOTXISO || lrc == XISO_ENOENT);
@@ -1009,6 +1049,7 @@ int main(int argc, char **argv)
     test_corrupt();
     test_lookup();
     test_lookup_corrupt();
+    test_list_damaged();
     test_extract_file();
     test_extract_xbes();
     test_mutations();

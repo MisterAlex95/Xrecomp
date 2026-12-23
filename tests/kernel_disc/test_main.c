@@ -426,6 +426,65 @@ static void threads(void)
     }
 }
 
+/* One bad directory entry does not stop the game (XBA-363): Prepare read past it, so the boot must find the XBE and
+ * the rest of the disc; what is lost is not found, what is cut fails to read. */
+static void damaged(void)
+{
+    static const struct { const char *kind, *gone, *kept; } k[] = {
+        { "link", NULL, "D:\\media\\outro.bik" },
+        { "branch", NULL, "D:\\Data\\big.pak" },
+        { "rootsize", NULL, "D:\\Data\\big.pak" },
+        { "short", NULL, "D:\\Data\\big.pak" },
+        { "name", "D:\\media\\outro.bik", "D:\\media\\Intro.bik" },
+        { "loop", NULL, "D:\\media\\sub\\leaf.txt" },
+        { "cycle", "D:\\Data\\levels\\default.xbe", "D:\\Data\\big.pak" },
+        { "cut", NULL, "D:\\Data\\levels\\l1.lvl" },
+    };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        char spec[1200], xbe[1300];
+        void *data = NULL;
+        size_t size = 0;
+        HANDLE h;
+        printf("damaged_%s.iso\n", k[i].kind);
+        xbox_disc_unmount();
+        snprintf(spec, sizeof spec, "%s/damaged_%s.iso", g_fx, k[i].kind);
+        snprintf(xbe, sizeof xbe, "%s/default.xbe", spec);
+        CHECK(xbox_disc_slurp(xbe, &data, &size) == 0 && size > 0 && memcmp(data, "XBEH", 4) == 0);
+        free(data);
+        xbox_path_init(spec, g_save);
+        CHECK(xbox_disc_mounted());
+        CHECK(open_ro(k[i].kept, XBOX_FILE_NON_DIRECTORY_FILE, &h) == 0);
+        if (h)
+            xbox_NtClose(h);
+        if (k[i].gone)
+            CHECK(open_ro(k[i].gone, 0, &h) != 0);
+        if (!strcmp(k[i].kind, "branch") || !strcmp(k[i].kind, "rootsize") || !strcmp(k[i].kind, "short")) {     /* nothing is lost: what no link reaches is found in its sector */
+            static const char *all[] = { "default.xbe", "game2.xbe", "media", "Data", "emptydir" };
+            for (size_t f = 0; f < sizeof all / sizeof all[0]; f++)
+                CHECK(xbox_disc_find(all[f], NULL) != NULL);
+            CHECK(xbox_disc_node_children(xbox_disc_find("", NULL)) == 5);   /* and nothing is made up from what follows the table */
+        }
+        if (!strcmp(k[i].kind, "cut")) {        /* exactly one file ends past the image: listed, unreadable */
+            static const char *all[] = { "default.xbe", "game2.xbe", "media/Intro.bik", "media/outro.bik",
+                                         "media/sub/leaf.txt", "Data/big.pak", "Data/levels/l1.lvl",
+                                         "Data/levels/l2.lvl" };
+            int unreadable = 0;
+            for (size_t f = 0; f < sizeof all / sizeof all[0]; f++) {
+                const xbox_disc_node *n = xbox_disc_find(all[f], NULL);
+                CHECK(n != NULL);
+                if (!n)
+                    continue;
+                uint32_t want = xbox_disc_node_size(n);
+                void *buf = malloc(want);
+                unreadable += xbox_disc_read(n, buf, want, 0) != (long)want;
+                free(buf);
+            }
+            CHECK(unreadable == 1);
+        }
+    }
+    xbox_disc_unmount();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -511,6 +570,8 @@ int main(int argc, char **argv)
         unlink(link);
         rmdir(dir);
     }
+
+    damaged();
 
     /* The boot's XBE load before xbox_path_init: an image met on the way is mounted. */
     xbox_disc_unmount();
