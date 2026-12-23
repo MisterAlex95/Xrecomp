@@ -79,6 +79,13 @@
  * counted in the executor's "[GPU] software methods:" report line
  * (recomp_d3d_describe_refusals).
  *
+ * A build where the ring, put or semaphore offsets moved has no device found
+ * at all (Crash Bandicoot, D3D8 4361, XBA-349). Its fences still progress: the
+ * executor resolves the semaphore from the GPU's own state (sem_resolve,
+ * nv2a_pb_exec.c). The fence event and RunPushBuffer stay unserviced, and
+ * after 10 s the log says where the image holds the semaphore's address and
+ * D3D's event pair (recomp_d3d_layout_hints): what a new k_layouts entry needs.
+ *
  * Switches: RECOMP_D3D_SERVICE=0 leaves the service out (no software methods,
  * no semaphore watch, no DMA-walk default: the runtime as a project that never
  * calls it). RECOMP_D3D_FENCE=mirror (the old name XBA_D3D_FENCE is still
@@ -153,6 +160,7 @@ extern void *xbox_GetMemoryBase(void);
 extern void nv2a_pb_set_software_method_hook(int (*hook)(uint32_t param));
 extern void nv2a_pb_set_software_method_refusals(int (*describe)(char *buf, int size));
 extern void nv2a_pb_set_semaphore_target(uint32_t guest_va);
+extern uint32_t nv2a_pb_semaphore_resolved(void);
 extern int  xbox_KeSetGuestEvent(uint32_t guest_va);
 extern int  xbox_KeAdoptGuestEvent(uint32_t guest_va);
 extern int  nv2a_pb_dma_walk(void);
@@ -868,6 +876,38 @@ uint32_t recomp_d3d_watch_once(uint32_t last)
     return sem;
 }
 
+/* What the image shows of a device the search did not find, for the next
+ * k_layouts entry: the dwords holding the semaphore's address `sem` (one of
+ * them is the device's field) and the KEVENT pairs (vblank, fence), the first
+ * 4 of each. Read only; the number of both found. */
+int recomp_d3d_layout_hints(uint32_t sem, char *buf, int size)
+{
+    uint32_t end = image_end(), p;
+    int o = 0, sems = 0, pairs = 0;
+    if (size <= 0)
+        return 0;
+    buf[0] = 0;
+    if (!end)
+        return 0;
+    for (p = XBE_BASE; p + 32u <= end; p += 4u) {
+        const char *what;
+        if (sem && G32(p) == sem) {
+            if (sems++ >= 4)
+                continue;
+            what = "semaphore pointer";
+        } else if (is_kevent(p) && is_kevent(p + 16u)) {
+            if (pairs++ >= 4)
+                continue;
+            what = "event pair";
+        } else {
+            continue;
+        }
+        if (o < size)
+            o += snprintf(buf + o, (size_t)(size - o), "%s%s 0x%08X", o ? ", " : "", what, p);
+    }
+    return sems + pairs;
+}
+
 #ifndef _WIN32
 /* Find the device if the environment did not say where it is, then watch its
  * semaphore (recomp_d3d_watch_once) every millisecond. */
@@ -880,14 +920,21 @@ static void *d3d_watch(void *unused)
         if (!D3D_GIVEN && !s_device) {
             if (!(++tries % 250u))              /* every 250 ms until found */
                 (void)recomp_d3d_locate();
-            /* Said once: without the device there is no fence event, no GPU
-             * semaphore and no RunPushBuffer service, and a title whose D3D
-             * waits on one of them stops after its first frames. */
-            if (tries == 10000u)
-                fprintf(stderr, "[D3D] no D3D device found after 10 s (%s %u%s): no fence event, no GPU semaphore, "
-                        "no RunPushBuffer service; RECOMP_D3D_DEVICE_PTR says where it is\n",
-                        s_lib[0] ? s_lib : "library", s_build,
-                        s_layout ? "" : ", not in the layout table");
+            /* Said once: without the device there is no fence event and no
+             * RunPushBuffer service, and a title whose D3D waits on one of
+             * them stops after its first frames. The semaphore does not need
+             * it (the executor resolves it from the GPU's state). */
+            if (tries == 10000u) {
+                uint32_t sem = nv2a_pb_semaphore_resolved();
+                char at[32], hints[320];
+                snprintf(at, sizeof at, "at 0x%08X", sem);
+                fprintf(stderr, "[D3D] no D3D device found after 10 s (%s %u%s): no fence event, no RunPushBuffer "
+                        "service; GPU semaphore %s; RECOMP_D3D_DEVICE_PTR says where the device is\n",
+                        s_lib[0] ? s_lib : "library", s_build, s_layout ? "" : ", not in the layout table",
+                        sem ? at : "not resolved");
+                if (recomp_d3d_layout_hints(sem, hints, (int)sizeof hints))
+                    fprintf(stderr, "[D3D] layout hints for the table: %s\n", hints);
+            }
             usleep(1000);
             continue;
         }

@@ -592,9 +592,11 @@ uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex);
  * has executed everything before it -- which is
  * what lets D3D's fence waits and ring-space checks see real progress.
  *
- * ponytail: the title supplies the address instead of the executor resolving
- * the semaphore context DMA object through RAMIN. */
+ * Without a target handed over, the executor resolves the semaphore's context
+ * DMA object through RAMHT and RAMIN, as the GPU does (XBA-349). */
 void nv2a_pb_set_semaphore_target(uint32_t guest_va);
+/* The semaphore the executor resolved by itself, 0 when it never did. */
+uint32_t nv2a_pb_semaphore_resolved(void);
 
 /* D3D's software methods: NV097_NO_OPERATION (0x0100) with a non-zero value,
  * which the GPU traps to D3D's interrupt handler on the console. The low five

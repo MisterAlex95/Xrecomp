@@ -24,6 +24,7 @@ void nv2a_pb_set_software_method_refusals(int (*describe)(char *, int)) { g_refu
 size_t xbox_GetMappedSize(void) { return 0x04000000u; }     /* 64 MB of RAM */
 static uint32_t g_sem;
 void nv2a_pb_set_semaphore_target(uint32_t va) { g_sem = va; }
+uint32_t nv2a_pb_semaphore_resolved(void) { return 0; }     /* the executor's own (nv2a-pb-semaphore) */
 static uint32_t g_event;
 int xbox_KeSetGuestEvent(uint32_t va) { g_event = va; return 1; }
 static uint32_t g_adopted;
@@ -379,6 +380,8 @@ int main(void)
     plant_header("D3D8", 5849);                   /* a build the table leaves out */
 #elif defined(TEST_UNKNOWN)
     plant_header("D3D8LTCG", 5933);               /* not in the table */
+#elif defined(TEST_MOVED)
+    plant_header("D3D8", 4361);                   /* Crash Bandicoot's: not in the table */
 #elif defined(TEST_4627)
     plant_header("D3D8", 4627);                   /* not in the table either */
 #else
@@ -526,6 +529,33 @@ int main(void)
         CHECK(recomp_d3d_refused(RECOMP_D3D_REFUSED_PENDING) >= 2);   /* test_fixups runs the count down to 0 */
         /* Each rule once. */
         CHECK(strstr(strstr(g_fallbacks, "fence_event") + 1, "fence_event") == NULL);
+    }
+    if (failures)
+        return 1;
+    puts("recomp_d3d_service: ok");
+    return 0;
+#endif
+#ifdef TEST_MOVED
+    /* XBA-349: a build whose ring, put and semaphore offsets moved. No device,
+     * nothing guessed (method 5 stays unserviced), and the hints name the
+     * semaphore's field and the event pair, not the look-alikes. */
+    {
+        uint32_t dev = 0x00480000;
+        char hints[320], small[12];
+        M32(dev + 0x10) = 0x80100100u;
+        M32(dev + 0x44) = 0x80100000u;
+        M32(dev + 0x48) = 0x80180000u;
+        M32(dev + 0x54) = 0x80001000u;
+        M32(dev - 4) = dev;
+        kevent(dev + 0x900, 0);
+        kevent(dev + 0x910, 1);
+        kevent(dev + 0xA00, 1);                   /* an event alone: not a pair */
+        CHECK(recomp_d3d_locate() == 0 && g_disc_dev == 0 && g_adopted == 0);
+        CHECK(g_hook(5u) == 0 && recomp_d3d_watch_once(0) == 0 && g_sem == 0);
+        CHECK(recomp_d3d_layout_hints(0x80001000u, hints, sizeof hints) == 2);
+        CHECK(!strcmp(hints, "semaphore pointer 0x00480054, event pair 0x00480900"));
+        CHECK(recomp_d3d_layout_hints(0, hints, sizeof hints) == 1);     /* semaphore not resolved */
+        CHECK(recomp_d3d_layout_hints(0x80001000u, small, sizeof small) == 2 && strlen(small) < sizeof small);
     }
     if (failures)
         return 1;

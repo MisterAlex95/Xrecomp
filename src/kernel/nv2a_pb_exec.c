@@ -461,6 +461,86 @@ void nv2a_pb_set_semaphore_target(uint32_t guest_va)
     } while (s_sem_last != v);
 }
 
+/* Where a release lands when nobody handed a target over: what the hardware
+ * does (XBA-349). SET_CONTEXT_DMA_SEMAPHORE names a DMA object by handle; the
+ * handle is looked up in RAMHT (in RAMIN, where NV_PFIFO_RAMHT says), whose
+ * entry gives the object's address in RAMIN; the object holds the physical
+ * page, the offset in it and a limit; SET_SEMAPHORE_OFFSET is added. The
+ * title's D3D writes all of it through the register aperture, which is plain
+ * memory here, so it needs neither D3D's device nor its layout: a title on an
+ * XDK build recomp_d3d_service.c does not know (Crash Bandicoot, D3D8 4361)
+ * waited for ever on a semaphore nothing wrote.
+ *
+ * The table is searched whole rather than through the hash (the handles are
+ * unique in it), and the entry found is tried first the next time. An object
+ * that is not a DMA object, an offset past its limit (X-Men Legends'
+ * 0xFF000000) or a word outside RAM is refused: 0, and the release is kept for
+ * a hand-over. Only under the DMA walk, which runs releases in order, and never
+ * over a mirrored fence (xbox_Nv2aMirrorFence writes that word itself).
+ * RECOMP_SEMAPHORE_DMA=0: off, a target only by hand-over. */
+#define SEM_REG_CONTEXT 0x01A4u         /* SET_CONTEXT_DMA_SEMAPHORE */
+#define SEM_REG_OFFSET  0x1D6Cu         /* SET_SEMAPHORE_OFFSET */
+#define NV_PFIFO_RAMHT  0x00002210u
+#define NV_PRAMIN       0x00700000u
+#define NV_PRAMIN_SIZE  0x00100000u
+#define SEM_RAM_BYTES   0x04000000u     /* the contiguous window over RAM */
+static volatile uint32_t s_sem_dma_va;  /* the last one resolved, for the D3D service's report */
+
+static uint32_t ramin_u32(uint32_t off)
+{
+    volatile uint32_t *r = off <= NV_PRAMIN_SIZE - 4u ? xbox_Nv2aRegPtr(NV_PRAMIN + off) : NULL;
+    return r ? *r : 0;
+}
+
+static uint32_t sem_resolve(void)
+{
+    static int on = -1;
+    static uint32_t s_entry;            /* the RAMHT entry that matched last */
+    volatile uint32_t *ramht;
+    uint32_t handle = s_reg[SEM_REG_CONTEXT / 4], offset = s_reg[SEM_REG_OFFSET / 4];
+    uint32_t base, size, at, ctx, obj, flags, cls;
+    uint64_t phys;
+
+    if (on < 0) {
+        const char *e = getenv("RECOMP_SEMAPHORE_DMA");
+        on = !(e && *e == '0');
+    }
+    if (!on || !handle || !nv2a_pb_dma_walk() || xbox_Nv2aFenceWordVa())
+        return 0;
+    if (!(ramht = xbox_Nv2aRegPtr(NV_PFIFO_RAMHT)))
+        return 0;
+    base = ((*ramht >> 4) & 0x1Fu) << 12;
+    size = 0x1000u << ((*ramht >> 16) & 3u);
+    at = s_entry;
+    if (at < base || at >= base + size || ramin_u32(at) != handle || !(ramin_u32(at + 4) >> 31)) {
+        for (at = base; at < base + size; at += 8)
+            if (ramin_u32(at) == handle && (ramin_u32(at + 4) >> 31))
+                break;
+        if (at >= base + size)
+            return 0;
+        s_entry = at;
+    }
+    ctx = ramin_u32(at + 4);
+    obj = (ctx & 0xFFFFu) << 4;
+    flags = ramin_u32(obj);
+    cls = flags & 0xFFFu;
+    if (cls != 0x002u && cls != 0x003u && cls != 0x03Du)    /* from, to, in memory */
+        return 0;
+    if ((uint64_t)offset + 3u > ramin_u32(obj + 4) || (offset & 3u))
+        return 0;
+    phys = (uint64_t)((ramin_u32(obj + 8) & 0xFFFFF000u) | (flags >> 20)) + offset;
+    if ((phys & 3u) || phys > SEM_RAM_BYTES - 4u)
+        return 0;
+    if (s_sem_dma_va != (0x80000000u | (uint32_t)phys)) {
+        s_sem_dma_va = 0x80000000u | (uint32_t)phys;
+        fprintf(stderr, "[GPU] semaphore at 0x%08X, from the GPU's DMA object 0x%08X (RAMIN 0x%05X)\n",
+                s_sem_dma_va, handle, obj);
+    }
+    return s_sem_dma_va;
+}
+
+uint32_t nv2a_pb_semaphore_resolved(void) { return s_sem_dma_va; }
+
 /* D3D's software methods other than the swap; see nv2a_backend.h and
  * NV097_NO_OPERATION below. Counted for the report. */
 static int (*volatile s_swm_hook)(uint32_t param);
@@ -7660,9 +7740,10 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
 
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
-    /* BACK_END_WRITE_SEMAPHORE_RELEASE. The title's pointer already names the
-     * semaphore word; SET_SEMAPHORE_OFFSET is not added (in X-Men Legends it
-     * held 0xFF000000 at times, which put the write outside guest memory). */
+    /* BACK_END_WRITE_SEMAPHORE_RELEASE. A target handed over already names the
+     * semaphore word: SET_SEMAPHORE_OFFSET is not added (in X-Men Legends it
+     * held 0xFF000000 at times, which put the write outside guest memory).
+     * Without one, the GPU's own state says where (sem_resolve). */
     if (subch == 0 && method == 0x1D70) {
         uint32_t va;
 
@@ -7675,16 +7756,19 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             *(volatile uint32_t *)(mem + va) = param;
             return;
         }
-        /* No target yet: kept for the hand-over, which may never come (no
-         * D3D device found, XBA-349). The first few are said, with the
-         * offset the title set, so a black screen tells whether D3D waited
-         * on one of them. */
+        if ((va = sem_resolve()) != 0) {
+            *(volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va) = param;
+            return;
+        }
+        /* No target: kept for the hand-over, which may never come (no D3D
+         * device found, XBA-349). The first few are said, with the offset and
+         * the DMA object handle the title set. */
         {
             static int shown;
             if (shown < 4) {
                 shown++;
-                fprintf(stderr, "[GPU] semaphore release 0x%08X with no target (SET_SEMAPHORE_OFFSET 0x%08X): kept\n",
-                        param, s_reg[0x1D6C / 4]);
+                fprintf(stderr, "[GPU] semaphore release 0x%08X with no target (SET_SEMAPHORE_OFFSET 0x%08X, DMA object handle "
+                        "0x%08X): kept\n", param, s_reg[SEM_REG_OFFSET / 4], s_reg[SEM_REG_CONTEXT / 4]);
             }
         }
     }
