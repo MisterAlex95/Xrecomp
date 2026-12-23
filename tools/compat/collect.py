@@ -18,8 +18,9 @@ docker run --cap-add SYS_PTRACE); without it the runtime's watchdog samples.
 In the report: the title's library versions, the tails of the logs, the status
 file thinned out, the discovery file, and for a title that hangs each thread's
 call chain as sub_<guest address> names, with, for those functions, their
-bounds, the kernel calls they make and the globals they read. Never in it: the
-disc's files, the generated C, disassembly.
+bounds, the kernel calls they make, the globals they read and what their short
+loops wait on (addresses, offsets and constants), and D3D's device structure.
+Never in it: the disc's files, the generated C, disassembly.
 """
 
 import argparse
@@ -40,10 +41,10 @@ KEY = re.compile(r"\[(EXIT|BUGCHECK|SEH|FAULT|UNIMPL|D3D|XDK|#DE|IRQ|WAIT|CRASH|
                  r"cannot|failed|unhandled|not serviced|not handled", re.I)
 
 
-def lines_of(path):
+def lines_of(path, cut=400):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return [l.rstrip("\n")[:400] for l in f]
+            return [l.rstrip("\n")[:cut] for l in f]
     except OSError:
         return None
 
@@ -66,7 +67,7 @@ def show_log(path, head=HEAD, tail=TAIL, key_max=60):
     print("... middle: the lines naming something, each shape once")
     for i, l in enumerate(ls[head:-tail], head + 1):
         if KEY.search(l):
-            k = re.sub(r"0x[0-9A-Fa-f]+|\d+", "#", l)
+            k = l if "software method" in l else re.sub(r"0x[0-9A-Fa-f]+|\d+", "#", l)   # each method, each payload
             if k not in seen and n < key_max:
                 seen.add(k)
                 n += 1
@@ -216,6 +217,88 @@ def describe(work, names, mem=None):
         print("   calls: " + " ".join(sorted({x["to"] for x in refs[a] if x["type"] == "call"})[:16]))
 
 
+def loops(mem, start, end):
+    """What each short loop of the function start-end reads and compares, one line each. No code: a loop's bounds, its
+    memory operands (register + offset, or a global with its value), the constants it tests and the calls it makes."""
+    try:
+        import capstone
+    except ImportError:
+        return ["(no capstone: the loops are not described)"]
+    w = mem.words(start & ~3, (end - (start & ~3) + 3) // 4) if 0 < end - start < 0x4000 else None
+    if not w:
+        return []
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    ins = list(md.disasm(struct.pack("<%dI" % len(w), *w)[start & 3:end - (start & ~3)], start))
+    out = []
+    for i in ins:
+        to = re.fullmatch(r"0x[0-9a-f]+", i.op_str) if i.mnemonic.startswith(("j", "loop")) else None
+        if not to or not 0 <= i.address - int(to.group(0), 16) <= 0x90 or int(to.group(0), 16) < start:
+            continue
+        top, reads, tests, calls = int(to.group(0), 16), [], [], []
+        for j in ins:
+            if not top <= j.address <= i.address or j.mnemonic == "lea":
+                continue
+            for op in re.findall(r"\[([^\]]+)\]", j.op_str):
+                a = re.fullmatch(r"0x[0-9a-f]+", op)
+                v = mem.words(int(op, 16), 1) if a else None
+                reads.append("[%s]%s" % (op, "=%08X" % v[0] if v else ""))
+            if j.mnemonic in ("cmp", "test", "and"):
+                tests += re.findall(r"(?:^|, )(0x[0-9a-f]+|\d+)$", j.op_str)
+            if j.mnemonic == "call":
+                calls.append(j.op_str)
+        out.append("loop 0x%08X-0x%08X: reads %s; tests %s; calls %s" % (
+            top, i.address, " ".join(dict.fromkeys(reads)) or "nothing", " ".join(dict.fromkeys(tests)) or "-",
+            " ".join(dict.fromkeys(calls)) or "-"))
+    return out
+
+
+def show_loops(work, names, mem):
+    """The loops of the D3D functions the threads stand in, and of what those call: what a thread without a kernel
+    call waits for."""
+    dis = next(iter(glob.glob(os.path.join(work, "**", "functions.json"), recursive=True)), None)
+    ends = {int(f["start"], 16): (int(f["end"], 16), f.get("section")) for f in (load(dis) if dis else None) or []}
+    todo = [a for a in sorted(names) if a in ends]
+    d3d = [a for a in todo if ends[a][1] == "D3D"]
+    for x in (load(os.path.join(os.path.dirname(dis), "xrefs.json")) if d3d else None) or []:
+        if x["type"] == "call" and any(a <= int(x["from"], 16) < ends[a][0] for a in d3d):
+            to = int(x["to"], 16)
+            if to in ends and to not in todo and len(todo) < 60:
+                todo.append(to)
+    for a in todo:
+        ls = loops(mem, a, ends[a][0])
+        if ls:
+            print("0x%08X-0x%08X %s\n   %s" % (a, ends[a][0], ends[a][1], "\n   ".join(ls[:12])))
+
+
+def device_of(work, names, mem):
+    """D3D's device: what the global read by the most D3D functions of those chains points to, inside the image."""
+    dis = next(iter(glob.glob(os.path.join(work, "**", "functions.json"), recursive=True)), None)
+    head = mem.words(0x10000, 0x120 // 4)
+    if not dis or not head or head[0] != 0x48454258:
+        return None
+    own = [(int(f["start"], 16), int(f["end"], 16)) for f in load(dis) or [] if f.get("section") == "D3D"]
+    own = [(a, e) for a, e in own if a in names]
+    votes = {}
+    for x in (load(os.path.join(os.path.dirname(dis), "xrefs.json")) if own else None) or []:
+        if x["type"] == "data_read" and any(a <= int(x["from"], 16) < e for a, e in own):
+            w = mem.words(int(x["to"], 16), 1)
+            if w and not w[0] & 3 and 0x11000 <= w[0] < 0x10000 + head[0x10C // 4]:
+                votes[w[0]] = votes.get(w[0], 0) + 1
+    return max(votes, key=votes.get) if votes else None
+
+
+def show_device(dev, now, before):
+    """The device's words that are not 0 (first sample), then only those that moved."""
+    if before is None:
+        section("D3D device 0x%08X, words that are not 0" % dev)
+        rows = [i for i in range(0, len(now), 8) if any(now[i:i + 8])]
+        print("\n".join("+0x%04X: %s" % (4 * i, " ".join("%08X" % x for x in now[i:i + 8])) for i in rows))
+    else:
+        section("D3D device 0x%08X, words that moved since" % dev)
+        print("\n".join("+0x%04X: %08X -> %08X" % (4 * i, b, n) for i, (b, n) in enumerate(zip(before, now))
+                        if b != n) or "none")
+
+
 def rerun(work, exe, seconds, gdb):
     """Boot it once more, writes in a temporary folder; its threads twice, 2 s apart, then stop it by PID."""
     section("diagnostic boot, %d s (writes go to a temporary folder)" % seconds)
@@ -243,6 +326,7 @@ def rerun(work, exe, seconds, gdb):
         if p.poll() is not None:
             print("it ended by itself after %.1f s, code %s" % (time.time() - t0, p.returncode))
         elif gdb:
+            dev, before = None, None
             for i in (1, 2):
                 section("threads, sample %d" % i)
                 threads, raw = backtraces(p.pid)
@@ -255,9 +339,16 @@ def rerun(work, exe, seconds, gdb):
                     names |= {int(m.group(1), 16) for m in (re.match(r"sub_([0-9A-Fa-f]{8})", x) for x in fr[:12]) if m}
                 mem = Memory(p.pid, log)
                 show_gpu(mem)
+                dev = dev or device_of(work, names, mem)
+                now = mem.words(dev, 0x2800 // 4) if dev else None
+                if now:
+                    show_device(dev, now, before)
+                    before = now
                 if i == 2 and names:
                     section("the guest functions in those chains")
                     describe(work, names, mem)
+                    section("what their loops wait on")
+                    show_loops(work, names, mem)
                 time.sleep(2)
         else:
             print("(no gdb: the [WATCHDOG] lines below only)")
@@ -292,7 +383,7 @@ def collect(work, a, gdb):
     print("\nexecutable: %s, game link: %s" % (exe, os.path.realpath(os.path.join(os.path.dirname(exe), "game"))
                                                if exe else None))
     if exe and not a.no_run:
-        st = lines_of(os.path.join(work, "status-0.jsonl")) or []
+        st = lines_of(os.path.join(work, "status-0.jsonl"), None) or []     # whole lines: they are parsed
         secs = a.seconds
         try:                    # a late hang: go as far as the run that met it, 15 s past its last flip
             rows = [json.loads(l) for l in st if l.endswith("}")]

@@ -120,7 +120,8 @@ dumped on the device). `report`, `report --matrix` and `plane` read a device fil
 `tools/compat/collect.py` writes one text report from the work folders, for a run made on another machine: library
 versions, log extracts, the status file thinned out, the discovery file, and a short second boot with each thread's
 call chain (`sub_<guest address>`), the GPU's pushbuffer pointers and, for the functions in those chains, their bounds,
-kernel calls and the globals they read with their values. No disc file, no generated C, no disassembly. The folders and
+kernel calls, the globals they read with their values and what their short loops wait on (offsets and constants), and
+D3D's device structure twice, two seconds apart. No disc file, no generated C, no disassembly. The folders and
 the discs can be mounted read-only (the second boot writes to a temporary folder):
 
 ```bash
