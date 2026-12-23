@@ -33,6 +33,7 @@ struct xbox_disc_node {
     uint64_t offset;            /* absolute in the image */
     uint32_t size;
     uint32_t first, count;      /* children: s_nodes[first .. first + count) */
+    uint32_t parent;
     uint8_t is_dir;
 };
 
@@ -83,15 +84,41 @@ static int node_cmp(const void *a, const void *b)
     return c ? c : strcmp(x->name, y->name);
 }
 
-/* Breadth first: node i's children are appended as one run, sorted. */
+/* A directory whose table is one of its own ancestors': following it would never end. */
+static int is_loop(uint32_t i)
+{
+    for (uint32_t p = i; p != 0;) {
+        p = s_nodes[p].parent;
+        if (s_nodes[p].offset == s_nodes[i].offset)
+            return 1;
+    }
+    return 0;
+}
+
+/* Said, not fatal: Prepare's reader (tools/xiso/xdvdfs.py) reads past such entries, so a disc it prepared must
+ * start; the title meets a missing or unreadable file only if it asks for one of them, as on the console. */
+static void say_damaged(const char *name, uint32_t n)
+{
+    static int shown;
+    if (shown++ < 8)
+        fprintf(stderr, "  [DISC] directory \"%s\": %u damaged entr%s, the rest is read\n", name[0] ? name : "/", n,
+                n == 1 ? "y" : "ies");
+}
+
+/* Breadth first: node i's children are appended as one run, sorted. The root must hold something. */
 static int build_tree(xiso_image *img)
 {
     uint32_t cap = 256;
+    xiso_stat root;
+    int rrc = xiso_lookup(img, "", &root);
+    if (rrc)
+        return rrc;
     s_nodes = calloc(cap, sizeof *s_nodes);
     if (!s_nodes)
         return XISO_ENOMEM;
     s_nodes[0].name = strdup("");
     s_nodes[0].is_dir = 1;
+    s_nodes[0].offset = root.offset;
     s_count = 1;
     for (uint32_t i = 0; i < s_count; i++) {
         if (!s_nodes[i].is_dir)
@@ -99,9 +126,18 @@ static int build_tree(xiso_image *img)
         xiso_dirent *d = NULL;
         size_t n = 0;
         xiso_stat st = { s_nodes[i].offset, s_nodes[i].size, 1 };
-        int rc = xiso_list(img, i == 0 ? NULL : &st, &d, &n);
+        uint32_t damaged = 0;
+        if (st.size && is_loop(i)) {
+            say_damaged(s_nodes[i].name, 1);
+            continue;
+        }
+        int rc = xiso_list_damaged(img, i == 0 ? NULL : &st, &d, &n, &damaged);
         if (rc)
             return rc;
+        if (damaged)
+            say_damaged(s_nodes[i].name, damaged);
+        if (i == 0 && damaged && n == 0)
+            return XISO_ECORRUPT;
         if (s_count + n > (1u << 20)) {
             free(d);
             return XISO_ECORRUPT;
@@ -124,6 +160,7 @@ static int build_tree(xiso_image *img)
             c->offset = d[k].offset;
             c->size = d[k].size;
             c->is_dir = (uint8_t)d[k].is_dir;
+            c->parent = i;
             if (!c->name) {
                 free(d);
                 return XISO_ENOMEM;

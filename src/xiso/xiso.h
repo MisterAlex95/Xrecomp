@@ -191,6 +191,15 @@ typedef struct {
 } xiso_dirent;
 int xiso_list(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count);
 
+/* xiso_list for playing from a damaged image: what is bad is left out (an
+ * entry with a bad name, a tree link out of the table or to a node already
+ * reached, a table outside the image) or kept unreadable (a file past the
+ * image's end), the rest is listed, and *damaged counts it. The console reads
+ * only the directories a title opens, so one bad entry does not stop a game;
+ * extraction and the checks keep refusing the image. Not a failure: 0 with
+ * *damaged > 0. */
+int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged);
+
 /* The game partition: its byte offset in the image and the volume's FILETIME (100 ns since 1601, 0 when unset). */
 uint64_t xiso_partition_offset(const xiso_image *img);
 uint64_t xiso_volume_time(const xiso_image *img);
