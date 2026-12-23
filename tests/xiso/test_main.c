@@ -707,7 +707,7 @@ static void test_list_damaged(void)
         CHECK_RC(xiso_list(img, NULL, &d, &n), k[i].damaged ? XISO_ECORRUPT : 0);
         free(d);
         CHECK_RC(xiso_list_damaged(img, NULL, &d, &n, &damaged, &what), 0);
-        CHECK(k[i].what ? what && !strcmp(what, k[i].what) : what == NULL);
+        CHECK(k[i].what ? what && !strncmp(what, k[i].what, strlen(k[i].what)) : what == NULL);
         CHECK(damaged == k[i].damaged && n > 0);
         for (size_t e = 0; e < n; e++) {
             xbe |= !strcmp(d[e].name, "default.xbe");

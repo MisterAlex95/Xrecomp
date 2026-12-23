@@ -198,14 +198,17 @@ int xiso_list(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *
  * and *damaged counts it. The console reads only the directories a title
  * opens, so one bad entry does not stop a game;
  * extraction and the checks keep refusing the image. Not a failure: 0 with
- * *damaged > 0. *what (may be NULL): the first bad thing in words, a static
- * string, NULL when nothing is. */
+ * *damaged > 0. *what (may be NULL): the first bad thing and where, in words
+ * (valid until the next call on img), NULL when nothing is. A table that
+ * ends past the image is read as far as the image goes. */
 int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged,
                       const char **what);
 
 /* The game partition: its byte offset in the image and the volume's FILETIME (100 ns since 1601, 0 when unset). */
 uint64_t xiso_partition_offset(const xiso_image *img);
 uint64_t xiso_volume_time(const xiso_image *img);
+/* The image's bytes, UINT64_MAX when the source cannot tell. */
+uint64_t xiso_image_size(const xiso_image *img);
 
 #ifdef __cplusplus
 }

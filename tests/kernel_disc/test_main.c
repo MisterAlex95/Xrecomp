@@ -433,6 +433,8 @@ static void damaged(void)
     static const struct { const char *kind, *gone, *kept; } k[] = {
         { "link", NULL, "D:\\media\\outro.bik" },
         { "branch", NULL, "D:\\Data\\big.pak" },
+        { "rootsize", NULL, "D:\\Data\\big.pak" },
+        { "short", NULL, "D:\\Data\\big.pak" },
         { "name", "D:\\media\\outro.bik", "D:\\media\\Intro.bik" },
         { "loop", NULL, "D:\\media\\sub\\leaf.txt" },
         { "cycle", "D:\\Data\\levels\\default.xbe", "D:\\Data\\big.pak" },
@@ -456,10 +458,11 @@ static void damaged(void)
             xbox_NtClose(h);
         if (k[i].gone)
             CHECK(open_ro(k[i].gone, 0, &h) != 0);
-        if (!strcmp(k[i].kind, "branch")) {     /* nothing is lost: what no link reaches is found in its sector */
+        if (!strcmp(k[i].kind, "branch") || !strcmp(k[i].kind, "rootsize") || !strcmp(k[i].kind, "short")) {     /* nothing is lost: what no link reaches is found in its sector */
             static const char *all[] = { "default.xbe", "game2.xbe", "media", "Data", "emptydir" };
             for (size_t f = 0; f < sizeof all / sizeof all[0]; f++)
                 CHECK(xbox_disc_find(all[f], NULL) != NULL);
+            CHECK(xbox_disc_node_children(xbox_disc_find("", NULL)) == 5);   /* and nothing is made up from what follows the table */
         }
         if (!strcmp(k[i].kind, "cut")) {        /* exactly one file ends past the image: listed, unreadable */
             static const char *all[] = { "default.xbe", "game2.xbe", "media/Intro.bik", "media/outro.bik",

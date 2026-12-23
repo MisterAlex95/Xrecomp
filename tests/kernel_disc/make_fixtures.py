@@ -45,7 +45,8 @@ TREE = [("default.xbe", None), ("media/Intro.bik", 300 * 1024 + 5), ("media/outr
 
 def damaged(good, out):
     """One bad thing each: a link to nowhere in media/, the root's first link (half the disc hangs from it), a name in
-    media/ no path can hold, a root entry whose left child is itself, Data/ listing the root again, the image cut inside the last file."""
+    media/ no path can hold, a root entry whose left child is itself, Data/ listing the root again,
+    the root's declared size past the image's end or inside its last entry, the image cut inside the last file."""
     with xdvdfs.Xiso(good) as iso:
         table = lambda e: iso.base + e.sector * 2048                       # noqa: E731
         media, data = table(iso.find("media")), table(iso.find("Data"))
@@ -64,18 +65,22 @@ def damaged(good, out):
     leaf = next(o for o, left, right, _ in entries(media) if not left and not right)
     name = next(o for o, _, _, n in entries(media) if n == b"outro.bik")
     loop = next(o for o, left, right, _ in entries(root) if not left and not right)
+    size_at = iso.base + 32 * 2048 + 0x18                      # the volume descriptor's root size
+    last = max(o for o, _, _, _ in entries(root))
     levels = next(o for o, _, _, n in entries(data) if n == b"levels")
     for kind, at, new in (("link", leaf, b"\xff\xff"), ("branch", root, b"\xff\xff"), ("name", name + 14 + 2, b"/"),
                           ("loop", loop, struct.pack("<H", (loop - root) // 4)), ("cycle", levels + 4, root_ref),
-                          ("cut", None, None)):
+                          ("rootsize", size_at, struct.pack("<I", 8 << 20)),
+                          ("short", size_at, struct.pack("<I", last - root + 6)), ("cut", None, None)):
         bad = bytearray(img[:-2048] if at is None else img)
         if at is not None:
             bad[at:at + len(new)] = new
         path = os.path.join(out, "damaged_%s.iso" % kind)
         with open(path, "wb") as f:
             f.write(bad)
-        with xdvdfs.Xiso(path) as iso:
-            assert iso.read(iso.find("default.xbe"))[:4] == b"XBEH", kind
+        if kind != "short":     # that reader stops at the declared size
+            with xdvdfs.Xiso(path) as iso:
+                assert iso.read(iso.find("default.xbe"))[:4] == b"XBEH", kind
 
 
 def main():

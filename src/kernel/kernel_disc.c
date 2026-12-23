@@ -97,12 +97,35 @@ static int is_loop(uint32_t i)
 
 /* Said, not fatal: Prepare's reader (tools/xiso/xdvdfs.py) reads past such entries, so a disc it prepared must
  * start; the title meets a missing or unreadable file only if it asks for one of them, as on the console. */
+static uint32_t s_said;
 static void say_damaged(const char *name, uint32_t n, const char *what)
 {
-    static int shown;
-    if (shown++ < 8)
+    if (s_said++ < 8)
         fprintf(stderr, "  [DISC] directory \"%s\": %u damaged entr%s (%s), the rest is read\n", name[0] ? name : "/", n,
                 n == 1 ? "y" : "ies", what ? what : "?");
+}
+
+/* Whether the image holds all that its tree names: a copy cut short is then told apart from an odd tree. */
+static void say_extent(uint64_t image)
+{
+    uint32_t files = 0, out = 0;
+    uint64_t need = 0;
+    if (image == UINT64_MAX)
+        return;
+    for (uint32_t i = 1; i < s_count; i++) {
+        uint64_t end = s_nodes[i].offset + s_nodes[i].size;
+        files++;
+        if (s_nodes[i].size && end > need)
+            need = end;
+        if (s_nodes[i].size && end > image)
+            out++;
+    }
+    if (out)
+        fprintf(stderr, "  [DISC] the image is cut short: %llu bytes, its tree needs %llu; %u of %u entries end past "
+                "it and cannot be read whole\n", (unsigned long long)image, (unsigned long long)need, out, files);
+    else if (s_said)
+        fprintf(stderr, "  [DISC] the image holds every file its tree names (%llu bytes, %llu needed)\n",
+                (unsigned long long)image, (unsigned long long)need);
 }
 
 /* Breadth first: node i's children are appended as one run, sorted. The root must hold something. */
@@ -110,6 +133,7 @@ static int build_tree(xiso_image *img)
 {
     uint32_t cap = 256;
     xiso_stat root;
+    s_said = 0;
     int rrc = xiso_lookup(img, "", &root);
     if (rrc)
         return rrc;
@@ -170,6 +194,7 @@ static int build_tree(xiso_image *img)
         free(d);
         qsort(s_nodes + s_nodes[i].first, n, sizeof *s_nodes, node_cmp);
     }
+    say_extent(xiso_image_size(img));
     return 0;
 }
 
