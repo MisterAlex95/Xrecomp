@@ -817,6 +817,8 @@ void xbox_Halt(uint32_t va);
  * pseudo-descriptor, limit in bits 0-15 and base in bits 16-47. */
 uint64_t xbox_ReadDtr(int which);
 void     xbox_WriteDtr(int which, uint64_t value);
+/* A read of [reg + 0x600808], the NV2A's scanline: the register is brought up to this moment first. Returns va. */
+uint32_t xbox_NvRasterAt(uint32_t va);
 
 /* A branch the generated code expects never to take: the divide error below,
  * and other faults the CPU would raise. */

@@ -4012,6 +4012,14 @@ static int kernel_vblank_mode(void)
  * schedule through kernel_vblank_count; only one of the two ever runs. */
 static volatile LONG g_vblank_total;
 
+/* When the last one was counted (host clock); 0 while there is none. */
+static volatile uint64_t g_vblank_ns;
+
+uint64_t xbox_VblankStartNs(void)
+{
+    return g_vblank_ns;
+}
+
 uint32_t xbox_VblankCount(void)
 {
     return (uint32_t)g_vblank_total;
@@ -4046,6 +4054,7 @@ static void kernel_vblank_count(long long now)
     static double gap_min = 1e9, gap_max;
     LARGE_INTEGER q;
 
+    g_vblank_ns = xbox_HostNowNs();
     InterlockedIncrement(&g_vblank_total);
     kernel_vblank_hook();
     if (!qf.QuadPart)
@@ -4268,6 +4277,7 @@ static void kernel_vblank_tick(void)
      * in the same words as the 60 Hz schedule's line. Only a log line. */
     if (!last_ms)
         last_ms = now;              /* so the first line spans 599 vblanks */
+    g_vblank_ns = xbox_HostNowNs();
     if (InterlockedIncrement(&g_vblank_total) % 600 == 0) {
         fprintf(stderr, "  [NV2A] vblank %ld (tick): last 600 in %lld ms\n",
                 (long)g_vblank_total, now - last_ms);

@@ -2239,11 +2239,22 @@ int xbox_Nv2aApertureLoad(XdsReader *r)
 #define NV2A_PCRTC_RASTER 0x00600808u
 static void raster_line_tick(volatile uint32_t *regs)
 {
-    static XboxRasterLine raster;
-    uint32_t line = xbox_RasterLine(&raster, xbox_VblankCount(), xbox_HostNowNs(),
+    static XboxRasterPoll poll;
+    uint32_t line = xbox_RasterPoll(&poll, xbox_VblankStartNs(), xbox_HostNowNs(),
                                     (uint32_t)xbox_AvRefreshHz(), (uint32_t)xbox_AvActiveLines());
     if (regs[NV2A_PCRTC_RASTER / 4] != line)
         regs[NV2A_PCRTC_RASTER / 4] = line;
+}
+
+/* Lifted code about to read [reg + 0x600808] (tools/recomp/lifter.py): when
+ * that is the register, it holds this moment's line. Returns va. */
+uint32_t xbox_NvRasterAt(uint32_t va)
+{
+    if (va == XBOX_NV2A_BASE + NV2A_PCRTC_RASTER && g_nv2a_memory)
+        ((volatile uint32_t *)g_nv2a_memory)[NV2A_PCRTC_RASTER / 4] =
+            xbox_RasterLine(xbox_VblankStartNs(), xbox_HostNowNs(), (uint32_t)xbox_AvRefreshHz(),
+                            (uint32_t)xbox_AvActiveLines());
+    return va;
 }
 
 static DWORD WINAPI nv2a_ack_thread(LPVOID param)

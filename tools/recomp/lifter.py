@@ -251,10 +251,17 @@ def _fmt_mem(op):
     return " + ".join(parts)
 
 
+# NV_PCRTC_RASTER, from the register base and absolute.
+_NV_RASTER_DISPS = (0x600808, 0xFD600808)
+
+
 def _fmt_mem_read(op):
     """Format reading from a memory operand."""
     accessor = _mem_accessor(op.mem_size)
     addr = _fmt_mem(op)
+    if op.mem_disp in _NV_RASTER_DISPS and op.mem_size == 4:
+        # The NV2A's scanline register changes every 30 us and nothing traps its reads: the runtime sets it here.
+        return f"MEM32(xbox_NvRasterAt({addr}))"
     return f"{accessor}({addr})"
 
 

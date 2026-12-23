@@ -1,8 +1,8 @@
 /*
  * NV_PCRTC_RASTER (0x600808), the scanline D3D's GetRasterStatus reads.
  *
- * The rule first (nv2a_raster_line.h), with made-up times: the blank then the
- * lines in order, the vblank count restarting the frame, no vblank clock, a
+ * The rule first (nv2a_raster_line.h), with made-up times: every line of a
+ * frame in order from the vertical blank on, past the visible ones, and a
  * poll thread too slow for the blank or for the whole refresh. Then the
  * runtime: the register is read as a title reads it, and both of a title's
  * waits (for the blank to end, for it to begin) must end. Plain memory that
@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+uint32_t xbox_NvRasterAt(uint32_t va);
 
 typedef void (*recomp_func_t)(void);
 recomp_func_t recomp_lookup(unsigned int va) { (void)va; return 0; }
@@ -40,55 +42,43 @@ static int in_blank(uint32_t raster, uint32_t height)
 
 static void rule(void)
 {
-    static const uint32_t height[] = { 480, 576, 720, 1080 };
-    XboxRasterLine r;
+    static const struct { uint32_t hz, visible, total; } m[] = {
+        { 60, 480, 525 }, { 50, 576, 625 }, { 60, 720, 750 }, { 60, 1080, 1125 } };
+    XboxRasterPoll p;
+    uint32_t i, v;
     uint64_t t;
-    uint32_t v, prev, i;
-    int blanks, lines, ordered, bounded;
+    int blanks, lines;
+    char what[80];
 
     printf("rule\n");
     for (i = 0; i < 4; i++) {
-        char what[80];
-        memset(&r, 0, sizeof r);
-        xbox_RasterLine(&r, 7, 100 * MS, 60, height[i]);
-        blanks = lines = 0; ordered = bounded = 1; prev = 0;
-        for (t = 100 * MS + 250 * US; t < 116 * MS; t += 250 * US) {
-            v = xbox_RasterLine(&r, 7, t, 60, height[i]);
-            if (v == 0) blanks++; else lines++;
-            if (v < prev) ordered = 0;
-            if (v >= height[i]) bounded = 0;
+        static unsigned char seen[1200];
+        uint64_t period = 1000000000ull / m[i].hz, t0 = 100 * MS;
+        uint32_t prev = m[i].visible, n = 0;
+        int ordered = 1;
+        memset(seen, 0, sizeof seen);
+        for (t = t0; t < t0 + period; t += 2 * US) {
+            v = xbox_RasterLine(t0, t, m[i].hz, m[i].visible);
+            if (v != prev && v != (prev + 1) % m[i].total) ordered = 0;
+            if (!seen[v]) n++;
+            seen[v] = 1;
             prev = v;
         }
-        snprintf(what, sizeof what, "%u lines: blank, then every line once, in order", height[i]);
-        check(blanks >= 4 && blanks <= 7 && lines > 50 && ordered && bounded
-              && prev > height[i] * 9 / 10, what);
+        snprintf(what, sizeof what, "%u lines: from the blank, all %u lines of the frame in order",
+                 m[i].visible, m[i].total);
+        check(xbox_RasterLine(t0, t0, m[i].hz, m[i].visible) == m[i].visible && n == m[i].total && ordered, what);
     }
-
-    memset(&r, 0, sizeof r);
-    xbox_RasterLine(&r, 1, 0, 60, 480);
-    check(xbox_RasterLine(&r, 1, 9 * MS, 60, 480) > 0, "mid-frame is a line");
-    check(xbox_RasterLine(&r, 2, 9 * MS + 1, 60, 480) == 0, "a new vblank count is the blank at once");
-    check(xbox_RasterLine(&r, 2, 9 * MS + 1000 * US, 60, 480) == 0, "still the blank 1 ms later");
-    check(xbox_RasterLine(&r, 2, 12 * MS, 60, 480) > 0, "a line 3 ms later");
-
-    /* No vblank clock: the count stays, the line still runs. */
-    memset(&r, 0, sizeof r);
-    blanks = lines = 0; prev = 1;
-    for (t = 0; t < 1000 * MS; t += 250 * US) {
-        v = xbox_RasterLine(&r, 0, t, 60, 480);
-        if (v == 0 && prev) blanks++;
-        if (v && !prev) lines++;
-        prev = v;
-    }
-    check(blanks >= 59 && blanks <= 60 && lines >= 59, "no vblank clock: 60 blanks a second");
+    check(xbox_RasterLine(500, 400, 60, 480) == 480, "a clock read just before the vblank: the blank");
+    /* A buffer twice the mode's height (anti-aliased): the blank's lines are lines to D3D. */
+    v = xbox_RasterLine(0, 700 * US, 60, 480);
+    check(v > 490 && v < 510 && !in_blank(v, 960) && in_blank(v, 480), "the blank counts on past the visible lines");
 
     /* The poll thread away longer than the blank, then than the refresh. */
     for (i = 5; i <= 40; i += 7) {
-        char what[80];
-        memset(&r, 0, sizeof r);
+        memset(&p, 0, sizeof p);
         blanks = lines = 0;
         for (t = 0; t < 1000 * MS; t += i * MS) {
-            v = xbox_RasterLine(&r, (uint32_t)(t * 60 / (1000 * MS)), t, 60, 480);
+            v = xbox_RasterPoll(&p, t / (16 * MS) * (16 * MS), t, 60, 480);
             if (in_blank(v, 480)) blanks++; else lines++;
         }
         snprintf(what, sizeof what, "a pass every %u ms still shows both halves", i);
@@ -147,6 +137,16 @@ int main(int argc, char **argv)
     }
     check(ended == 10, "a title's wait for the end of the vertical blank ends");
     check(began == 10, "a title's wait for the vertical blank ends");
+    /* Lifted code: a window of two lines, in the blank then in the picture, each found within a few refreshes. */
+    for (k = 0; k < 2; k++) {
+        uint32_t lo = k ? 100 : 490, v = 0;
+        end = now_s() + 0.2;
+        do
+            v = *(volatile uint32_t *)((uintptr_t)xbox_NvRasterAt(0xFD600808u) + xbox_GetMemoryOffset());
+        while ((v < lo || v > lo + 1) && now_s() < end);
+        check(v >= lo && v <= lo + 1, k ? "a two-line window of the picture is met" : "a two-line window of the blank is met");
+    }
+    check(xbox_NvRasterAt(0x1234u) == 0x1234u, "another address is left alone");
     xbox_MemoryLayoutShutdown();
     free(xbe);
     printf("%s\n", failures ? "FAILED" : "all passed");
