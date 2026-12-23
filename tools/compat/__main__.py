@@ -50,6 +50,22 @@ DE_RE = re.compile(r"\[#DE\] integer divide error at (0x[0-9A-Fa-f]+): ([a-z ]+)
 SEH_UNHANDLED_RE = re.compile(r"\[SEH\] unhandled exception (0x[0-9A-Fa-f]{8}) at (0x[0-9A-Fa-f]{8})")
 UNIMPL_RE = re.compile(r"\[UNIMPL\] untranslated instruction REACHED: `([^`]*)` at (0x[0-9A-Fa-f]+)")
 
+# Why a run ended itself, when it is no guest exception: the start-up's own
+# refusals (templates/new-game main(), kernel_disc.c, xbox_memory_layout.c),
+# then the runtime's last word ([EXIT], kernel_reboot.c).
+START_RE = re.compile(r"\[DISC\] [^\n]*?(cannot read the disc image: [^\n]+|bad directory tree: [^\n]+)|"
+                      r"^(Cannot open XBE)\b|(?:xbox_MemoryLayoutInit: |^ +ERROR: )([^\n]*failed[^\n]*|the title image ends [^\n]+)", re.M)
+EXIT_RE = re.compile(r"^\[EXIT\] ([^\n]+)", re.M)
+
+
+def exit_reason(log_text):
+    """The log's word for a run that ended itself, "" when it left none. No host path in it."""
+    m = START_RE.search(log_text or "")
+    if m:
+        return next(g for g in m.groups() if g)[:120]
+    said = EXIT_RE.findall(log_text or "")
+    return said[-1][:120] if said else ""
+
 
 def classify(status, presses_ms, exit_info, run_s, sustain_s, log_text="", discovered=()):
     """(stage, blocker, summary) from what a run left.
@@ -125,6 +141,8 @@ def classify(status, presses_ms, exit_info, run_s, sustain_s, log_text="", disco
     elif blocker and seh and not launch and not blocker.startswith("crash"):
         blocker += "; " + blockers.exception_words([{"code": seh.group(1), "va": seh.group(2),
                                                       "why": "no guest handler took it"}])
+    elif exit_info and exit_info[0] == "exit" and not launch and exit_reason(log_text):
+        blocker += ": " + exit_reason(log_text)
     if blocker is None and stage != "sustained":
         blocker = {"boots": "nothing lit on screen", "renders": "no response to the pad",
                    "responsive": "not sustained"}.get(stage)
@@ -251,7 +269,7 @@ def variant_of(r):
 
 
 def prepare(source, work, log, no_title_layer=False):
-    t0 = time.time()
+    t0 = time.monotonic()
     env = dict(os.environ)
     env.pop("XBA_NO_TITLE_LAYER", None)
     if no_title_layer:
@@ -264,7 +282,7 @@ def prepare(source, work, log, no_title_layer=False):
         with open(log, errors="replace") as f:
             lines = [l.strip() for l in f if l.strip()]
         tail = next((l for l in reversed(lines) if not l.startswith("---")), "")[:200]
-    return rc, time.time() - t0, tail
+    return rc, time.monotonic() - t0, tail
 
 
 def keep_last_shot(shots_dir, dest):
@@ -318,7 +336,10 @@ def boot(exe, work, seconds, run_index=0):
     shots = os.path.join(work, "shots-%d" % run_index)
     os.makedirs(shots, exist_ok=True)
     env = boot_env(work, run_index, status_path, live, shots)
-    t0 = time.time()
+    # The monotonic clock, as the runtime's own: when a laptop sleeps, Docker's
+    # machine stops with it and the wall clock jumps on waking, which ended runs
+    # that had played 7 s of their 180.
+    t0, wall0 = time.monotonic(), time.time()
     with open(log, "w") as out:
         proc = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True,
@@ -328,7 +349,7 @@ def boot(exe, work, seconds, run_index=0):
     exit_info = None
     while True:
         rc = proc.poll()
-        el = time.time() - t0
+        el = time.monotonic() - t0
         if rc is not None:
             exit_info = ("signal", -rc) if rc < 0 else ("exit", rc)
             break
@@ -341,7 +362,10 @@ def boot(exe, work, seconds, run_index=0):
             n += 1
             next_press += PRESS_EVERY
         time.sleep(0.2)
-    run_s = time.time() - t0
+    run_s = time.monotonic() - t0
+    jump = time.time() - wall0 - run_s
+    if jump > 10:
+        print("  the clock jumped %d s during this run (the computer slept?): not counted" % jump, file=sys.stderr, flush=True)
     if exit_info is None:
         for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
             try:

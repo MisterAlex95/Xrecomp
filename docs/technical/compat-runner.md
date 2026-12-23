@@ -64,6 +64,8 @@ guest stack switch the runtime could not carry (a `stack_switch` discovery entry
 [stack-switching.md](stack-switching.md)) is named after any of them: « hang: ...; stack switch at 0x... to 0x...:
 <why> ». Any blocker but a crash or a launch also names the stub kernel routes the run called, from the
 discovery file's `stub` entries: « no flip; calls stub ordinal 136 (KeRemoveQueue) » (XBA-115).
+An exit also gives the log's reason when it left one: a start-up refusal (disc image or its directory tree unreadable,
+no XBE, no memory layout), else the last `[EXIT]` line: « exited with code 1 after 0 s: Cannot open XBE ».
 A guest divide error no handler took (the runtime's `[#DE]` report, then bugcheck 0x1E) is named after the exit:
 « exited with code 30 after 3 s; guest exception 0xC0000094 at 0x00012340: divide by zero »; an unhandled
 guest exception (`[SEH] unhandled exception`, after which the title goes on) after any blocker but a crash: « no flip;
@@ -112,6 +114,41 @@ process, its clock from 0 again) are put on one clock before grading.
 The run's environment is `device.check_env`: `boot()`'s minus `RECOMP_HEADLESS` and `RECOMP_FB_DUMP` (nothing is
 dumped on the device). `report`, `report --matrix` and `plane` read a device file as a desktop one; when a line has
 `device`, the tables get a Device column (« AYN Thor, Android 13 »).
+
+## What a stopped title left: `collect.py`
+
+`tools/compat/collect.py` writes one text report from the work folders, for a run made on another machine: library
+versions, log extracts, the status file thinned out, the discovery file, and a short second boot with each thread's
+call chain (`sub_<guest address>`), the GPU's pushbuffer pointers and, for the functions in those chains, their bounds,
+kernel calls, the globals they read with their values and what their short loops wait on (offsets and constants), and
+D3D's device structure twice, two seconds apart. No disc file, no generated C, no disassembly. The folders and
+the discs can be mounted read-only (the second boot writes to a temporary folder):
+
+```bash
+docker run --rm -i --cap-add SYS_PTRACE -v ~/xbox-dumps:/dumps:ro -v ~/compat:/out:ro xba-linux-deps \
+  python3 - /out/work --match payne --match gotham < tools/compat/collect.py > ~/compat-report.txt
+```
+
+Mount both where the run had them: the build links to its disc by path. A late hang is run again up to 15 s past its
+last flip (`--max-seconds`, 200). `--no-run` reads the folders only.
+
+## A whole round on another computer: `round.sh`
+
+One command on a Mac or a Linux computer with Docker: it updates the clone, prepares and plays the chosen games, runs
+`collect.py` on each and writes one report, the stage lines at its top.
+
+```bash
+tools/compat/round.sh --list              # what is there, how far each got
+tools/compat/round.sh crash "dead or"     # these games, in this order (a part of the file name is enough)
+tools/compat/round.sh --new               # the games the results file has no line for
+```
+
+Discs: `~/xbox-dumps/*.iso` (`DUMPS=`), read only. Builds, `compat-results.jsonl` and `report-<date>.txt`: `~/compat`
+(`OUT=`). It switches the clone to the tip of `Alex/compat-rerun` (`BRANCH=<name>`; `BRANCH=` runs what is checked
+out), and refuses when the clone has changes. On a Mac it keeps the computer awake (`caffeinate`), except when the lid is
+closed; a game is timed on the monotonic clock, so a sleep does not end it early.
+The report is written again after every game, so a round that is cut
+short keeps the games already done.
 
 ## Self-healing rounds and recall (XBA-129)
 
