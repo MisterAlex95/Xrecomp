@@ -610,12 +610,13 @@ static int guest_ok(uint32_t va, uint32_t bytes)
  * Once the window has filled up to that number, every report went to the
  * window's page instead: the pad was dead, and the 20 bytes landed in whatever
  * the title kept there (Project Gotham Racing: in the middle of a texture pack
- * it had just unpacked, whose checksum then failed). */
+ * it had just unpacked, whose checksum then failed). A buffer on the main
+ * stack is the same: XInputGetCapabilities reads the pad's answer into one. */
 static uint32_t bus_resolve(uint32_t addr)
 {
     if (addr >= g_xbox_image_lo && addr < g_xbox_image_hi)
         return addr;
-    if (xbox_PhysRamNamedAt(addr))
+    if (xbox_PhysRamNamedAt(addr) || xbox_PhysStackNamedAt(addr))
         return addr;
     if (addr && addr < xbox_ContiguousAllocatedBytes())
         return OHCI_CONTIG_BASE + addr;

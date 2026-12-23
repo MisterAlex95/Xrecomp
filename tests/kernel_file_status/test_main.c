@@ -183,6 +183,70 @@ int main(int argc, char **argv)
             xbox_NtClose(h);
     }
 
+    /* XMountUtilityDrive formats the cache partition with the cluster size the
+     * XBE asks for, then asks the volume for it and gives up (dashboard error
+     * 2) when it differs: Halo 2 wants 64 KB. */
+    printf("cluster size of a partition image\n");
+    {
+        static const struct { const char *magic; uint32_t spc; ULONG want; const char *what; } v[] = {
+            { "FATX", 32,  32,  "a 16 KB FATX volume: 32 sectors" },
+            { "FATX", 128, 128, "a 64 KB FATX volume: 128 sectors" },
+            { "FATX", 0,   32,  "a FATX header without a size: the default" },
+            { "FATX", 96,  32,  "a size FATX does not have: the default" },
+            { "\0\0\0", 128, 32, "an image not formatted: the default" },
+        };
+        XBOX_FILE_FS_SIZE_INFORMATION fs;
+        XBOX_IO_STATUS_BLOCK ios;
+        unsigned i;
+        char img[700];
+        snprintf(img, sizeof img, "%s/Partition5.img", root);
+        for (i = 0; i < sizeof v / sizeof v[0]; i++) {
+            HANDLE h = NULL;
+            uint8_t head[16] = { 0 };
+            FILE *f = fopen(img, "wb");
+            memcpy(head, v[i].magic, 4);
+            memcpy(head + 8, &v[i].spc, 4);
+            if (f) { fwrite(head, 1, sizeof head, f); fclose(f); }
+            st = open_read_h("\\Device\\Harddisk0\\Partition5\\", &h);
+            memset(&fs, 0, sizeof fs);
+            if (st == 0)
+                st = xbox_NtQueryVolumeInformationFile(h, &ios, &fs, sizeof fs, XboxFileFsSizeInformation);
+            check(st == 0 && fs.BytesPerSector == 512 && fs.SectorsPerAllocationUnit == v[i].want,
+                  v[i].what, (unsigned)fs.SectorsPerAllocationUnit);
+            if (h) xbox_NtClose(h);
+            /* as XAPI does it: the volume opened as a directory */
+            {
+                char what[96];
+                ULONG info;
+                h = NULL;
+                st = create_info("\\Device\\Harddisk0\\Partition5\\", XBOX_FILE_OPEN,
+                                 XBOX_FILE_DIRECTORY_FILE, &h, &info);
+                memset(&fs, 0, sizeof fs);
+                if (st == 0)
+                    st = xbox_NtQueryVolumeInformationFile(h, &ios, &fs, sizeof fs, XboxFileFsSizeInformation);
+                snprintf(what, sizeof what, "... opened as a directory: %lu", (unsigned long)v[i].want);
+                check(st == 0 && fs.SectorsPerAllocationUnit == v[i].want, what,
+                      (unsigned)fs.SectorsPerAllocationUnit);
+                if (h) xbox_NtClose(h);
+            }
+        }
+        {   /* the title's own file is not a volume, whatever its first bytes say */
+            HANDLE h = NULL;
+            uint8_t head[16] = { 'F', 'A', 'T', 'X', 0, 0, 0, 0, 128 };
+            FILE *f;
+            snprintf(img, sizeof img, "%s/adx/fatx.bin", root);
+            f = fopen(img, "wb");
+            if (f) { fwrite(head, 1, sizeof head, f); fclose(f); }
+            st = open_read_h("D:\\adx\\fatx.bin", &h);
+            memset(&fs, 0, sizeof fs);
+            if (st == 0)
+                st = xbox_NtQueryVolumeInformationFile(h, &ios, &fs, sizeof fs, XboxFileFsSizeInformation);
+            check(st == 0 && fs.SectorsPerAllocationUnit == 32, "a file of the title's: the default",
+                  (unsigned)fs.SectorsPerAllocationUnit);
+            if (h) xbox_NtClose(h);
+        }
+    }
+
     /* IoStatusBlock.Information after a create says what happened (KRN-4):
      * XAPI's CreateFile turns FILE_OPENED under OPEN_ALWAYS and
      * FILE_OVERWRITTEN under CREATE_ALWAYS into ERROR_ALREADY_EXISTS. */

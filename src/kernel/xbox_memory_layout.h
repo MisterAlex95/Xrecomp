@@ -276,7 +276,8 @@ uint32_t xbox_ContiguousAllocatedBytes(void);
  * (or claimed). Read without the arena lock; a device model's view. */
 const volatile uint8_t *xbox_ContiguousPageMap(void);
 /* MmGetPhysicalAddress named this VA; recorded if it is a heap page below
- * 64 MB (the image and stacks are not recorded). */
+ * 64 MB (the image is not recorded; the main stack is, apart: see
+ * xbox_PhysStackNamedAt). */
 void xbox_PhysNoteRamName(uint32_t va);
 /* One byte per 4 KB physical page below 64 MB, nonzero while the title holds
  * a RAM name for a heap page there (see xbox_PhysNoteRamName); cleared when
@@ -286,6 +287,11 @@ const volatile uint8_t *xbox_PhysRamNameMap(void);
 /* Whether physical byte `pa` lies in a live heap block the title named:
  * the page map refined to the block (see xbox_PhysRamNamedAt). */
 int xbox_PhysRamNamedAt(uint32_t pa);
+/* Whether physical byte `pa` is on the title's main stack, as the last name
+ * MmGetPhysicalAddress gave to that number says; a window page named since
+ * takes it back (xbox_PhysNoteWindowName). For the USB controller. */
+int xbox_PhysStackNamedAt(uint32_t pa);
+void xbox_PhysNoteWindowName(uint32_t pa);
 uint32_t xbox_ContiguousInUseBytes(void);
 
 int xbox_Nv2aMirrorFence(uint32_t device_ptr_va,

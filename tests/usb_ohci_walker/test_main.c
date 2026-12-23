@@ -595,6 +595,33 @@ int main(int argc, char **argv)
             else
                 CHECK(done == td && in_heap == 0 && in_window == 20, "for a number nobody named, to the window page");
         }
+        /* The main stack: whichever name the number was given last. */
+        data = XBOX_STACK_TOP - 0x249u;
+        win = XBOX_CONTIG_BASE + data;
+        xbox_ContiguousClaim(XBOX_CONTIG_BASE + (data & ~0xFFFu), 0x1000);
+        for (named = 0; named < 3; named++) {
+            uint32_t done = 0;
+            int on_stack = 0, in_window = 0;
+            if (named)
+                xbox_MmGetPhysicalAddress((PVOID)(uintptr_t)(named == 1 ? data : win));
+            memset(s_mem + data, 0xA5, 20);
+            memset(s_mem + win, 0xA5, 20);
+            st(w + ed + 4, tail);
+            st(w + ed + 8, td);
+            st(w + td + 0, (2u << 19) | (1u << 18) | (0xFu << 28));
+            st(w + td + 4, data);
+            st(w + td + 8, tail);
+            st(w + td + 12, data + 19);
+            xbox_OhciWalkListForTest(ed, &done);
+            for (i = 0; i < 20; i++) {
+                on_stack += s_mem[data + (uint32_t)i] != 0xA5;
+                in_window += s_mem[win + (uint32_t)i] != 0xA5;
+            }
+            CHECK(done == td && on_stack == (named == 1 ? 20 : 0) && in_window == (named == 1 ? 0 : 20),
+                  named == 0 ? "a number on the stack nobody named: the window page"
+                  : named == 1 ? "a report for a named stack buffer goes to the stack only"
+                               : "the window page named since: the window again");
+        }
         xbox_HeapFree(heap);
     }
     printf("\n%d failure(s)\n", failures);
