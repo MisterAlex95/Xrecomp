@@ -6108,8 +6108,29 @@ static int heap_block_at(uint32_t va)
     return -1;
 }
 
+/* The same for the main stack, kept apart: a stack is never freed, so its
+ * record is only as good as the last name given to the number, and the APU
+ * does not use it. XAPI's XInputGetCapabilities has the pad answer into a
+ * buffer on the caller's stack. Halo 2 keeps the window page of that number
+ * read-only: the six bytes written there ended the title. */
+static volatile uint8_t g_phys_stack_named[CONTIG_PAGES];
+
+int xbox_PhysStackNamedAt(uint32_t pa)
+{
+    return pa < XBOX_CONTIG_SIZE && pa >= XBOX_STACK_BASE && pa < XBOX_STACK_TOP &&
+           g_phys_stack_named[pa / CONTIG_PAGE];
+}
+
+void xbox_PhysNoteWindowName(uint32_t pa)
+{
+    if (pa < XBOX_CONTIG_SIZE)
+        g_phys_stack_named[pa / CONTIG_PAGE] = 0;
+}
+
 void xbox_PhysNoteRamName(uint32_t va)
 {
+    if (va < XBOX_CONTIG_SIZE && va >= XBOX_STACK_BASE && va < XBOX_STACK_TOP)
+        g_phys_stack_named[va / CONTIG_PAGE] = 1;
     if (va >= XBOX_HEAP_BASE && va < XBOX_HEAP_TOP && va < XBOX_CONTIG_SIZE) {
         int i;
         g_phys_ram_named[va / CONTIG_PAGE] = 1;
