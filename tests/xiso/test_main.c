@@ -723,6 +723,45 @@ static void test_list_damaged(void)
     printf("damaged lists: ok\n");
 }
 
+/* An entry that did not fit in its table's last sector, its link left on the padding and the size one sector short
+ * (Max Payne's sounds/ingame/part1): found by every reader, and no damage. */
+static void test_moved_entry(void)
+{
+    static const struct { const char *dir, *last; size_t n; uint32_t size; } k[] = {
+        { "gap4", "gap4/F_146_1234.wav", 147, 2 * 2048 }, { "gap32", "gap32/f_056_123456789012.WAV", 57, 2048 },
+    };
+    const char *out = tmp_path("moved_out");
+    int fd = open(fixture("moved.iso"), O_RDONLY), n_entries = 0;
+    xiso_image *img = NULL;
+    CHECK_RC(xiso_open_fd(fd, &img), 0);
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        xiso_stat dir, st;
+        xiso_dirent *d = NULL;
+        size_t n = 0;
+        uint32_t damaged = 99;
+        const char *what = "unset";
+        CHECK_RC(xiso_lookup(img, k[i].dir, &dir), 0);
+        CHECK(dir.size == k[i].size);                       /* the fixture is short of the last sector */
+        CHECK_RC(xiso_list(img, &dir, &d, &n), 0);
+        CHECK(n == k[i].n);
+        free(d);
+        CHECK_RC(xiso_list_damaged(img, &dir, &d, &n, &damaged, &what), 0);
+        CHECK(n == k[i].n && damaged == 0 && what == NULL);
+        free(d);
+        CHECK_RC(xiso_lookup(img, k[i].last, &st), 0);
+        CHECK(st.size == k[i].n);
+    }
+    xiso_close(img);
+    close(fd);
+    fd = open(fixture("moved.iso"), O_RDONLY);
+    CHECK_RC(xiso_extract_fd(fd, out, NULL, NULL), 0);
+    close(fd);
+    verify_tree(out, fixture("moved.manifest"), &n_entries);
+    CHECK(n_entries == 3 + 147 + 57);
+    rm_rf(out);
+    printf("entry moved past its table's size: ok\n");
+}
+
 /* xiso_extract_xbes_source: the app's companion folder (every XBE, nothing else); a crafted directory cycle is
  * refused, not walked. */
 static int xbes_from(const char *image, const char *out_dir, uint64_t max_bytes, int max_count)
@@ -1050,6 +1089,7 @@ int main(int argc, char **argv)
     test_lookup();
     test_lookup_corrupt();
     test_list_damaged();
+    test_moved_entry();
     test_extract_file();
     test_extract_xbes();
     test_mutations();

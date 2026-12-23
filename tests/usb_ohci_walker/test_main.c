@@ -27,6 +27,7 @@
  * Then the frame clock: FrameNumberOverflow at 0x7FFF -> 0x8000 and at the
  * 0xFFFF -> 0 wrap, and only there.
  */
+#include "kernel.h"
 #include "xbox_memory_layout.h"
 #include "ohci.h"
 #include "usb_gamepad.h"
@@ -557,6 +558,44 @@ int main(int argc, char **argv)
         ev = xbox_OhciHotplugStepForTest(3u, 3100, &pad);
         ps = xbox_OhciPortStatusForTest(2, NULL);
         CHECK(ev == 1 && pad == 0 && (ps & CCS), "controller 1 back: pad 1 plugged in again on root port 3");
+    }
+
+    /* A report buffer whose physical number names a heap block and a window
+     * page at once: the block when the driver named it (MmGetPhysicalAddress),
+     * the window when it did not. The descriptors are contiguous memory, as a
+     * driver's are: linked by physical number, stored through the window. */
+    {
+        const uint32_t w = XBOX_CONTIG_BASE, ed = 0x00402000u, td = 0x00402100u, tail = 0x00402110u;
+        uint32_t heap = xbox_HeapAlloc(0x1000, 4096), data = heap + 0xFBAu - 0x800u, win = XBOX_CONTIG_BASE + data;
+        int named, i;
+        CHECK(heap && heap + 0x1000u <= XBOX_CONTIG_SIZE, "a heap block below 64 MB");
+        xbox_ContiguousClaim(XBOX_CONTIG_BASE + heap, 0x1000);
+        for (named = 0; named < 2; named++) {
+            uint32_t done = 0;
+            int in_heap = 0, in_window = 0;
+            if (named)
+                xbox_MmGetPhysicalAddress((PVOID)(uintptr_t)data);
+            memset(s_mem + data, 0xA5, 20);
+            memset(s_mem + win, 0xA5, 20);
+            st(w + ed + 0, 2u | (1u << 7) | (2u << 11) | (32u << 16));    /* pad 2's address */
+            st(w + ed + 4, tail);
+            st(w + ed + 8, td);
+            st(w + ed + 12, 0);
+            st(w + td + 0, (2u << 19) | (1u << 18) | (0xFu << 28));
+            st(w + td + 4, data);
+            st(w + td + 8, tail);
+            st(w + td + 12, data + 19);
+            xbox_OhciWalkListForTest(ed, &done);
+            for (i = 0; i < 20; i++) {
+                in_heap += s_mem[data + (uint32_t)i] != 0xA5;
+                in_window += s_mem[win + (uint32_t)i] != 0xA5;
+            }
+            if (named)
+                CHECK(done == td && in_heap == 20 && in_window == 0, "a report for a named heap buffer goes to the heap only");
+            else
+                CHECK(done == td && in_heap == 0 && in_window == 20, "for a number nobody named, to the window page");
+        }
+        xbox_HeapFree(heap);
     }
     printf("\n%d failure(s)\n", failures);
     return failures ? 1 : 0;

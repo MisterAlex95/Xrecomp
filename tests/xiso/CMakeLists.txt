@@ -32,7 +32,7 @@ endif()
 if(_ok)
     set(_files tree.iso tree.manifest small.iso small.manifest small_base30600.iso default.xbe.ref
         bad_magic.iso truncated.iso truncated_dir.iso sector_range.iso self_loop.iso dir_cycle.iso
-        dotdot.iso dot.iso slash.iso backslash.iso duplicate.iso
+        moved.iso moved.manifest dotdot.iso dot.iso slash.iso backslash.iso duplicate.iso
         small_v1.cso small_v2.cso small_v2f.cso small_v2m.cso small.zso small.cci small_b16k.cso tree_v1.cso
         tree_split.1.iso tree_split.2.iso tree_split.3.iso small_x.iso.001 small_x.iso.002 small_x.iso.003
         small_x.iso.004 small_x.iso.005 small_x.iso.006 small_p.part1.iso small_p.part2.iso small_p.part3.iso

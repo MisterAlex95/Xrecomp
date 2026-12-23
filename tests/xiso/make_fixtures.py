@@ -88,6 +88,13 @@ def main():
     with open(os.path.join(out, "small.manifest"), "w") as f:
         f.write(make_tree(os.path.join(out, "small"), small))
 
+    # Tables whose last entry did not fit in their last sector: 4 bytes were left of it, then 32 (an entry's header fits).
+    moved = [("default.xbe", 0), ("gap4", None), ("gap32", None)]
+    moved += [("gap4/f_%03d_1234.wav" % i, i + 1) for i in range(147)]          # 28 bytes each: 73 a sector, twice
+    moved += [("gap32/f_%03d_123456789012.wav" % i, i + 1) for i in range(57)]  # 36 bytes each: 56 a sector
+    with open(os.path.join(out, "moved.manifest"), "w") as f:
+        f.write(make_tree(os.path.join(out, "moved"), moved))
+
     t, s = os.path.join(out, "tree"), os.path.join(out, "small")
     img = lambda n: os.path.join(out, n)                                   # noqa: E731
     mkxiso.build(t, img("tree.iso"))
@@ -97,6 +104,7 @@ def main():
     mkxiso.build(s, img("sector_range.iso"), corrupt="sector-range")
     mkxiso.build(s, img("self_loop.iso"), corrupt="self-loop")
     mkxiso.build(s, img("dir_cycle.iso"), corrupt="dir-cycle")
+    mkxiso.build(os.path.join(out, "moved"), img("moved.iso"), corrupt="moved-entry")
     mkxiso.build(s, img("dotdot.iso"), renames={"dotdot": ".."})
     mkxiso.build(s, img("dot.iso"), renames={"dotdot": "."})
     mkxiso.build(s, img("slash.iso"), renames={"slash": "a/b"})

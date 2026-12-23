@@ -139,6 +139,25 @@ def test_non_xdvdfs_fails_loudly():
             raise AssertionError("expected XisoError")
 
 
+def test_reads_the_entry_that_moved_past_the_declared_size():
+    # The last sector was full: the entry went to the next one, the link still
+    # names the padding and the table's size leaves that sector out.
+    from tools.xiso import mkxiso
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = os.path.join(tmp, "src"), os.path.join(tmp, "moved.iso")
+        os.makedirs(os.path.join(src, "d"))
+        names = ["f_%03d_1234.wav" % i for i in range(147)]     # 28 bytes each, 73 a sector
+        for n in names:
+            with open(os.path.join(src, "d", n), "wb") as f:
+                f.write(n.encode())
+        mkxiso.build(src, out, corrupt="moved-entry")
+        with Xiso(out) as iso:
+            d = iso.find("d")
+            assert d.size == 2 * SECTOR, d.size
+            assert [e.name for e in iso.listdir("d")] == names
+            assert iso.read(iso.find(names[-1], "d")) == names[-1].encode()
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

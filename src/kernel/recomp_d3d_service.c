@@ -828,18 +828,27 @@ static void d3d_run_pushbuffer_method(uint32_t dev, uint32_t type, uint32_t payl
  * Racing), and with both lost Swap waits for ever. Nor when it comes before D3D
  * has counted its swap as asked for: done never passes asked, the rest is added
  * later. Nothing is written when the two counts are too far apart to be such a
- * pair (fields that moved in a build close to this one). */
+ * pair (fields that moved in a build close to this one).
+ *
+ * 0x310 is the later numbering's 5: the fence event. A wait for a fence the GPU
+ * is more than 0x8000 bytes away from clears the event, patches the method into
+ * the pushbuffer at that fence and waits without a timeout. */
 #define D3D_EARLY_BUILDS  4000u     /* below: this numbering (3925; from 4134 on, the usual one) */
 #define D3D_EARLY_SWAP    0x304u
+#define D3D_EARLY_FENCE   0x310u
 #define D3D_EARLY_DONE    0x18u     /* from the fence event */
 #define D3D_EARLY_ASKED   0x660u
 #define D3D_EARLY_AHEAD   8u        /* more than D3D ever lets through: not the counts */
 
 static volatile uint32_t s_swaps_served;    /* written by the executor's thread only */
-static volatile int s_fence_owed;           /* method 5 came before the device was found */
+static volatile int s_fence_owed;           /* the fence event's method came before the device was found */
+
+static int set_fence_event(void);
 
 static int early_method(uint32_t param)
 {
+    if (param == D3D_EARLY_FENCE)
+        return set_fence_event();
     if (param != D3D_EARLY_SWAP)
         return 0;
     s_swaps_served++;
@@ -876,6 +885,34 @@ static void settle(uint32_t dev)
     counted += owed;
 }
 
+/* KeSetEvent on the fence event. BlockOnTime patches the method into the
+ * pushbuffer at the fence it waits for when the GPU is more than 0x2000
+ * bytes behind, then waits without a timeout. D3D built that event itself
+ * (no KeInitializeEvent import): a guest event by default (title-built
+ * KEVENTs, kernel_bridge.c), or adopted alone under the DMA walk when the
+ * device was found at run time (locate); the kernel checks the header
+ * reads as an event before it touches it. Its offset is read from the
+ * device (locate, or here at the first method with the addresses given),
+ * 5849's when the device holds no event pair. 0 when the device is not known
+ * yet: set once it is (settle). */
+static int set_fence_event(void)
+{
+    uint32_t dev = current_device();
+    if (!dev) {
+        s_fence_owed = 1;
+        return 0;
+    }
+    if (!s_fence_known) {               /* a given device: read the offset once */
+        int read;
+        s_fence_event = fence_event_of(dev, &read);
+        s_fence_known = 1;
+        fprintf(stderr, "[D3D] fence event 0x%08X (+0x%X%s): set by a software method\n",
+                dev + s_fence_event, s_fence_event, read ? "" : ", assumed");
+    }
+    (void)xbox_KeSetGuestEvent(dev + s_fence_event);
+    return 1;
+}
+
 static int d3d_software_method(uint32_t param)
 {
     uint32_t type = param & 0x1Fu, dev;
@@ -907,31 +944,10 @@ static int d3d_software_method(uint32_t param)
         }
         return 1;
     }
-    if (!(dev = current_device())) {
-        if (type == 5u)
-            s_fence_owed = 1;           /* set when the device is found */
+    if (type == 5u)
+        return set_fence_event();
+    if (!(dev = current_device()))
         return 0;
-    }
-    /* 5: KeSetEvent on the fence event. BlockOnTime patches it into the
-     * pushbuffer at the fence it waits for when the GPU is more than 0x2000
-     * bytes behind, then waits without a timeout. D3D built that event itself
-     * (no KeInitializeEvent import): a guest event by default (title-built
-     * KEVENTs, kernel_bridge.c), or adopted alone under the DMA walk when the
-     * device was found at run time (locate); the kernel checks the header
-     * reads as an event before it touches it. Its offset is read from the
-     * device (locate, or here at the first method 5 with the addresses
-     * given), 5849's when the device holds no event pair. */
-    if (type == 5u) {
-        if (!s_fence_known) {           /* a given device: read the offset once */
-            int read;
-            s_fence_event = fence_event_of(dev, &read);
-            s_fence_known = 1;
-            fprintf(stderr, "[D3D] fence event 0x%08X (+0x%X%s): set by software method 5\n",
-                    dev + s_fence_event, s_fence_event, read ? "" : ", assumed");
-        }
-        (void)xbox_KeSetGuestEvent(dev + s_fence_event);
-        return 1;
-    }
     if (type == 0xDu && s_shaped)
         return 0;                       /* its node table is not in the shape */
     if (type >= 0xCu && type <= 0xEu) {

@@ -603,10 +603,19 @@ static int guest_ok(uint32_t va, uint32_t bytes)
  * never hands out contiguous memory that overlaps the image, so an address
  * inside it is the image. Sending that one to the window delivered the
  * descriptor where the driver never looked, and it reset the port and asked
- * again, forever. */
+ * again, forever.
+ *
+ * And except a heap block the driver named through MmGetPhysicalAddress, as
+ * for the APU (mcpx_apu_phys). XPP keeps each pad's report buffer in the heap.
+ * Once the window has filled up to that number, every report went to the
+ * window's page instead: the pad was dead, and the 20 bytes landed in whatever
+ * the title kept there (Project Gotham Racing: in the middle of a texture pack
+ * it had just unpacked, whose checksum then failed). */
 static uint32_t bus_resolve(uint32_t addr)
 {
     if (addr >= g_xbox_image_lo && addr < g_xbox_image_hi)
+        return addr;
+    if (xbox_PhysRamNamedAt(addr))
         return addr;
     if (addr && addr < xbox_ContiguousAllocatedBytes())
         return OHCI_CONTIG_BASE + addr;

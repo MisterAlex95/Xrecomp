@@ -14,7 +14,8 @@
  *     0x0C  u8  attributes (0x10: directory)
  *     0x0D  u8  name length, then the name (no terminator); entries are DWORD aligned
  *   The root node is at offset 0. A table whose first DWORD is 0xFFFFFFFF (padding) or a size of 0 is an empty
- *   directory. Unused space is padded with 0xFF.
+ *   directory. Unused space is padded with 0xFF. An entry never crosses a sector; some writers then leave the link to
+ *   it pointing at the padding it did not fit in, and the table's size short of the sector it went to (link_target).
  */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE 1
@@ -271,6 +272,67 @@ static void damage(vol_t *v, const char *what, uint32_t sector, uint32_t size, u
                  (unsigned long long)(v->base + (uint64_t)sector * SECTOR_SIZE), size, off);
 }
 
+/* A directory table in memory, and the walk's state sized after it. */
+typedef struct {
+    uint8_t *tab, *mark;                    /* the bytes; one bit per DWORD: an entry already taken */
+    uint32_t *stack;                        /* offsets still to visit, one per DWORD at most */
+    uint32_t size;
+} table_t;
+
+/* One more sector at the end of the table (whole sectors), when the image has it and it starts with an entry. Returns
+ * 1 when the table grew, 0 when not, < 0 on an error. */
+static int table_grow(vol_t *v, uint32_t sector, table_t *t)
+{
+    uint8_t s[SECTOR_SIZE];
+    uint32_t size = t->size + SECTOR_SIZE;
+    if (size > MAX_DIR_BYTES || !in_image(v, sector, size))
+        return 0;
+    int rc = read_full(v, s, sizeof s, v->base + (uint64_t)sector * SECTOR_SIZE + t->size);
+    if (rc)
+        return rc;
+    if (rd32(s) == 0xFFFFFFFFu || !looks_like_entry(s, s[13]))
+        return 0;
+    uint8_t *tab = realloc(t->tab, size);
+    if (tab)
+        t->tab = tab;
+    uint8_t *mark = realloc(t->mark, (size / 4 + 7) / 8);
+    if (mark)
+        t->mark = mark;
+    uint32_t *stack = realloc(t->stack, size / 4 * sizeof *stack);
+    if (stack)
+        t->stack = stack;
+    if (!tab || !mark || !stack)
+        return XISO_ENOMEM;
+    memcpy(tab + t->size, s, sizeof s);
+    memset(mark + (t->size / 4 + 7) / 8, 0, (size / 4 + 7) / 8 - (t->size / 4 + 7) / 8);
+    t->size = size;
+    return 1;
+}
+
+/* Where a link to byte `off` leads (*to). An entry that does not fit in what is left of a sector goes to the start of
+ * the next one, and some discs keep the link the writer had before it moved the entry: to the 0xFF padding. When that
+ * sector is the last, the table's size does not count the one the entry went to either. A link to padding that runs to
+ * its sector's end is therefore the next sector's first entry, when there is one; any other link is itself. */
+static int link_target(vol_t *v, uint32_t sector, table_t *t, uint32_t off, uint32_t *to)
+{
+    *to = off;
+    if (off >= t->size || off % SECTOR_SIZE == 0 || t->size % SECTOR_SIZE)
+        return 0;
+    uint32_t next = (off / SECTOR_SIZE + 1) * SECTOR_SIZE;
+    for (uint32_t i = off; i < next; i++)
+        if (t->tab[i] != 0xFF)
+            return 0;
+    if (next == t->size) {
+        int rc = table_grow(v, sector, t);
+        if (rc <= 0)
+            return rc;
+    } else if (rd32(t->tab + next) == 0xFFFFFFFFu || !looks_like_entry(t->tab + next, t->tab[next + 13])) {
+        return 0;
+    }
+    *to = next;
+    return 0;
+}
+
 /* Reads one directory table and returns its entries sorted by name (*out to free). */
 static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, size_t *count)
 {
@@ -301,29 +363,27 @@ static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, siz
         return rc;
 
     size_t ndw = (size + 3) / 4;
-    uint8_t *tab = malloc(size);
-    uint8_t *mark = calloc((ndw + 7) / 8, 1);
-    uint32_t *stack = malloc(ndw * sizeof *stack);
+    table_t t = { malloc(size), calloc((ndw + 7) / 8, 1), malloc(ndw * sizeof *t.stack), size };
     entry_t *ents = NULL;
     size_t n = 0, cap = 0, sp = 0;
-    if (!tab || !mark || !stack) {
+    if (!t.tab || !t.mark || !t.stack) {
         rc = XISO_ENOMEM;
         goto done;
     }
-    rc = read_full(v, tab, size, v->base + (uint64_t)sector * SECTOR_SIZE);
+    rc = read_full(v, t.tab, size, v->base + (uint64_t)sector * SECTOR_SIZE);
     if (rc)
         goto done;
-    if (rd32(tab) == 0xFFFFFFFFu)             /* padding only: empty directory */
+    if (rd32(t.tab) == 0xFFFFFFFFu)             /* padding only: empty directory */
         goto done;
 
     /* Each node is pushed at most once (mark), so the walk ends and the stack never overflows. */
-    stack[sp++] = 0;
-    mark[0] |= 1;
+    t.stack[sp++] = 0;
+    t.mark[0] |= 1;
     int swept = 0;
     uint32_t before = v->damaged;             /* a wrong size alone loses nothing: the links are whole */
 walk:
     while (sp > 0) {
-        uint32_t off = stack[--sp];
+        uint32_t off = t.stack[--sp];
         if (size - off < ENTRY_HEADER) {
             damage(v, "an entry is cut by the end of the table", sector, size, off);
             if (v->tolerant)
@@ -331,7 +391,7 @@ walk:
             rc = XISO_ECORRUPT;
             goto done;
         }
-        const uint8_t *e = tab + off;
+        const uint8_t *e = t.tab + off;
         uint16_t l = rd16(e), r = rd16(e + 2);
         unsigned nlen = e[13];
         int bad = (l == 0xFFFF && r == 0xFFFF) || size - off - ENTRY_HEADER < nlen || !name_ok(e + ENTRY_HEADER, nlen);
@@ -354,12 +414,12 @@ walk:
         }
         if (n == cap) {
             size_t ncap = cap ? cap * 2 : 16;
-            entry_t *t = realloc(ents, ncap * sizeof *t);
-            if (!t) {
+            entry_t *grown = realloc(ents, ncap * sizeof *grown);
+            if (!grown) {
                 rc = XISO_ENOMEM;
                 goto done;
             }
-            ents = t;
+            ents = grown;
             cap = ncap;
         }
         entry_t *d = &ents[n++];
@@ -376,8 +436,12 @@ kids:
         for (int k = 0; k < 2; k++) {
             if (!kids[k])
                 continue;
-            uint32_t c = (uint32_t)kids[k] * 4;
-            if (c >= size || (mark[kids[k] / 8] & (1u << (kids[k] % 8)))) {
+            uint32_t c;
+            rc = link_target(v, sector, &t, (uint32_t)kids[k] * 4, &c);
+            if (rc)
+                goto done;
+            size = t.size;
+            if (c >= size || (t.mark[c / 32] & (1u << (c / 4 % 8)))) {
                 damage(v, kids[k] == 0xFFFF ? "a link is 0xFFFF" : c >= size ? "a link leaves the table"
                                                                  : "two links lead to one entry", sector, size, off);
                 if (v->tolerant)
@@ -385,8 +449,8 @@ kids:
                 rc = XISO_ECORRUPT;         /* out of the table, or a node reached twice: a cycle */
                 goto done;
             }
-            mark[kids[k] / 8] |= (uint8_t)(1u << (kids[k] % 8));
-            stack[sp++] = c;
+            t.mark[c / 32] |= (uint8_t)(1u << (c / 4 % 8));
+            t.stack[sp++] = c;
         }
     }
     if (v->tolerant && v->damaged > before && !swept) {
@@ -397,15 +461,15 @@ kids:
         for (uint32_t s = 0; more && s < size; s += SECTOR_SIZE) {
             uint32_t end = size - s < SECTOR_SIZE ? size : s + SECTOR_SIZE;
             for (uint32_t off = s; off < end && end - off >= ENTRY_HEADER;) {
-                unsigned nlen = tab[off + 13];
-                if (rd32(tab + off) == 0xFFFFFFFFu || nlen == 0 || end - off - ENTRY_HEADER < nlen
-                        || !looks_like_entry(tab + off, nlen)) {
+                unsigned nlen = t.tab[off + 13];
+                if (rd32(t.tab + off) == 0xFFFFFFFFu || nlen == 0 || end - off - ENTRY_HEADER < nlen
+                        || !looks_like_entry(t.tab + off, nlen)) {
                     more = off != s;          /* the sector's padding; at its start, the table is over */
                     break;
                 }
-                if (!(mark[off / 32] & (1u << (off / 4 % 8)))) {
-                    mark[off / 32] |= (uint8_t)(1u << (off / 4 % 8));
-                    stack[sp++] = off;
+                if (!(t.mark[off / 32] & (1u << (off / 4 % 8)))) {
+                    t.mark[off / 32] |= (uint8_t)(1u << (off / 4 % 8));
+                    t.stack[sp++] = off;
                 }
                 off += (ENTRY_HEADER + nlen + 3u) & ~3u;
             }
@@ -423,9 +487,9 @@ kids:
             goto done;
         }
 done:
-    free(tab);
-    free(mark);
-    free(stack);
+    free(t.tab);
+    free(t.mark);
+    free(t.stack);
     if (rc) {
         free(ents);
         return rc;

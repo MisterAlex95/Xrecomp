@@ -21,6 +21,10 @@ disc, any format the player has (plain, redump layout, FAT32 split parts, CSO / 
   read`) and left out, or fails when
   read; the rest of the disc plays (`xiso_list_damaged`), what a bad link no longer reaches included. Prepare's reader reads past the same things, so without this
   a disc could be prepared and then exit at once with « Cannot open XBE ». Extraction still refuses such an image.
+- **An entry past its table's size is found.** An entry that does not fit in a sector starts the next one; some discs
+  keep the link to the padding it left and a table size without that sector (Max Payne: one sound of 139 was « not
+  there », and the title stopped on its own exception). A link to padding that runs to its sector's end is read as the
+  next sector's first entry (`link_target` in `src/xiso/xiso.c`), and is no damage.
 - **Reads at the file's offset.** A file read is `xiso_source_pread` at the file's offset in the image: a `pread`
   on the image (or on the right split part), or, for a compressed image, the blocks decoded through a small cache
   (4 MB; a streaming read loads a batch of stored bytes ahead in one `pread`, a random read only its own blocks).

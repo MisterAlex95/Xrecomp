@@ -141,9 +141,10 @@ class Xiso:
         """
         data = self._read_at(sector, size)
         entries = []
-        for base in range(0, len(data), SECTOR):
+        base = 0
+        while base < len(data):
             chunk = data[base:base + SECTOR]
-            off = 0
+            off, links = 0, set()
             while off + 0x0E <= len(chunk):
                 l, r, sec, sz, attr, nlen = struct.unpack_from(
                     "<HHIIBB", chunk, off)
@@ -159,7 +160,16 @@ class Xiso:
                 except UnicodeDecodeError:
                     break
                 entries.append(DirEntry(name, sec, sz, attr))
+                links.update((l * 4, r * 4))
                 off += (0x0E + nlen + 3) & ~3   # 4-byte aligned
+            base += SECTOR
+            # Some discs' tables hold one more sector than their size says: the
+            # entry that did not fit in the last one went there, and the link to
+            # it still names the padding left behind (src/xiso, link_target).
+            rest = chunk[off:]
+            if (base == len(data) and rest and rest.count(0xFF) == len(rest)
+                    and base - SECTOR + off in links):
+                data += self._read_at(sector + base // SECTOR, SECTOR)
         return entries
 
     def listdir(self, path=""):
