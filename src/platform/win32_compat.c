@@ -2458,8 +2458,29 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
 
 BOOL VirtualProtect(LPVOID address, SIZE_T size, DWORD newProtect, PDWORD oldProtect)
 {
+    /* Every page the range touches, as Windows and the console's
+     * MmSetAddressProtect do: mprotect refuses an address inside a page, so
+     * Halo 2's Bink buffers, which start anywhere, stayed read-only.
+     *
+     * On a host with pages above 4 KB the outer pages may hold a neighbour's
+     * data too. Giving write access covers them; taking it away does not, or
+     * the neighbour would fault. */
+    uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE), lo = (uintptr_t)address, hi = lo + size;
+    int prot = prot_from_page(newProtect);
+
     if (oldProtect) *oldProtect = PAGE_READWRITE;
-    return mprotect(address, size, prot_from_page(newProtect)) == 0;
+    if (page > 4096u && !(prot & PROT_WRITE)) {
+        lo = (lo & ~(uintptr_t)4095u) + page - 1u;
+        hi = (hi + 4095u) & ~(uintptr_t)4095u;
+        lo &= ~(page - 1u);
+        hi &= ~(page - 1u);
+        if (hi <= lo)
+            return TRUE;
+    } else {
+        lo &= ~(page - 1u);
+        hi = (hi + page - 1u) & ~(page - 1u);
+    }
+    return mprotect((void *)lo, hi - lo, prot) == 0;
 }
 
 /* ===================================================================== */

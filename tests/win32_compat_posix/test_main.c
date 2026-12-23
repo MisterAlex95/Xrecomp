@@ -35,6 +35,7 @@
  */
 #include "win32_compat.h"
 
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -160,6 +161,15 @@ static void *free_range(size_t len)
     return p;
 }
 
+/* Whether a byte is writable, without faulting: the kernel does the write. */
+static int can_write(void *p)
+{
+    int fd = open("/dev/zero", O_RDONLY);
+    int ok = fd >= 0 && read(fd, p, 1) == 1;
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -253,6 +263,26 @@ int main(void)
     }
 
     CloseHandle(map);
+
+    /* 5b. A range that starts and ends inside pages covers those pages. */
+    {
+        DWORD old = 0;
+        size_t page = len / 4;
+        unsigned char *p = VirtualAlloc(NULL, len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        check(p && VirtualProtect(p, len, PAGE_READONLY, &old) && !can_write(p + page),
+              "VirtualProtect(PAGE_READONLY) takes write access away");
+        if (p) {
+            check(VirtualProtect(p + page + 0x3C0, page, PAGE_READWRITE, &old),
+                  "VirtualProtect inside a page succeeds");
+            check(can_write(p + page) && can_write(p + page + 0x3FF) && can_write(p + 2 * page + 0x3BF),
+                  "...for every page the range touches");
+            check(!can_write(p + page - 1) && !can_write(p + 3 * page), "...and no other");
+            check(VirtualProtect(p + page, 4096, PAGE_READONLY, &old) &&
+                  can_write(p + page) == (page > 4096),
+                  "4 KB made read-only: not the rest of a larger host page");
+            VirtualFree(p, 0, MEM_RELEASE);
+        }
+    }
 
     /* 6. A zeroed CRITICAL_SECTION entered by several threads at once. */
     {
