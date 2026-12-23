@@ -3243,6 +3243,7 @@ static void bridge_AvSetDisplayMode(void)
          * to show and no pitch to interpret it with. */
         extern void xbox_FramebufferWindowSet(uint32_t, uint32_t);
         extern void xbox_FramebufferWindowStart(void);
+        extern void nv2a_pb_set_display_pitch(uint32_t);
         uint32_t fb_va = fb;
 
         /* AvSetDisplayMode reports the scanout address the way the CRTC wants
@@ -3267,6 +3268,7 @@ static void bridge_AvSetDisplayMode(void)
          * framebuffer. Resolving once here is the fix; resolving in each
          * caller is how there came to be two of them disagreeing. */
         xbox_SetDisplayFramebuffer(fb_va, pitch);
+        nv2a_pb_set_display_pitch(pitch);
     }
     xbox_AvSetDisplayMode(XBOX_TO_NATIVE(addr), step, mode, format, pitch, fb);
     g_eax = 0;
