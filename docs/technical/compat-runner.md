@@ -113,6 +113,22 @@ The run's environment is `device.check_env`: `boot()`'s minus `RECOMP_HEADLESS` 
 dumped on the device). `report`, `report --matrix` and `plane` read a device file as a desktop one; when a line has
 `device`, the tables get a Device column (« AYN Thor, Android 13 »).
 
+## What a stopped title left: `collect.py`
+
+`tools/compat/collect.py` writes one text report from the work folders, for a run made on another machine: library
+versions, log extracts, the status file thinned out, the discovery file, and a short second boot with each thread's
+call chain (`sub_<guest address>`), the GPU's pushbuffer pointers and, for the functions in those chains, their bounds,
+kernel calls and the globals they read with their values. No disc file, no generated C, no disassembly. The folders and
+the discs can be mounted read-only (the second boot writes to a temporary folder):
+
+```bash
+docker run --rm -i --cap-add SYS_PTRACE -v ~/xbox-dumps:/dumps:ro -v ~/compat:/out:ro xba-linux-deps \
+  python3 - /out/work --match payne --match gotham < tools/compat/collect.py > ~/compat-report.txt
+```
+
+Mount both where the run had them: the build links to its disc by path. A late hang is run again up to 15 s past its
+last flip (`--max-seconds`, 200). `--no-run` reads the folders only.
+
 ## Self-healing rounds and recall (XBA-129)
 
 ```bash
