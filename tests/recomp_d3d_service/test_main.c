@@ -442,6 +442,8 @@ int main(void)
         kevent(dev + 0x24F0, 0);
         kevent(dev + 0x2500, 0);
         M32(0x00359520) = dev;
+        /* 0x310, the fence event: before the device is found, set once it is. */
+        CHECK(g_hook(0x310u) == 0 && g_event == 0);
         /* The first two swaps come before the device is found. Lost, D3D waits
          * for ever at the third (Max Payne, Project Gotham Racing). */
         M32(asked) = 1;
@@ -454,6 +456,10 @@ int main(void)
         CHECK(recomp_d3d_locate() == 1 && g_disc_dev == dev && g_disc_slot == 0x00359520);
         CHECK(recomp_d3d_watch_once(0) == 0x80001000u && g_sem == 0x80001000u);
         CHECK(M32(done) == 2);
+        CHECK(g_event == dev + 0x2500);
+        g_event = 0;
+        CHECK(g_hook(0x310u) == 1 && g_event == dev + 0x2500);
+        g_event = 0;
         /* Then a swap a frame, its method served before or after D3D counts it. */
         M32(asked) = 3;
         CHECK(g_hook(0x304u) == 1 && recomp_d3d_watch_once(0x80001000u) && M32(done) == 3);

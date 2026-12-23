@@ -158,7 +158,7 @@ it. Title-built KEVENTs are guest events by default, so `BlockOnTime` sleeps on 
 it. Method 5 is serviced whenever the device is known, also with `RECOMP_D3D_SW_METHODS` (with the addresses given its
 offset is read at the first method 5): left unserviced, that blocking wait never ends (Fable froze in Oakvale that
 way). With `RECOMP_TITLE_KEVENTS=0`, the DMA walk still adopts that one event (`xbox_KeAdoptGuestEvent`,
-`[D3D] fence event ... set by software method 5`). So a new title on a known XDK build needs no title layer for D3D.
+`[D3D] fence event ... set by software method 5`; 0x310 before build 4000). So a new title on a known XDK build needs no title layer for D3D.
 
 The addresses Fable's and Burnout 3's title layers used to give (`XBA_D3D_DEVICE_PTR`, `XBA_D3D_DEVICE`,
 `XBA_D3D_SW_METHODS`) are what the search finds; for an A/B they are run-time overrides now:
