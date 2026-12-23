@@ -27,6 +27,7 @@
 #include "guest_vmem.h"
 #include "kernel_missing.h"
 #include "nv2a_flip_hold.h"
+#include "nv2a_raster_line.h"
 #include "guest_clock.h"     /* fast-forward (XBA-240) */
 #include "xbox_dev_state.h"  /* save states (XBA-248) */
 #include "platform/host_time.h"
@@ -2234,6 +2235,17 @@ int xbox_Nv2aApertureLoad(XdsReader *r)
     return xds_get_words_rle(r, (volatile uint32_t *)g_nv2a_memory, XBOX_NV2A_SIZE / 4);
 }
 
+/* NV_PCRTC_RASTER, the scanline (nv2a_raster_line.h), once per pass. */
+#define NV2A_PCRTC_RASTER 0x00600808u
+static void raster_line_tick(volatile uint32_t *regs)
+{
+    static XboxRasterLine raster;
+    uint32_t line = xbox_RasterLine(&raster, xbox_VblankCount(), xbox_HostNowNs(),
+                                    (uint32_t)xbox_AvRefreshHz(), (uint32_t)xbox_AvActiveLines());
+    if (regs[NV2A_PCRTC_RASTER / 4] != line)
+        regs[NV2A_PCRTC_RASTER / 4] = line;
+}
+
 static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
@@ -2255,6 +2267,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
         extern int nv2a_pb_exec_flip_poll(void);
         int flip_held = nv2a_pb_exec_flip_poll();
         nv2a_ack_busy_bits(flip_held);
+        raster_line_tick(regs);
         for (size_t i = 0; i < sizeof(NV2A_IDLE) / sizeof(NV2A_IDLE[0]); i++) {
             volatile uint32_t *r =
                 (volatile uint32_t *)((char *)regs + NV2A_IDLE[i].offset);

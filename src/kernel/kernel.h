@@ -1394,6 +1394,9 @@ ULONG xbox_AvCapabilities(void);
 /* The refresh the title's display runs at: 50 for a PAL-I 576-line mode set
  * by AvSetDisplayMode, else 60; before any mode, the console's refresh. */
 ULONG xbox_AvRefreshHz(void);
+/* The lines that display shows: 480, 576 at 50 Hz, 720 or 1080 in those HDTV
+ * modes. What the scanline register counts up to (nv2a_raster_line.h). */
+ULONG xbox_AvActiveLines(void);
 
 /* Older spellings kept so existing call sites still build. */
 #define XC_PARENTAL_CONTROL       XC_P_CONTROL_GAMES

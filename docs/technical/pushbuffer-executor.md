@@ -101,6 +101,13 @@ the thread that would otherwise answer.
   GPU latches it in PGRAPH `0x400B10`, and D3D waits for the fence bits there.
   The executor latches the value. Without it `0x400B10` read 0 and the wait
   ended only when the semaphore was a multiple of 32.
+- **Scanline.** `NV_PCRTC_RASTER` (`0x600808`) is the line being scanned out,
+  and all that D3D's `GetRasterStatus` reads: 0, or a line past the mode's
+  height, means "in vertical blank". Nothing scans out here, so it read 0 for
+  ever and a title waiting for a scanline, or for the blank to be over, spun
+  without a kernel call. The poll thread now publishes a line once per pass
+  (`nv2a_raster_line.h`): the blank from each vblank, then the lines of the
+  mode. Test: `tests/nv2a_raster_line`.
 - **`DMA_GET`.** It is the GPU's fetch pointer — nothing at or past it has been
   read — and D3D's fence wait relies on that: when its fence is far enough
   ahead of GET it patches a "wake me" software method into the pushbuffer at
