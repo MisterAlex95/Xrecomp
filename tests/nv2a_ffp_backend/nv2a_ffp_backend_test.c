@@ -732,6 +732,61 @@ int main(void)
         nv2a_backend_register(&s_backend);
     }
 
+    /* Flat shading (XBA-120): every vertex of a primitive carries the colour
+     * of its provoking vertex, last by default, first with
+     * SET_PROVOKING_VERTEX 1; the batch is transformed on the CPU even for a
+     * back end that runs the programs. The colours are told apart by blue. */
+    {
+        static const struct { uint32_t prim, n; uint8_t first[2], last[2]; } P[] = {
+            { 5, 6, {0, 3}, {2, 5} },                 /* triangles */
+            { 6, 4, {0, 1}, {2, 3} },                 /* strip */
+            { 7, 4, {1, 2}, {2, 3} },                 /* fan */
+            { 8, 4, {0, 0}, {3, 3} },                 /* quads: one colour per quad */
+            { 9, 4, {0, 0}, {3, 3} },                 /* quad strip */
+            { 10, 4, {0, 0}, {0, 0} },                /* polygon: always vertex 0 */
+        };
+        static const float M[16] = { 320, 0, 0, 320, 0, -240, 0, 240, 0, 0, 1, 0, 0, 0, 0, 1 };
+        uint32_t p, k, pass;
+
+        /* The tests above moved the arrays and the matrix. */
+        for (i = 0; i < 16; i++)
+            mf(0x0680 + 4 * i, M[i]);
+        m(0x1E94, 0);
+        for (i = 1; i < 16; i++)
+            m(0x1760 + 4 * i, 0);
+        m(0x1720, 0x2000); m(0x1760, 2 | (3 << 4) | (12 << 8));
+        m(0x172C, 0x3000); m(0x176C, 0 | (4 << 4) | (4 << 8));
+        for (i = 0; i < 6; i++) {
+            putf(0x2000 + 12 * i, (i & 1) ? 0.5f : -0.5f);
+            putf(0x2004 + 12 * i, (float)(i / 2) * 0.4f - 0.5f + ((i & 1) ? 0.1f : 0.0f));
+            putf(0x2008 + 12 * i, 0);
+            put32(0x3000 + 4 * i, 0xFF000010u + i);
+        }
+        nv2a_backend_register(&s_backend_pg);
+        for (pass = 0; pass < 3; pass++) {
+            m(0x037C, pass < 2 ? 0x1D00 : 0x1D01);    /* flat, flat, smooth */
+            m(0x09FC, pass & 1);
+            for (p = 0; p < sizeof P / sizeof P[0]; p++) {
+                int calls = s_pg.calls, draws = s_be.draws;
+
+                m(0x17FC, P[p].prim); m(0x1810, (P[p].n - 1) << 24); m(0x17FC, 0);
+                if (pass == 2) {                      /* smooth: left to the GPU */
+                    CHECK(s_pg.calls == calls + 1 && s_be.draws == draws);
+                    continue;
+                }
+                CHECK(s_pg.calls == calls && s_be.draws == draws + 1 && s_be.count == 6);
+                for (k = 0; k < 6; k++)
+                    if (s_be.v[k].diffuse != 0xFF000010u + (pass ? P[p].first : P[p].last)[k / 3]) {
+                        printf("FAIL flat prim %u provoking %s vertex %u: 0x%08X\n", P[p].prim,
+                               pass ? "first" : "last", k, s_be.v[k].diffuse);
+                        s_fail = 1;
+                    }
+            }
+        }
+        m(0x09FC, 0);
+        nv2a_backend_register(&s_backend);
+    }
+
     if (!s_fail)
         printf("nv2a fixed-function path through a back end: ok\n");
     return s_fail;
