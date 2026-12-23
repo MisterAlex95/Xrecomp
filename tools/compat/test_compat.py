@@ -44,6 +44,24 @@ def test_a_stack_switch_the_runtime_cannot_carry_is_named():
     assert classify(st, [], ("signal", 6), 20, 60, "", disc)[1] == "crash (signal 6)" + expect
 
 
+def test_an_early_exit_says_why():
+    """« exited with code 1 after 0 s » alone (Max Payne) named nothing: the log's reason goes with it."""
+    def blocker(log, code=1, disc=()):
+        return classify([line(0)], [], ("exit", code), 0, 60, log, disc)[1]
+    said = "exited with code 1 after 0 s"
+    assert blocker("Loading XBE...\n") == said
+    disc = "  [DISC] /out/work/x/build/game: bad directory tree: corrupt image\nCannot open XBE: game/default.xbe\n[Recomp] Failed"
+    assert blocker(disc) == said + ": bad directory tree: corrupt image"        # the first cause, no host path
+    assert blocker("Cannot open XBE: game/default.xbe\n") == said + ": Cannot open XBE"
+    assert blocker("xbox_MemoryLayoutInit: failed to map base view (65536 KB)\n") == \
+        said + ": failed to map base view (65536 KB)"
+    assert blocker("  ERROR: the title image ends at 0x03F00000; with\n").endswith("the title image ends at 0x03F00000; with")
+    assert blocker("[EXIT] KeBugCheck 0x00000100\n[EXIT] the game stopped on a fatal error (bug check 0x00000100)\n") \
+        == said + ": the game stopped on a fatal error (bug check 0x00000100)"
+    exc = [{"t": "exception", "code": "0xC0000005", "va": "0x00012340", "why": "no guest handler took it"}]
+    assert ": the game" not in blocker("[EXIT] the game stopped\n", disc=exc)  # the exception is the reason
+
+
 def test_black_screen_is_boots():
     st = [line(t, flips=t // 16, frames=1, lit=0, threads=3) for t in range(1000, 30001, 1000)]
     assert classify(st, [8000], None, 30, 60)[:2] == ("boots", "nothing lit on screen")

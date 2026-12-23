@@ -64,6 +64,8 @@ guest stack switch the runtime could not carry (a `stack_switch` discovery entry
 [stack-switching.md](stack-switching.md)) is named after any of them: « hang: ...; stack switch at 0x... to 0x...:
 <why> ». Any blocker but a crash or a launch also names the stub kernel routes the run called, from the
 discovery file's `stub` entries: « no flip; calls stub ordinal 136 (KeRemoveQueue) » (XBA-115).
+An exit also gives the log's reason when it left one: a start-up refusal (disc image or its directory tree unreadable,
+no XBE, no memory layout), else the last `[EXIT]` line: « exited with code 1 after 0 s: Cannot open XBE ».
 A guest divide error no handler took (the runtime's `[#DE]` report, then bugcheck 0x1E) is named after the exit:
 « exited with code 30 after 3 s; guest exception 0xC0000094 at 0x00012340: divide by zero »; an unhandled
 guest exception (`[SEH] unhandled exception`, after which the title goes on) after any blocker but a crash: « no flip;

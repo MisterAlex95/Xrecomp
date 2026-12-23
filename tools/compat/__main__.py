@@ -50,6 +50,22 @@ DE_RE = re.compile(r"\[#DE\] integer divide error at (0x[0-9A-Fa-f]+): ([a-z ]+)
 SEH_UNHANDLED_RE = re.compile(r"\[SEH\] unhandled exception (0x[0-9A-Fa-f]{8}) at (0x[0-9A-Fa-f]{8})")
 UNIMPL_RE = re.compile(r"\[UNIMPL\] untranslated instruction REACHED: `([^`]*)` at (0x[0-9A-Fa-f]+)")
 
+# Why a run ended itself, when it is no guest exception: the start-up's own
+# refusals (templates/new-game main(), kernel_disc.c, xbox_memory_layout.c),
+# then the runtime's last word ([EXIT], kernel_reboot.c).
+START_RE = re.compile(r"\[DISC\] [^\n]*?(cannot read the disc image: [^\n]+|bad directory tree: [^\n]+)|"
+                      r"^(Cannot open XBE)\b|(?:xbox_MemoryLayoutInit: |^ +ERROR: )([^\n]*failed[^\n]*|the title image ends [^\n]+)", re.M)
+EXIT_RE = re.compile(r"^\[EXIT\] ([^\n]+)", re.M)
+
+
+def exit_reason(log_text):
+    """The log's word for a run that ended itself, "" when it left none. No host path in it."""
+    m = START_RE.search(log_text or "")
+    if m:
+        return next(g for g in m.groups() if g)[:120]
+    said = EXIT_RE.findall(log_text or "")
+    return said[-1][:120] if said else ""
+
 
 def classify(status, presses_ms, exit_info, run_s, sustain_s, log_text="", discovered=()):
     """(stage, blocker, summary) from what a run left.
@@ -125,6 +141,8 @@ def classify(status, presses_ms, exit_info, run_s, sustain_s, log_text="", disco
     elif blocker and seh and not launch and not blocker.startswith("crash"):
         blocker += "; " + blockers.exception_words([{"code": seh.group(1), "va": seh.group(2),
                                                       "why": "no guest handler took it"}])
+    elif exit_info and exit_info[0] == "exit" and not launch and exit_reason(log_text):
+        blocker += ": " + exit_reason(log_text)
     if blocker is None and stage != "sustained":
         blocker = {"boots": "nothing lit on screen", "renders": "no response to the pad",
                    "responsive": "not sustained"}.get(stage)
