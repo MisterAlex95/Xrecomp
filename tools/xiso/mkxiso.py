@@ -18,6 +18,9 @@ sector, padding 0xFF. An empty directory is one sector of 0xFF; an empty file ha
                       sector-range   the first file of the root points past the end of the image
                       self-loop      a tree node's left link points at itself
                       dir-cycle      the first subdirectory of the root points back at the root table
+                      moved-entry    not damage: each directory is a chain of right links in name order, a link to an
+                                     entry that moved to the next sector still names the padding it did not fit in,
+                                     and a table whose last sector was begun that way does not count it in its size
     --truncate BYTES  cut the image to BYTES (relative to the end when negative)
 """
 import argparse
@@ -74,9 +77,14 @@ def entry_len(child):
     return (14 + len(child.name) + 3) & ~3
 
 
-def layout_table(d):
+def chain(items):
+    """The items one after the other, each the right child of the one before (same shape as bst_preorder's)."""
+    return [[c, None, i + 1 if i + 1 < len(items) else None] for i, c in enumerate(items)]
+
+
+def layout_table(d, chained=False):
     """Offsets of d's entries (pre-order), padded so that no entry crosses a sector. Returns (nodes, offsets, size)."""
-    nodes = bst_preorder(d.children)
+    nodes = chain(d.children) if chained else bst_preorder(d.children)
     offsets, off = [], 0
     for child, _, _ in nodes:
         n = entry_len(child)
@@ -88,12 +96,14 @@ def layout_table(d):
     return nodes, offsets, size
 
 
-def fill_table(d):
-    nodes, offsets, size = layout_table(d)
+def fill_table(d, chained=False):
+    nodes, offsets, size = layout_table(d, chained)
     t = bytearray(b"\xff" * size)
     for i, (child, l, r) in enumerate(nodes):
         lo = offsets[l] // 4 if l is not None else 0
         ro = offsets[r] // 4 if r is not None else 0
+        if chained and r is not None:
+            ro = (offsets[i] + entry_len(child)) // 4        # where the next one would be, had it fitted
         e = struct.pack("<HHIIBB", lo, ro, child.sector, child.size,
                         ATTR_DIR if child.is_dir else ATTR_FILE, len(child.name)) + child.name
         e += b"\x00" * ((-len(e)) % 4)
@@ -115,11 +125,14 @@ def build(src, out, base=0, renames=None, corrupt=None, truncate=None):
     dirs = [n for n in walk(root) if n.is_dir]
     files = [n for n in walk(root) if not n.is_dir]
 
+    moved = corrupt == "moved-entry"
     sec = 33
     for d in dirs:                                   # tables first, root at 33
         d.sector = sec
-        d.size = layout_table(d)[2]
+        _, offsets, d.size = layout_table(d, moved)
         sec += d.size // SECTOR
+        if moved and len(offsets) > 1 and offsets[-1] % SECTOR == 0:    # the last entry is alone in its sector
+            d.size -= SECTOR
     for f in files:
         if f.size:
             f.sector = sec
@@ -132,7 +145,7 @@ def build(src, out, base=0, renames=None, corrupt=None, truncate=None):
     if corrupt == "dir-cycle":
         next(c for c in root.children if c.is_dir).sector = root.sector
     for d in dirs:
-        nodes, offsets = fill_table(d)
+        nodes, offsets = fill_table(d, moved)
         if corrupt == "self-loop" and d is root:
             i = next(i for i, (_, l, _r) in enumerate(nodes) if l is not None)   # a node with a left child
             j = nodes[i][1]
@@ -172,7 +185,7 @@ def main(argv=None):
     ap.add_argument("out")
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0)
     ap.add_argument("--rename", action="append", default=[], metavar="OLD=NEW")
-    ap.add_argument("--corrupt", choices=("bad-magic", "sector-range", "self-loop", "dir-cycle"))
+    ap.add_argument("--corrupt", choices=("bad-magic", "sector-range", "self-loop", "dir-cycle", "moved-entry"))
     ap.add_argument("--truncate", type=int)
     a = ap.parse_args(argv)
     renames = dict(r.split("=", 1) for r in a.rename)
