@@ -33,6 +33,8 @@ fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 ||
     docker build --target deps -t "$IMAGE" -f tools/docker/linux.Dockerfile .
 mkdir -p "$OUT"
+# A Mac left alone goes to sleep, and the games with it (closing the lid still does it).
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ & fi
 # SYS_PTRACE: gdb reads where a stopped game's threads are.
 docker run --rm --init --cap-add SYS_PTRACE -v "$PWD":/src -v "$DUMPS":/dumps:ro -v "$OUT":/out -w /src "$IMAGE" \
     python3 -m tools.compat.round --commit "$(git rev-parse --short HEAD)" "$@"

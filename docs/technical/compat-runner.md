@@ -145,7 +145,9 @@ tools/compat/round.sh --new               # the games the results file has no li
 
 Discs: `~/xbox-dumps/*.iso` (`DUMPS=`), read only. Builds, `compat-results.jsonl` and `report-<date>.txt`: `~/compat`
 (`OUT=`). It switches the clone to the tip of `Alex/compat-rerun` (`BRANCH=<name>`; `BRANCH=` runs what is checked
-out), and refuses when the clone has changes. The report is written again after every game, so a round that is cut
+out), and refuses when the clone has changes. On a Mac it keeps the computer awake (`caffeinate`), except when the lid is
+closed; a game is timed on the monotonic clock, so a sleep does not end it early.
+The report is written again after every game, so a round that is cut
 short keeps the games already done.
 
 ## Self-healing rounds and recall (XBA-129)

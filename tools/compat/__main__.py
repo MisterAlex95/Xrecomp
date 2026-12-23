@@ -269,7 +269,7 @@ def variant_of(r):
 
 
 def prepare(source, work, log, no_title_layer=False):
-    t0 = time.time()
+    t0 = time.monotonic()
     env = dict(os.environ)
     env.pop("XBA_NO_TITLE_LAYER", None)
     if no_title_layer:
@@ -282,7 +282,7 @@ def prepare(source, work, log, no_title_layer=False):
         with open(log, errors="replace") as f:
             lines = [l.strip() for l in f if l.strip()]
         tail = next((l for l in reversed(lines) if not l.startswith("---")), "")[:200]
-    return rc, time.time() - t0, tail
+    return rc, time.monotonic() - t0, tail
 
 
 def keep_last_shot(shots_dir, dest):
@@ -336,7 +336,10 @@ def boot(exe, work, seconds, run_index=0):
     shots = os.path.join(work, "shots-%d" % run_index)
     os.makedirs(shots, exist_ok=True)
     env = boot_env(work, run_index, status_path, live, shots)
-    t0 = time.time()
+    # The monotonic clock, as the runtime's own: when a laptop sleeps, Docker's
+    # machine stops with it and the wall clock jumps on waking, which ended runs
+    # that had played 7 s of their 180.
+    t0, wall0 = time.monotonic(), time.time()
     with open(log, "w") as out:
         proc = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True,
@@ -346,7 +349,7 @@ def boot(exe, work, seconds, run_index=0):
     exit_info = None
     while True:
         rc = proc.poll()
-        el = time.time() - t0
+        el = time.monotonic() - t0
         if rc is not None:
             exit_info = ("signal", -rc) if rc < 0 else ("exit", rc)
             break
@@ -359,7 +362,10 @@ def boot(exe, work, seconds, run_index=0):
             n += 1
             next_press += PRESS_EVERY
         time.sleep(0.2)
-    run_s = time.time() - t0
+    run_s = time.monotonic() - t0
+    jump = time.time() - wall0 - run_s
+    if jump > 10:
+        print("  the clock jumped %d s during this run (the computer slept?): not counted" % jump, file=sys.stderr, flush=True)
     if exit_info is None:
         for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
             try:

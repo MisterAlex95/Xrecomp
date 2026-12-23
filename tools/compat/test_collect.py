@@ -115,3 +115,11 @@ def test_the_device_is_shown_whole_then_by_what_moved(capsys):
     collect.show_device(0x2000, (0,) * 8 + (2,) + (0,) * 7, (0,) * 8 + (1,) + (0,) * 7)
     out = capsys.readouterr().out
     assert "+0x0020: 00000001 0" in out and "+0x0000" not in out and "+0x0020: 00000001 -> 00000002" in out
+
+
+def test_the_header_names_what_it_reports_on(tmp_path, capsys):
+    """It listed every folder there, which read as a game missing from a report on one."""
+    for name in ("One.iso", "Two.iso"):
+        work_folder(tmp_path, name, "exit 0\n", [{"ms": 1000, "flips": 0}])
+    assert collect.main([str(tmp_path), "--match", "two", "--no-run"]) == 0
+    assert capsys.readouterr().out.splitlines()[0].endswith("; 1 of 2 work folders: ['Two.iso']")

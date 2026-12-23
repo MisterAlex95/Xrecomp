@@ -236,6 +236,21 @@ def _fake(tmp_path, mode):
     return str(p)
 
 
+def test_a_computer_that_slept_does_not_end_the_run(tmp_path, monkeypatch, capsys):
+    """The wall clock jumps when a laptop wakes; Dead or Alive 3 then « ran 294 s » and had played 7."""
+    import time as clock
+    from types import SimpleNamespace
+    from tools.compat import __main__ as cm
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "home"))
+    t0 = clock.monotonic()
+    late = SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep, strftime=clock.strftime, gmtime=clock.gmtime,
+                           time=lambda: clock.time() + (900 if clock.monotonic() - t0 > 1 else 0))
+    monkeypatch.setattr(cm, "time", late)
+    _, _, exit_info, run_s, _ = cm.boot(_fake(tmp_path, "play"), str(tmp_path), 3)
+    assert exit_info is None and 3 <= run_s < 10
+    assert "jumped 900 s" in capsys.readouterr().err
+
+
 def test_boot_presses_reads_and_kills(tmp_path, monkeypatch):
     import tools.compat.__main__ as cm
     if sys.platform == "win32":

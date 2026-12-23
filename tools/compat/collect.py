@@ -315,16 +315,16 @@ def rerun(work, exe, seconds, gdb):
     with open(log, "w") as out:
         p = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, stdout=out, stderr=subprocess.STDOUT,
                              start_new_session=True)
-    t0, press, n = time.time(), 8.0, 0
+    t0, press, n = time.monotonic(), 8.0, 0
     try:
-        while p.poll() is None and time.time() - t0 < seconds:
-            if time.time() - t0 >= press:       # the runner's own pad script
+        while p.poll() is None and time.monotonic() - t0 < seconds:
+            if time.monotonic() - t0 >= press:       # the runner's own pad script
                 with open(env["RECOMP_PAD_LIVE"], "a") as f:
                     f.write(("start" if n < 3 else "a") + "\n")
                 n, press = n + 1, press + 2.0
             time.sleep(0.2)
         if p.poll() is not None:
-            print("it ended by itself after %.1f s, code %s" % (time.time() - t0, p.returncode))
+            print("it ended by itself after %.1f s, code %s" % (time.monotonic() - t0, p.returncode))
         elif gdb:
             dev, before = None, None
             for i in (1, 2):
@@ -403,10 +403,10 @@ def main(argv=None):
     ap.add_argument("--max-seconds", type=int, default=200)
     ap.add_argument("--no-run", action="store_true", help="read what is there only")
     a = ap.parse_args(argv)
-    dirs = sorted(d for d in glob.glob(os.path.join(a.root, "*")) if os.path.isdir(d))
-    print("compat collect; %s; work folders: %s" % (" ".join(os.uname()[i] for i in (0, 2, 4)),
-                                                    [os.path.basename(d) for d in dirs]))
-    dirs = [d for d in dirs if not a.match or any(m.lower() in os.path.basename(d).lower() for m in a.match)]
+    there = sorted(d for d in glob.glob(os.path.join(a.root, "*")) if os.path.isdir(d))
+    dirs = [d for d in there if not a.match or any(m.lower() in os.path.basename(d).lower() for m in a.match)]
+    print("compat collect; %s; %d of %d work folders: %s" % (" ".join(os.uname()[i] for i in (0, 2, 4)), len(dirs),
+                                                             len(there), [os.path.basename(d) for d in dirs]))
     if not dirs:
         print("NO work folder matches %s" % a.match)
     gdb = bool(dirs) and not a.no_run and have_gdb()
