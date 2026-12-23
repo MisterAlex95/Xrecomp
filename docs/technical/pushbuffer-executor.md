@@ -83,7 +83,18 @@ the thread that would otherwise answer.
 - **Semaphore.** `BACK_END_WRITE_SEMAPHORE_RELEASE` (`0x1D70`) writes its value
   where `nv2a_pb_set_semaphore_target()` was told, once everything before it
   has run. `SET_SEMAPHORE_OFFSET` is not added: in *X-Men Legends* it held
-  `0xFF000000` at times. How a title's fence wait uses it is in
+  `0xFF000000` at times. With no target handed over, the executor resolves it
+  as the GPU does (`sem_resolve`, XBA-349): the handle of
+  `SET_CONTEXT_DMA_SEMAPHORE` (`0x01A4`) is looked up in RAMHT (RAMIN, where
+  `NV_PFIFO_RAMHT` `0x2210` says), its entry names the DMA object, and the
+  object gives the page and the limit; `SET_SEMAPHORE_OFFSET` is added there,
+  and refused past the limit. The title's D3D writes all of it itself, so no
+  device layout is needed: D3D8 4361 (*Crash Bandicoot: The Wrath of Cortex*),
+  whose device the D3D service does not find, stopped after one flip without
+  it. D3D8 5849 leaves handle 8, page `0x1000`, limit `0x20`, which is the
+  `0x80001000` its device holds. Only under the DMA walk and never over a
+  mirrored fence; `RECOMP_SEMAPHORE_DMA=0` turns it off. Test:
+  `tests/nv2a_pb_semaphore`. How a title's fence wait uses it is in
   [D3D8LTCG Device Context](d3d8ltcg-device-context.md#when-something-does-read-the-pushbuffer).
 - **Method `0x0310` on subchannel 5.** D3D's `KickOff` ends every kick with it,
   carrying `((pushbuffer address * 8 | fence & 0x1F) << 2) | wrap & 3`. The
@@ -393,6 +404,11 @@ semaphore pointer it does not hand over because it is not in the contiguous
 window (`[D3D] device ...: GPU semaphore pointer ... not handed over`, first
 four); it reads the device found or given directly (a static), and only with
 `RECOMP_D3D_DEVICE_PTR` alone what the slot holds.
+When no device is found, the log says so after 10 s, with the semaphore the
+executor resolved by itself and `[D3D] layout hints for the table: semaphore
+pointer 0x..., event pair 0x...`: where the image holds the semaphore's address
+and D3D's two events, what a new `k_layouts` entry needs. The fence event and
+RunPushBuffer stay unserviced for that title until then.
 `next` is taken with an atomic exchange: the title links a new node with a
 compare-exchange on it from its own thread. An earlier rule (XBA-80 to 98bb6bb)
 asked for the *list* to be in the contiguous window, which

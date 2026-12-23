@@ -70,6 +70,9 @@ int recomp_d3d_describe_refusals(char *buf, int size);
  * and lies in the contiguous window. Returns the semaphore handed over, else
  * last. For tests. */
 uint32_t recomp_d3d_watch_once(uint32_t last);
+/* Where the image holds the semaphore's address and D3D's event pair, when no
+ * device was found; the number of places. */
+int recomp_d3d_layout_hints(uint32_t sem, char *buf, int size);
 
 #ifdef __cplusplus
 }
