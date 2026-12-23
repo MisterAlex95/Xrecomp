@@ -414,6 +414,8 @@ left alone, and method 0xD stays unserviced.
 D3D8 builds before 4000 number their methods `0x300 | 4 * n`. Of those, `0x304`
 (one per swap) is serviced: their Swap waits for a count of finished swaps that
 only D3D's interrupt handler advances (`early_method`, XBA-364).
+A swap or a fence event that comes before the device is found is kept and answered
+once it is (`settle`): the first two swaps do.
 When no device is found, the log says so after 10 s, with the semaphore the
 executor resolved by itself and `[D3D] layout hints for the table: semaphore
 pointer 0x..., event pair 0x...`: where the image holds the semaphore's address

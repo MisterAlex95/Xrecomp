@@ -822,9 +822,12 @@ static void d3d_run_pushbuffer_method(uint32_t dev, uint32_t type, uint32_t payl
  * count), so both are taken from the event read off the device. The flip is
  * the executor's (paced there), so the swap is done when its method comes.
  *
- * The method can run before D3D has counted its swap as asked for: it is then
- * owed, and counted with the next one, so none is lost. done never passes
- * asked, and nothing is written when the two are too far apart to be such a
+ * The method only says one more swap is done; the watch thread adds it to
+ * D3D's count (settle, every millisecond). So none is lost when it comes before
+ * the device is found: the first two swaps do (Max Payne, Project Gotham
+ * Racing), and with both lost Swap waits for ever. Nor when it comes before D3D
+ * has counted its swap as asked for: done never passes asked, the rest is added
+ * later. Nothing is written when the two counts are too far apart to be such a
  * pair (fields that moved in a build close to this one). */
 #define D3D_EARLY_BUILDS  4000u     /* below: this numbering (3925; from 4134 on, the usual one) */
 #define D3D_EARLY_SWAP    0x304u
@@ -832,29 +835,45 @@ static void d3d_run_pushbuffer_method(uint32_t dev, uint32_t type, uint32_t payl
 #define D3D_EARLY_ASKED   0x660u
 #define D3D_EARLY_AHEAD   8u        /* more than D3D ever lets through: not the counts */
 
-static int early_method(uint32_t dev, uint32_t param)
+static volatile uint32_t s_swaps_served;    /* written by the executor's thread only */
+static volatile int s_fence_owed;           /* method 5 came before the device was found */
+
+static int early_method(uint32_t param)
 {
-    static uint32_t owed;
-    static int shown;
-    uint32_t done, ahead, n;
-    if (param != D3D_EARLY_SWAP || !dev || !s_fence_known)
+    if (param != D3D_EARLY_SWAP)
         return 0;
-    done = dev + s_fence_event + D3D_EARLY_DONE;
-    ahead = G32(dev + s_fence_event + D3D_EARLY_ASKED) - G32(done);
-    if (ahead > D3D_EARLY_AHEAD) {
-        if (shown < 4) {
-            shown++;
-            fprintf(stderr, "[D3D] swap method: 0x%08X is %u behind, not a count of swaps done: left alone\n", done,
-                    ahead);
-        }
-        return 0;
-    }
-    if (owed < D3D_EARLY_AHEAD)
-        owed++;
-    n = owed < ahead ? owed : ahead;
-    G32(done) += n;                     /* only the interrupt handler writes it, so only this thread */
-    owed -= n;
+    s_swaps_served++;
     return 1;
+}
+
+/* What came before it could be answered, once the device is known: swaps done
+ * and the fence event. The watch thread's. */
+static void settle(uint32_t dev)
+{
+    static uint32_t counted;
+    static int shown;
+    uint32_t owed = s_swaps_served - counted, ev, done, ahead;
+    int read;
+    if (!owed && !s_fence_owed)
+        return;
+    ev = s_fence_known ? s_fence_event : fence_event_of(dev, &read);
+    if (s_fence_owed) {
+        s_fence_owed = 0;
+        (void)xbox_KeSetGuestEvent(dev + ev);
+    }
+    if (!owed)
+        return;
+    done = dev + ev + D3D_EARLY_DONE;
+    ahead = G32(dev + ev + D3D_EARLY_ASKED) - G32(done);
+    if (ahead > D3D_EARLY_AHEAD) {
+        if (!shown++)
+            fprintf(stderr, "[D3D] swaps: 0x%08X is %u behind, not a count of swaps done: left alone\n", done, ahead);
+        return;
+    }
+    if (owed > ahead)
+        owed = ahead;
+    G32(done) += owed;                  /* else only the interrupt handler writes it: only this thread */
+    counted += owed;
 }
 
 static int d3d_software_method(uint32_t param)
@@ -863,7 +882,7 @@ static int d3d_software_method(uint32_t param)
 
     read_library();
     if (s_lib[0] && s_build < D3D_EARLY_BUILDS)
-        return early_method(current_device(), param);
+        return early_method(param);
     if (!(s_methods & (1u << type)))
         return 0;
     if (D3D_METHODS_ACK & (1u << type)) {
@@ -888,8 +907,11 @@ static int d3d_software_method(uint32_t param)
         }
         return 1;
     }
-    if (!(dev = current_device()))
+    if (!(dev = current_device())) {
+        if (type == 5u)
+            s_fence_owed = 1;           /* set when the device is found */
         return 0;
+    }
     /* 5: KeSetEvent on the fence event. BlockOnTime patches it into the
      * pushbuffer at the fence it waits for when the GPU is more than 0x2000
      * bytes behind, then waits without a timeout. D3D built that event itself
@@ -1001,6 +1023,7 @@ uint32_t recomp_d3d_watch_once(uint32_t last)
     uint32_t dev = current_device(), sem;
     if (!dev)
         return last;
+    settle(dev);
     sem = G32(dev + D3D_SEMAPHORE);
     if (!sem || sem == last)
         return last;

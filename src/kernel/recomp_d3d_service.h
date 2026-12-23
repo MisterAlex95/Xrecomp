@@ -72,7 +72,8 @@ int recomp_d3d_describe_refusals(char *buf, int size);
 /* One pass of the GPU semaphore watch (the watch thread runs it every ms once
  * the device is known): hands the executor [device + 0x30] when it changed
  * and lies in the contiguous window. Returns the semaphore handed over, else
- * last. For tests. */
+ * last. Also answers the swaps and the fence event that came before the device
+ * was found. For tests. */
 uint32_t recomp_d3d_watch_once(uint32_t last);
 /* Where the image holds the semaphore's address and D3D's event pair, when no
  * device was found; the number of places. */

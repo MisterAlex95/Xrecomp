@@ -433,7 +433,6 @@ int main(void)
      * method 0x304 moves. */
     {
         uint32_t dev = 0x00356990, done = dev + 0x2518, asked = dev + 0x2B60;
-        CHECK(g_hook(0x304u) == 0);               /* no device yet */
         M32(dev) = 0x80551BC8u;
         M32(dev + 4) = 0x80556DFCu;
         M32(dev + 0x10) = 0x8054F000u;
@@ -443,27 +442,35 @@ int main(void)
         kevent(dev + 0x24F0, 0);
         kevent(dev + 0x2500, 0);
         M32(0x00359520) = dev;
+        /* The first two swaps come before the device is found. Lost, D3D waits
+         * for ever at the third (Max Payne, Project Gotham Racing). */
+        M32(asked) = 1;
+        CHECK(g_hook(0x304u) == 1);
+        M32(asked) = 2;
+        CHECK(g_hook(0x304u) == 1);
         CHECK(recomp_d3d_locate() == 0);          /* the semaphore is not resolved yet */
+        CHECK(recomp_d3d_watch_once(0) == 0 && M32(done) == 0);
         g_resolved = 0x80001000u;
         CHECK(recomp_d3d_locate() == 1 && g_disc_dev == dev && g_disc_slot == 0x00359520);
         CHECK(recomp_d3d_watch_once(0) == 0x80001000u && g_sem == 0x80001000u);
-        /* A swap a frame, its method served before or after D3D counts it. */
-        M32(asked) = 1;
-        CHECK(g_hook(0x304u) == 1 && M32(done) == 1);
-        CHECK(g_hook(0x304u) == 1 && M32(done) == 1);      /* early: owed */
-        M32(asked) = 2;
+        CHECK(M32(done) == 2);
+        /* Then a swap a frame, its method served before or after D3D counts it. */
         M32(asked) = 3;
-        CHECK(g_hook(0x304u) == 1 && M32(done) == 3);      /* both */
+        CHECK(g_hook(0x304u) == 1 && recomp_d3d_watch_once(0x80001000u) && M32(done) == 3);
+        CHECK(g_hook(0x304u) == 1 && recomp_d3d_watch_once(0x80001000u) && M32(done) == 3);
+        M32(asked) = 4;                           /* counted after its method */
+        CHECK(recomp_d3d_watch_once(0x80001000u) && M32(done) == 4);
+        CHECK(recomp_d3d_watch_once(0x80001000u) && M32(done) == 4);      /* once */
         /* The other methods are not what the later numbering makes of them:
          * 0x308 no PGRAPH write, 0x30C no RunPushBuffer, 0x31C, 0x320. */
-        M32(asked) = 4;
+        M32(asked) = 5;
         CHECK(g_hook(0x308u) == 0 && g_hook(0x30Cu) == 0 && g_hook(0x31Cu) == 0 && g_hook(0x320u) == 0);
-        CHECK(M32(done) == 3 && g_event == 0);
+        CHECK(recomp_d3d_watch_once(0x80001000u) && M32(done) == 4 && g_event == 0);
         /* Not a pair of counts: left alone. */
         M32(asked) = 0x00130000u;
-        CHECK(g_hook(0x304u) == 0 && M32(done) == 3);
+        CHECK(g_hook(0x304u) == 1 && recomp_d3d_watch_once(0x80001000u) && M32(done) == 4);
         M32(asked) = 2;                           /* done past asked */
-        CHECK(g_hook(0x304u) == 0 && M32(done) == 3);
+        CHECK(recomp_d3d_watch_once(0x80001000u) && M32(done) == 4);
     }
     if (failures)
         return 1;
@@ -626,6 +633,7 @@ int main(void)
         kevent(dev + 0x2430, 0);
         kevent(dev + 0x2440, 0);
         M32(0x0019DCE0) = dev;
+        CHECK(g_hook(5u) == 0);
         CHECK(recomp_d3d_locate() == 0);          /* the semaphore is not resolved yet */
         g_resolved = 0x80002000u;
         CHECK(recomp_d3d_locate() == 0);          /* nor held by the device */
@@ -641,8 +649,11 @@ int main(void)
         M32(dev + 4) = 0x802B7000u;
         M32(0x00020000) = dev + 4;
         CHECK(recomp_d3d_locate() == 1 && g_disc_dev == dev && g_disc_slot == 0x0019DCE0);
+        /* The fence event asked for before the device was found: set now, once. */
+        CHECK(g_event == 0 && recomp_d3d_watch_once(0) == 0x80001000u && g_event == dev + 0x2440);
+        g_event = 0;
+        CHECK(recomp_d3d_watch_once(0x80001000u) == 0x80001000u && g_event == 0);
         CHECK(g_adopted == dev + 0x2440 && g_hook(5u) == 1 && g_event == dev + 0x2440);
-        CHECK(recomp_d3d_watch_once(0) == 0x80001000u);
         CHECK(g_fallbacks[0] == 0);               /* read, not guessed */
         M32(dev + 0x50) = 3;                      /* 5849's pending count: a fence here */
         node_at(0x80070000u, 0x00021000u, 0, 0x80071000u, 0, 0);
