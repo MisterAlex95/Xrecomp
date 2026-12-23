@@ -183,6 +183,8 @@ and D3D8 5455 (KOTOR: slot -8, +0x19AC). A build the table does not know uses th
 (D3D8LTCG 5849's) and says it once per rule — `[D3D] unknown XDK build 5933 (D3D8LTCG): fence event (no KEVENT pair in
 the device) fell back to +0x1DCC (...)` — with a `{"t":"d3d_layout","lib","build","rule","used"}` line in the
 discovery file; on such a build a found device's pending count is decremented only when it reads as a count (1-4096).
+A build whose ring or
+semaphore offsets moved is found by shape and its offsets are read from the device (XBA-365).
 A run of a title on a new build therefore says what to add to the table. `tests/recomp_d3d_service` builds the service
 once per environment: 5849 LTCG found at run time (the walk by default, the fence event adopted), the addresses given
 (on D3D8 5849, a build the table leaves out), `RECOMP_PB_WALK=scan`, `RECOMP_D3D_SERVICE=0`, 5455, an unknown LTCG 5933

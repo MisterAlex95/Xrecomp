@@ -79,12 +79,21 @@
  * counted in the executor's "[GPU] software methods:" report line
  * (recomp_d3d_describe_refusals).
  *
- * A build where the ring, put or semaphore offsets moved has no device found
- * at all (Crash Bandicoot, D3D8 4361, XBA-349). Its fences still progress: the
- * executor resolves the semaphore from the GPU's own state (sem_resolve,
- * nv2a_pb_exec.c). The fence event and RunPushBuffer stay unserviced, and
- * after 10 s the log says where the image holds the semaphore's address and
- * D3D's event pair (recomp_d3d_layout_hints): what a new k_layouts entry needs.
+ * A build where the ring or semaphore offsets moved (D3D8 4134 has the
+ * semaphore at +0x34, D3D8 3925 the ring at +0x10 and the semaphore at +0x3F0)
+ * is found by shape (recomp_d3d_scan_shape): the executor resolves the
+ * semaphore's address from the GPU's own state (sem_resolve, nv2a_pb_exec.c),
+ * so the device is the D that a dword of the image names, whose first dword is
+ * inside a ring its first dwords give, which holds that address and the event
+ * pair. The offsets are read off it. RunPushBuffer's are not in the shape: the
+ * pending count is then left alone and method 0xD (its node table) unserviced.
+ * When that fails too, the log says after 10 s where the image holds the
+ * semaphore's address and the event pair (recomp_d3d_layout_hints): what a new
+ * k_layouts entry needs.
+ *
+ * The first XDKs' D3D (3925: Max Payne, Project Gotham Racing) numbers its
+ * software methods 0x300 | 4 * n instead (D3D_EARLY_*), and throttles swaps on
+ * a count its interrupt handler keeps: see early_method.
  *
  * Switches: RECOMP_D3D_SERVICE=0 leaves the service out (no software methods,
  * no semaphore watch, no DMA-walk default: the runtime as a project that never
@@ -257,9 +266,16 @@ static void read_library(void)
                 s_layout ? "a known device layout" : "not in the layout table (XBA-105): fallbacks are said");
 }
 
+/* The layout read off a device found by shape (recomp_d3d_scan_shape); written
+ * once, before s_device is. */
+static D3dLayout s_shape;
+static volatile int s_shaped;
+
 static const D3dLayout *layout(void)
 {
     read_library();
+    if (s_shaped)
+        return &s_shape;
     return s_layout ? s_layout : &k_fallback;
 }
 
@@ -397,6 +413,65 @@ uint32_t recomp_d3d_scan_slots(uint32_t lo, uint32_t hi, uint32_t *slot)
     return found;
 }
 
+#define D3D_SHAPE_RING 0x60u        /* the ring's bounds are looked for below this offset */
+#define D3D_SHAPE_SEM  0x800u       /* and the semaphore's pointer below this one */
+#define D3D_SHAPE_NEAR 0x100u       /* two devices do not lie this close */
+
+/* D by its shape, for a build whose offsets are not known: fills l's ring,
+ * semaphore and fence event offsets. sem: the semaphore the GPU's state gives. */
+static int read_shape(uint32_t d, uint32_t sem, D3dLayout *l)
+{
+    uint32_t put = G32(d), off;
+    if (!in_contig(put))
+        return 0;
+    for (off = 4u; off < D3D_SHAPE_RING; off += 4u) {
+        uint32_t s = G32(d + off), e = G32(d + off + 4u);
+        if (in_contig(s) && e <= CONTIG_HI && !((s | e) & 0xFFFu) && s < e && put >= s && put <= e)
+            break;
+    }
+    if (off >= D3D_SHAPE_RING)
+        return 0;
+    l->ring_start = off;
+    l->ring_end = off + 4u;
+    for (off = 4u; off < D3D_SHAPE_SEM && G32(d + off) != sem; off += 4u)
+        ;
+    if (off >= D3D_SHAPE_SEM)
+        return 0;
+    l->semaphore = off;
+    return (l->fence_event = recomp_d3d_fence_event_offset(d)) != 0;
+}
+
+/* The device in [lo, hi) by shape: named by a dword of it, as in
+ * recomp_d3d_scan_slots, and unique. A field just after the device's start can
+ * pass too when something points at it: the lowest of such neighbours is it. */
+uint32_t recomp_d3d_scan_shape(uint32_t lo, uint32_t hi, uint32_t sem, uint32_t *slot, uint32_t *ring,
+                               uint32_t *semaphore, uint32_t *fence_event)
+{
+    uint32_t found = 0, p, d;
+    D3dLayout l;
+    memset(&l, 0, sizeof l);
+    lo = (lo + 3u) & ~3u;
+    if (!in_contig(sem) || hi < lo + 4u)
+        return 0;
+    for (p = lo; p <= hi - 4u; p += 4u) {
+        d = G32(p);
+        if (d < lo || d >= hi || (d & 3u) || hi - d < D3D_EVENTS_HI + 32u || d == found)
+            continue;
+        if (found && d > found && d - found < D3D_SHAPE_NEAR)
+            continue;
+        if (!read_shape(d, sem, &l))
+            continue;
+        if (found && (d > found || found - d >= D3D_SHAPE_NEAR))
+            return 0;
+        found = d;
+        *slot = p;
+        *ring = l.ring_start;
+        *semaphore = l.semaphore;
+        *fence_event = l.fence_event;
+    }
+    return found;
+}
+
 /* The fence event's offset in device d: the KEVENT pair read from it, else
  * the table's for this build, else the fallback's (said). *read: 1 when it
  * came from the device. */
@@ -414,7 +489,7 @@ static uint32_t fence_event_of(uint32_t d, int *read)
 /* Try once; on success remember it, say so and record it. */
 int recomp_d3d_locate(void)
 {
-    uint32_t end = image_end(), d, slot = 0, ev;
+    uint32_t end = image_end(), d, slot = 0, ev, ring, sem, event;
     int read;
     if (s_device || !end)
         return s_device != 0;
@@ -422,12 +497,28 @@ int recomp_d3d_locate(void)
         slot = d + slot_offset();
         /* Found by a slot offset the table did not give for this build. */
         (void)fell_back("slot", "device pointer slot", slot_offset());
-    } else if (!(d = recomp_d3d_scan_slots(XBE_BASE, end, &slot))) {
+    } else if ((d = recomp_d3d_scan_slots(XBE_BASE, end, &slot)) != 0) {
+        /* the known layouts' offsets */
+    } else if ((d = recomp_d3d_scan_shape(XBE_BASE, end, nv2a_pb_semaphore_resolved(), &slot, &ring, &sem,
+                                          &event)) != 0) {
+        read_library();
+        s_shape.lib = s_lib;
+        s_shape.build = s_build;
+        s_shape.ring_start = ring;
+        s_shape.ring_end = ring + 4u;
+        s_shape.semaphore = sem;
+        s_shape.fence_event = event;
+        s_shape.seen = "read from the device";
+        s_shaped = 1;
+        fprintf(stderr, "[D3D] %s %u: device layout read from its shape: ring +0x%X, semaphore +0x%X, fence event "
+                "+0x%X\n", s_lib[0] ? s_lib : "library", s_build, ring, sem, event);
+    } else {
         return 0;
     }
     /* The ring, put and semaphore offsets are what found it; on a build the
      * table does not know they are the known layouts' (said once). */
-    (void)fell_back("device_core", "ring/put/semaphore offsets (+0x24/+0x28/+0/+0x30)", D3D_RING_START);
+    if (!s_shaped)
+        (void)fell_back("device_core", "ring/put/semaphore offsets (+0x24/+0x28/+0/+0x30)", D3D_RING_START);
     ev = fence_event_of(d, &read);
     s_fence_event = ev;
     s_fence_known = 1;
@@ -654,7 +745,7 @@ static void d3d_run_pushbuffer_method(uint32_t dev, uint32_t type, uint32_t payl
     uint32_t node = type == 0xDu ? dev + rpb_offset(1) + payload * 20u : payload | 0x80000000u;
     int guard;
 
-    if (type != 0xEu) {
+    if (type != 0xEu && !s_shaped) {    /* a layout read by shape does not say where the count is */
         uint32_t n = G32(pending);
         if (!rpb_confirmed() && (n == 0 || n > 0x1000u)) {
             if (refuse(RECOMP_D3D_REFUSED_PENDING))
@@ -720,10 +811,78 @@ static void d3d_run_pushbuffer_method(uint32_t dev, uint32_t type, uint32_t payl
 
 /* The software methods (NO_OPERATION with a value) the console's PGRAPH
  * interrupt handler answers; 1 when serviced. */
+/* ── The first XDKs' software methods ─────────────────────────────────────
+ *
+ * D3D8 3925 sends 0x300 | 4 * n: 0x304 for each swap, right before its flip,
+ * 0x31C and 0x320 a few times at start-up. Swap waits, before it queues
+ * another, until the swaps asked for (device + 0x2B60) are less than two ahead
+ * of the swaps done, which only the interrupt handler counts: unserviced, it
+ * spins for ever at the third. The count sits right after the fence event (the
+ * event's 16 bytes, two dwords, the count, then two gamma ramps up to the other
+ * count), so both are taken from the event read off the device. The flip is
+ * the executor's (paced there), so the swap is done when its method comes.
+ *
+ * The method only says one more swap is done; the watch thread adds it to
+ * D3D's count (settle, every millisecond). So none is lost when it comes before
+ * the device is found: the first two swaps do (Max Payne, Project Gotham
+ * Racing), and with both lost Swap waits for ever. Nor when it comes before D3D
+ * has counted its swap as asked for: done never passes asked, the rest is added
+ * later. Nothing is written when the two counts are too far apart to be such a
+ * pair (fields that moved in a build close to this one). */
+#define D3D_EARLY_BUILDS  4000u     /* below: this numbering (3925; from 4134 on, the usual one) */
+#define D3D_EARLY_SWAP    0x304u
+#define D3D_EARLY_DONE    0x18u     /* from the fence event */
+#define D3D_EARLY_ASKED   0x660u
+#define D3D_EARLY_AHEAD   8u        /* more than D3D ever lets through: not the counts */
+
+static volatile uint32_t s_swaps_served;    /* written by the executor's thread only */
+static volatile int s_fence_owed;           /* method 5 came before the device was found */
+
+static int early_method(uint32_t param)
+{
+    if (param != D3D_EARLY_SWAP)
+        return 0;
+    s_swaps_served++;
+    return 1;
+}
+
+/* What came before it could be answered, once the device is known: swaps done
+ * and the fence event. The watch thread's. */
+static void settle(uint32_t dev)
+{
+    static uint32_t counted;
+    static int shown;
+    uint32_t owed = s_swaps_served - counted, ev, done, ahead;
+    int read;
+    if (!owed && !s_fence_owed)
+        return;
+    ev = s_fence_known ? s_fence_event : fence_event_of(dev, &read);
+    if (s_fence_owed) {
+        s_fence_owed = 0;
+        (void)xbox_KeSetGuestEvent(dev + ev);
+    }
+    if (!owed)
+        return;
+    done = dev + ev + D3D_EARLY_DONE;
+    ahead = G32(dev + ev + D3D_EARLY_ASKED) - G32(done);
+    if (ahead > D3D_EARLY_AHEAD) {
+        if (!shown++)
+            fprintf(stderr, "[D3D] swaps: 0x%08X is %u behind, not a count of swaps done: left alone\n", done, ahead);
+        return;
+    }
+    if (owed > ahead)
+        owed = ahead;
+    G32(done) += owed;                  /* else only the interrupt handler writes it: only this thread */
+    counted += owed;
+}
+
 static int d3d_software_method(uint32_t param)
 {
     uint32_t type = param & 0x1Fu, dev;
 
+    read_library();
+    if (s_lib[0] && s_build < D3D_EARLY_BUILDS)
+        return early_method(param);
     if (!(s_methods & (1u << type)))
         return 0;
     if (D3D_METHODS_ACK & (1u << type)) {
@@ -748,8 +907,11 @@ static int d3d_software_method(uint32_t param)
         }
         return 1;
     }
-    if (!(dev = current_device()))
+    if (!(dev = current_device())) {
+        if (type == 5u)
+            s_fence_owed = 1;           /* set when the device is found */
         return 0;
+    }
     /* 5: KeSetEvent on the fence event. BlockOnTime patches it into the
      * pushbuffer at the fence it waits for when the GPU is more than 0x2000
      * bytes behind, then waits without a timeout. D3D built that event itself
@@ -770,6 +932,8 @@ static int d3d_software_method(uint32_t param)
         (void)xbox_KeSetGuestEvent(dev + s_fence_event);
         return 1;
     }
+    if (type == 0xDu && s_shaped)
+        return 0;                       /* its node table is not in the shape */
     if (type >= 0xCu && type <= 0xEu) {
         d3d_run_pushbuffer_method(dev, type, param >> 5);
         return 1;
@@ -859,6 +1023,7 @@ uint32_t recomp_d3d_watch_once(uint32_t last)
     uint32_t dev = current_device(), sem;
     if (!dev)
         return last;
+    settle(dev);
     sem = G32(dev + D3D_SEMAPHORE);
     if (!sem || sem == last)
         return last;

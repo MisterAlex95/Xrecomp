@@ -413,6 +413,18 @@ semaphore pointer it does not hand over because it is not in the contiguous
 window (`[D3D] device ...: GPU semaphore pointer ... not handed over`, first
 four); it reads the device found or given directly (a static), and only with
 `RECOMP_D3D_DEVICE_PTR` alone what the slot holds.
+A build whose ring or semaphore moved is found by shape once the executor has
+resolved the semaphore (`recomp_d3d_scan_shape`, XBA-365): the device is the
+one address a dword of the image names whose first dword lies in a ring its
+first dwords give, which holds the semaphore's address and the event pair.
+`[D3D] ... device layout read from its shape: ring +0x.., semaphore +0x..,
+fence event +0x..` says what was read. RunPushBuffer's pending count is then
+left alone, and method 0xD stays unserviced.
+D3D8 builds before 4000 number their methods `0x300 | 4 * n`. Of those, `0x304`
+(one per swap) is serviced: their Swap waits for a count of finished swaps that
+only D3D's interrupt handler advances (`early_method`, XBA-364).
+A swap or a fence event that comes before the device is found is kept and answered
+once it is (`settle`): the first two swaps do.
 When no device is found, the log says so after 10 s, with the semaphore the
 executor resolved by itself and `[D3D] layout hints for the table: semaphore
 pointer 0x..., event pair 0x...`: where the image holds the semaphore's address
