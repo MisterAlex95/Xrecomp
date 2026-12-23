@@ -44,8 +44,8 @@ TREE = [("default.xbe", None), ("media/Intro.bik", 300 * 1024 + 5), ("media/outr
 
 
 def damaged(good, out):
-    """One bad thing each: a link to nowhere in media/, a name in media/ no path can hold, a root entry whose left
-    child is itself, Data/ listing the root again, the image cut inside the last file."""
+    """One bad thing each: a link to nowhere in media/, the root's first link (half the disc hangs from it), a name in
+    media/ no path can hold, a root entry whose left child is itself, Data/ listing the root again, the image cut inside the last file."""
     with xdvdfs.Xiso(good) as iso:
         table = lambda e: iso.base + e.sector * 2048                       # noqa: E731
         media, data = table(iso.find("media")), table(iso.find("Data"))
@@ -65,7 +65,7 @@ def damaged(good, out):
     name = next(o for o, _, _, n in entries(media) if n == b"outro.bik")
     loop = next(o for o, left, right, _ in entries(root) if not left and not right)
     levels = next(o for o, _, _, n in entries(data) if n == b"levels")
-    for kind, at, new in (("link", leaf, b"\xff\xff"), ("name", name + 14 + 2, b"/"),
+    for kind, at, new in (("link", leaf, b"\xff\xff"), ("branch", root, b"\xff\xff"), ("name", name + 14 + 2, b"/"),
                           ("loop", loop, struct.pack("<H", (loop - root) // 4)), ("cycle", levels + 4, root_ref),
                           ("cut", None, None)):
         bad = bytearray(img[:-2048] if at is None else img)

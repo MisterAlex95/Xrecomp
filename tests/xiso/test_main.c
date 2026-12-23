@@ -691,9 +691,10 @@ static void test_extract_file(void)
 /* xiso_list refuses a table with one bad entry; xiso_list_damaged lists the rest and counts it. */
 static void test_list_damaged(void)
 {
-    static const struct { const char *img; uint32_t damaged; const char *lost; } k[] = {
-        { "small.iso", 0, NULL }, { "self_loop.iso", 1, NULL }, { "dotdot.iso", 1, "dotdot" },
-        { "slash.iso", 1, "slash" }, { "duplicate.iso", 1, NULL }, { "sector_range.iso", 1, NULL },
+    static const struct { const char *img; uint32_t damaged; const char *lost, *what; } k[] = {
+        { "small.iso", 0, NULL, NULL }, { "self_loop.iso", 1, NULL, "two links lead to one entry" },
+        { "dotdot.iso", 1, "dotdot", "a name no path can hold" }, { "slash.iso", 1, "slash", "a name no path can hold" },
+        { "duplicate.iso", 1, NULL, "the same name twice" }, { "sector_range.iso", 1, NULL, "a file ends past the image" },
     };
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
         int fd = open(fixture(k[i].img), O_RDONLY), xbe = 0;
@@ -701,16 +702,18 @@ static void test_list_damaged(void)
         xiso_dirent *d = NULL;
         size_t n = 0;
         uint32_t damaged = 99;
+        const char *what = "unset";
         CHECK_RC(xiso_open_fd(fd, &img), 0);
         CHECK_RC(xiso_list(img, NULL, &d, &n), k[i].damaged ? XISO_ECORRUPT : 0);
         free(d);
-        CHECK_RC(xiso_list_damaged(img, NULL, &d, &n, &damaged), 0);
+        CHECK_RC(xiso_list_damaged(img, NULL, &d, &n, &damaged, &what), 0);
+        CHECK(k[i].what ? what && !strcmp(what, k[i].what) : what == NULL);
         CHECK(damaged == k[i].damaged && n > 0);
         for (size_t e = 0; e < n; e++) {
             xbe |= !strcmp(d[e].name, "default.xbe");
             CHECK(!k[i].lost || strcmp(d[e].name, k[i].lost) != 0);
         }
-        CHECK(xbe || !strcmp(k[i].img, "self_loop.iso"));   /* that loop replaces a link: what it named is lost */
+        CHECK(xbe);                          /* self_loop.iso: the loop replaces the link that led to it */
         free(d);
         CHECK_RC(xiso_list(img, NULL, &d, &n), k[i].damaged ? XISO_ECORRUPT : 0);   /* strict again after it */
         free(d);
@@ -810,7 +813,7 @@ static void test_mutations(void)
             xiso_dirent *d = NULL;
             size_t dn = 0;
             uint32_t bad = 0;
-            CHECK_RC(xiso_list_damaged(img, NULL, &d, &dn, &bad), 0);    /* never refuses, never reads outside */
+            CHECK_RC(xiso_list_damaged(img, NULL, &d, &dn, &bad, NULL), 0);    /* never refuses, never reads outside */
             free(d);
             xiso_close(img);
         }

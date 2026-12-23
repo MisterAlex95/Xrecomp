@@ -97,12 +97,12 @@ static int is_loop(uint32_t i)
 
 /* Said, not fatal: Prepare's reader (tools/xiso/xdvdfs.py) reads past such entries, so a disc it prepared must
  * start; the title meets a missing or unreadable file only if it asks for one of them, as on the console. */
-static void say_damaged(const char *name, uint32_t n)
+static void say_damaged(const char *name, uint32_t n, const char *what)
 {
     static int shown;
     if (shown++ < 8)
-        fprintf(stderr, "  [DISC] directory \"%s\": %u damaged entr%s, the rest is read\n", name[0] ? name : "/", n,
-                n == 1 ? "y" : "ies");
+        fprintf(stderr, "  [DISC] directory \"%s\": %u damaged entr%s (%s), the rest is read\n", name[0] ? name : "/", n,
+                n == 1 ? "y" : "ies", what ? what : "?");
 }
 
 /* Breadth first: node i's children are appended as one run, sorted. The root must hold something. */
@@ -127,15 +127,16 @@ static int build_tree(xiso_image *img)
         size_t n = 0;
         xiso_stat st = { s_nodes[i].offset, s_nodes[i].size, 1 };
         uint32_t damaged = 0;
+        const char *what = NULL;
         if (st.size && is_loop(i)) {
-            say_damaged(s_nodes[i].name, 1);
+            say_damaged(s_nodes[i].name, 1, "a directory inside itself");
             continue;
         }
-        int rc = xiso_list_damaged(img, i == 0 ? NULL : &st, &d, &n, &damaged);
+        int rc = xiso_list_damaged(img, i == 0 ? NULL : &st, &d, &n, &damaged, &what);
         if (rc)
             return rc;
         if (damaged)
-            say_damaged(s_nodes[i].name, damaged);
+            say_damaged(s_nodes[i].name, damaged, what);
         if (i == 0 && damaged && n == 0)
             return XISO_ECORRUPT;
         if (s_count + n > (1u << 20)) {

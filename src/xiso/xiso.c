@@ -70,6 +70,7 @@ typedef struct {
     /* xiso_list_damaged: count what is bad and read on, instead of refusing the table */
     int tolerant;
     uint32_t damaged;
+    const char *what;                       /* the first bad thing, for the log */
 
     /* probe results */
     uint64_t total;
@@ -250,6 +251,12 @@ static int entry_cmp(const void *a, const void *b)
 }
 
 /* Reads one directory table and returns its entries sorted by name (*out to free). */
+static void damage(vol_t *v, const char *what)
+{
+    if (!v->damaged++)
+        v->what = what;
+}
+
 static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, size_t *count)
 {
     *out = NULL;
@@ -257,7 +264,7 @@ static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, siz
     if (size == 0)
         return 0;
     if (size > MAX_DIR_BYTES || size < 4 || sector == UINT32_MAX || !in_image(v, sector, size)) {
-        v->damaged++;
+        damage(v, "its table is not in the image");
         return v->tolerant ? 0 : XISO_ECORRUPT;
     }
     int rc = seen_add(v, sector);
@@ -283,10 +290,12 @@ static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, siz
     /* Each node is pushed at most once (mark), so the walk ends and the stack never overflows. */
     stack[sp++] = 0;
     mark[0] |= 1;
+    int swept = 0;
+walk:
     while (sp > 0) {
         uint32_t off = stack[--sp];
         if (size - off < ENTRY_HEADER) {
-            v->damaged++;
+            damage(v, "an entry is cut by the end of the table");
             if (v->tolerant)
                 continue;
             rc = XISO_ECORRUPT;
@@ -297,7 +306,10 @@ static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, siz
         unsigned nlen = e[13];
         int bad = (l == 0xFFFF && r == 0xFFFF) || size - off - ENTRY_HEADER < nlen || !name_ok(e + ENTRY_HEADER, nlen);
         if (bad) {
-            v->damaged++;
+            damage(v, l == 0xFFFF && r == 0xFFFF ? "a link leads to padding"
+                      : nlen == 0 ? "an entry has no name"
+                      : size - off - ENTRY_HEADER < nlen ? "a name is cut by the end of the table"
+                      : "a name no path can hold");
             if (!v->tolerant) {
                 rc = XISO_ECORRUPT;
                 goto done;
@@ -327,14 +339,17 @@ static int read_dir(vol_t *v, uint32_t sector, uint32_t size, entry_t **out, siz
         memcpy(d->name, e + ENTRY_HEADER, nlen);
         d->name[nlen] = 0;
 
-kids:;
+kids:
+        if (swept)
+            continue;                         /* every entry is on the stack already */
         uint16_t kids[2] = { l, r };
         for (int k = 0; k < 2; k++) {
             if (!kids[k])
                 continue;
             uint32_t c = (uint32_t)kids[k] * 4;
             if (c >= size || (mark[kids[k] / 8] & (1u << (kids[k] % 8)))) {
-                v->damaged++;
+                damage(v, kids[k] == 0xFFFF ? "a link is 0xFFFF" : c >= size ? "a link leaves the table"
+                                                                 : "two links lead to one entry");
                 if (v->tolerant)
                     continue;
                 rc = XISO_ECORRUPT;         /* out of the table, or a node reached twice: a cycle */
@@ -344,11 +359,30 @@ kids:;
             stack[sp++] = c;
         }
     }
+    if (v->tolerant && v->damaged && !swept) {
+        /* A bad link loses all that hung from it. The entries also lie one after the other in each sector: take those
+         * no link reached, as Prepare's reader (tools/xiso/xdvdfs.py) takes them all. */
+        swept = 1;
+        for (uint32_t s = 0; s < size; s += SECTOR_SIZE) {
+            uint32_t end = size - s < SECTOR_SIZE ? size : s + SECTOR_SIZE;
+            for (uint32_t off = s; off < end && end - off >= ENTRY_HEADER;) {
+                unsigned nlen = tab[off + 13];
+                if (rd32(tab + off) == 0xFFFFFFFFu || nlen == 0 || end - off - ENTRY_HEADER < nlen)
+                    break;                    /* the rest of the sector is padding */
+                if (!(mark[off / 32] & (1u << (off / 4 % 8)))) {
+                    mark[off / 32] |= (uint8_t)(1u << (off / 4 % 8));
+                    stack[sp++] = off;
+                }
+                off += (ENTRY_HEADER + nlen + 3u) & ~3u;
+            }
+        }
+        goto walk;
+    }
     if (n)
         qsort(ents, n, sizeof *ents, entry_cmp);
     for (size_t i = 1; i < n; i++)
         if (strcmp(ents[i - 1].name, ents[i].name) == 0) {
-            v->damaged++;                   /* the same name twice in one directory */
+            damage(v, "the same name twice");
             if (v->tolerant)
                 continue;
             rc = XISO_ECORRUPT;
@@ -811,7 +845,7 @@ static int list_dir(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, si
     for (size_t i = 0; i < n; i++) {
         int is_dir = (ents[i].attr & ATTR_DIRECTORY) != 0;
         if (ents[i].size > 0 && !in_image(v, ents[i].sector, ents[i].size)) {
-            v->damaged++;                   /* tolerated, it stays listed: reading it says where the image ends */
+            damage(v, "a file ends past the image");    /* tolerated, it stays listed: reading it says where the image ends */
             if (!v->tolerant) {
                 free(ents);
                 free(d);
@@ -834,14 +868,18 @@ int xiso_list(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *
     return list_dir(img, dir, out, count);
 }
 
-int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged)
+int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged,
+                      const char **what)
 {
     if (!img || !damaged)
         return XISO_EINVAL;
     img->v.tolerant = 1;
     img->v.damaged = 0;
+    img->v.what = NULL;
     int rc = list_dir(img, dir, out, count);
     *damaged = img->v.damaged;
+    if (what)
+        *what = img->v.what;
     img->v.tolerant = 0;
     return rc;
 }

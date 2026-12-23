@@ -194,11 +194,14 @@ int xiso_list(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *
 /* xiso_list for playing from a damaged image: what is bad is left out (an
  * entry with a bad name, a tree link out of the table or to a node already
  * reached, a table outside the image) or kept unreadable (a file past the
- * image's end), the rest is listed, and *damaged counts it. The console reads
- * only the directories a title opens, so one bad entry does not stop a game;
+ * image's end), the rest is listed (also what a bad link no longer reaches),
+ * and *damaged counts it. The console reads only the directories a title
+ * opens, so one bad entry does not stop a game;
  * extraction and the checks keep refusing the image. Not a failure: 0 with
- * *damaged > 0. */
-int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged);
+ * *damaged > 0. *what (may be NULL): the first bad thing in words, a static
+ * string, NULL when nothing is. */
+int xiso_list_damaged(xiso_image *img, const xiso_stat *dir, xiso_dirent **out, size_t *count, uint32_t *damaged,
+                      const char **what);
 
 /* The game partition: its byte offset in the image and the volume's FILETIME (100 ns since 1601, 0 when unset). */
 uint64_t xiso_partition_offset(const xiso_image *img);
