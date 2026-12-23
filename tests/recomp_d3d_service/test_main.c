@@ -24,7 +24,8 @@ void nv2a_pb_set_software_method_refusals(int (*describe)(char *, int)) { g_refu
 size_t xbox_GetMappedSize(void) { return 0x04000000u; }     /* 64 MB of RAM */
 static uint32_t g_sem;
 void nv2a_pb_set_semaphore_target(uint32_t va) { g_sem = va; }
-uint32_t nv2a_pb_semaphore_resolved(void) { return 0; }     /* the executor's own (nv2a-pb-semaphore) */
+static uint32_t g_resolved;
+uint32_t nv2a_pb_semaphore_resolved(void) { return g_resolved; }     /* the executor's own (nv2a-pb-semaphore) */
 static uint32_t g_event;
 int xbox_KeSetGuestEvent(uint32_t va) { g_event = va; return 1; }
 static uint32_t g_adopted;
@@ -382,6 +383,10 @@ int main(void)
     plant_header("D3D8LTCG", 5933);               /* not in the table */
 #elif defined(TEST_MOVED)
     plant_header("D3D8", 4361);                   /* Crash Bandicoot's: not in the table */
+#elif defined(TEST_SHAPE)
+    plant_header("D3D8", 4134);                   /* Jet Set Radio Future's: not in the table */
+#elif defined(TEST_EARLY)
+    plant_header("D3D8", 3925);                   /* Max Payne's: the first numbering */
 #elif defined(TEST_4627)
     plant_header("D3D8", 4627);                   /* not in the table either */
 #else
@@ -422,6 +427,49 @@ int main(void)
 #endif
     CHECK(g_hook != NULL);                        /* every variant services some methods */
 
+#ifdef TEST_EARLY
+    /* D3D8 3925: the ring at +0x10, the semaphore at +0x3F0, the methods
+     * numbered 0x300 | 4 * n. Swap waits for (asked - done) < 2, which only
+     * method 0x304 moves. */
+    {
+        uint32_t dev = 0x00356990, done = dev + 0x2518, asked = dev + 0x2B60;
+        CHECK(g_hook(0x304u) == 0);               /* no device yet */
+        M32(dev) = 0x80551BC8u;
+        M32(dev + 4) = 0x80556DFCu;
+        M32(dev + 0x10) = 0x8054F000u;
+        M32(dev + 0x14) = 0x805CF000u;
+        M32(dev + 0x18) = 0x805516A8u;
+        M32(dev + 0x3F0) = 0x80001000u;
+        kevent(dev + 0x24F0, 0);
+        kevent(dev + 0x2500, 0);
+        M32(0x00359520) = dev;
+        CHECK(recomp_d3d_locate() == 0);          /* the semaphore is not resolved yet */
+        g_resolved = 0x80001000u;
+        CHECK(recomp_d3d_locate() == 1 && g_disc_dev == dev && g_disc_slot == 0x00359520);
+        CHECK(recomp_d3d_watch_once(0) == 0x80001000u && g_sem == 0x80001000u);
+        /* A swap a frame, its method served before or after D3D counts it. */
+        M32(asked) = 1;
+        CHECK(g_hook(0x304u) == 1 && M32(done) == 1);
+        CHECK(g_hook(0x304u) == 1 && M32(done) == 1);      /* early: owed */
+        M32(asked) = 2;
+        M32(asked) = 3;
+        CHECK(g_hook(0x304u) == 1 && M32(done) == 3);      /* both */
+        /* The other methods are not what the later numbering makes of them:
+         * 0x308 no PGRAPH write, 0x30C no RunPushBuffer, 0x31C, 0x320. */
+        M32(asked) = 4;
+        CHECK(g_hook(0x308u) == 0 && g_hook(0x30Cu) == 0 && g_hook(0x31Cu) == 0 && g_hook(0x320u) == 0);
+        CHECK(M32(done) == 3 && g_event == 0);
+        /* Not a pair of counts: left alone. */
+        M32(asked) = 0x00130000u;
+        CHECK(g_hook(0x304u) == 0 && M32(done) == 3);
+        M32(asked) = 2;                           /* done past asked */
+        CHECK(g_hook(0x304u) == 0 && M32(done) == 3);
+    }
+    if (failures)
+        return 1;
+    puts("recomp_d3d_service: ok");
+    return 0;
+#endif
     /* 8 and 9 (PGRAPH RDI writes) are acknowledged in both variants, device or not (XBA-94). */
     CHECK(g_hook(0x123u << 5 | 8u) == 1 && g_hook(9u) == 1);
     /* 6 and 7 (InsertCallback): the routine and context from the clear values, queued (XBA-94). */
@@ -556,6 +604,50 @@ int main(void)
         CHECK(!strcmp(hints, "semaphore pointer 0x00480054, event pair 0x00480900"));
         CHECK(recomp_d3d_layout_hints(0, hints, sizeof hints) == 1);     /* semaphore not resolved */
         CHECK(recomp_d3d_layout_hints(0x80001000u, small, sizeof small) == 2 && strlen(small) < sizeof small);
+    }
+    if (failures)
+        return 1;
+    puts("recomp_d3d_service: ok");
+    return 0;
+#endif
+#ifdef TEST_SHAPE
+    /* XBA-365: D3D8 4134, whose semaphore pointer is at +0x34 (+0x30 is the
+     * fence count): found by shape once the GPU's semaphore is known, its fence
+     * event set by method 5, RunPushBuffer's unknown offsets left alone. */
+    {
+        uint32_t dev = 0x0019B200;
+        setenv("RECOMP_PB_WALK", "dma", 1);
+        M32(dev) = 0x802B6000u;
+        M32(dev + 0x24) = 0x80289000u;
+        M32(dev + 0x28) = 0x80309000u;
+        M32(dev + 0x2C) = 0x802B6DF4u;
+        M32(dev + 0x30) = 0x4DCBu;
+        M32(dev + 0x34) = 0x80001000u;
+        kevent(dev + 0x2430, 0);
+        kevent(dev + 0x2440, 0);
+        M32(0x0019DCE0) = dev;
+        CHECK(recomp_d3d_locate() == 0);          /* the semaphore is not resolved yet */
+        g_resolved = 0x80002000u;
+        CHECK(recomp_d3d_locate() == 0);          /* nor held by the device */
+        g_resolved = 0x80001000u;
+        /* A second one that passes: neither is trusted. */
+        memcpy(g_mem + 0x00300000, g_mem + dev, 0x40);
+        kevent(0x00302430, 0);
+        kevent(0x00302440, 0);
+        M32(0x00310000) = 0x00300000;
+        CHECK(recomp_d3d_locate() == 0);
+        M32(0x00310000) = 0;
+        /* A field near the start that passes too, named first: the start is the device. */
+        M32(dev + 4) = 0x802B7000u;
+        M32(0x00020000) = dev + 4;
+        CHECK(recomp_d3d_locate() == 1 && g_disc_dev == dev && g_disc_slot == 0x0019DCE0);
+        CHECK(g_adopted == dev + 0x2440 && g_hook(5u) == 1 && g_event == dev + 0x2440);
+        CHECK(recomp_d3d_watch_once(0) == 0x80001000u);
+        CHECK(g_fallbacks[0] == 0);               /* read, not guessed */
+        M32(dev + 0x50) = 3;                      /* 5849's pending count: a fence here */
+        node_at(0x80070000u, 0x00021000u, 0, 0x80071000u, 0, 0);
+        CHECK(g_hook(M0xC(0x80070000u)) == 1 && M32(0x80071000u) == 0x00021001u && M32(dev + 0x50) == 3);
+        CHECK(g_hook(0xDu) == 0 && M32(dev + 0x50) == 3);
     }
     if (failures)
         return 1;

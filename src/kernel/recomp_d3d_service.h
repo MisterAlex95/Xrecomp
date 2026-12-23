@@ -43,6 +43,10 @@ void recomp_d3d_start(const char *game_dir, const char *save_dir);
 int recomp_d3d_is_device(uint32_t d);
 uint32_t recomp_d3d_scan(uint32_t lo, uint32_t hi);
 uint32_t recomp_d3d_scan_slots(uint32_t lo, uint32_t hi, uint32_t *slot);
+/* By shape, for a build whose offsets moved; sem is the GPU's semaphore. The
+ * offsets read off the device go to *ring, *semaphore and *fence_event. */
+uint32_t recomp_d3d_scan_shape(uint32_t lo, uint32_t hi, uint32_t sem, uint32_t *slot, uint32_t *ring,
+                               uint32_t *semaphore, uint32_t *fence_event);
 uint32_t recomp_d3d_fence_event_offset(uint32_t d);
 int recomp_d3d_locate(void);
 
