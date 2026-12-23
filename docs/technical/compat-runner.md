@@ -132,6 +132,22 @@ docker run --rm -i --cap-add SYS_PTRACE -v ~/xbox-dumps:/dumps:ro -v ~/compat:/o
 Mount both where the run had them: the build links to its disc by path. A late hang is run again up to 15 s past its
 last flip (`--max-seconds`, 200). `--no-run` reads the folders only.
 
+## A whole round on another computer: `round.sh`
+
+One command on a Mac or a Linux computer with Docker: it updates the clone, prepares and plays the chosen games, runs
+`collect.py` on each and writes one report, the stage lines at its top.
+
+```bash
+tools/compat/round.sh --list              # what is there, how far each got
+tools/compat/round.sh crash "dead or"     # these games, in this order (a part of the file name is enough)
+tools/compat/round.sh --new               # the games the results file has no line for
+```
+
+Discs: `~/xbox-dumps/*.iso` (`DUMPS=`), read only. Builds, `compat-results.jsonl` and `report-<date>.txt`: `~/compat`
+(`OUT=`). It switches the clone to the tip of `Alex/compat-rerun` (`BRANCH=<name>`; `BRANCH=` runs what is checked
+out), and refuses when the clone has changes. The report is written again after every game, so a round that is cut
+short keeps the games already done.
+
 ## Self-healing rounds and recall (XBA-129)
 
 ```bash
