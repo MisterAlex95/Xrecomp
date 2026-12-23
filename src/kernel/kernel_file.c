@@ -53,9 +53,48 @@ static const char* get_xbox_path(PXBOX_OBJECT_ATTRIBUTES ObjectAttributes)
  * aborts CRT init before main ever runs -- the process then exits cleanly,
  * which reads as a title that did nothing rather than one that failed.
  *
- * Reporting the host's PC-typical 4 KB cluster (512 x 8) fails that check. */
+ * Reporting the host's PC-typical 4 KB cluster (512 x 8) fails that check.
+ *
+ * The utility drive is the exception: XMountUtilityDrive formats it with the
+ * cluster size the XBE's init flags ask for (16, 32, 64 or 128 KB), then asks
+ * for the size back and gives up when it differs. So a partition image answers
+ * what its own FATX header says (fatx_header_spc). */
 #define XBOX_BYTES_PER_SECTOR       512u
 #define XBOX_SECTORS_PER_CLUSTER    32u      /* 512 * 32 = 16384 */
+
+/* Sectors per cluster from a volume's first bytes: "FATX", serial number,
+ * sectors per cluster. The default for anything that is not a FATX header (a
+ * file of the title's, an image not formatted yet) or not a size FATX has. */
+#define FATX_HEADER_BYTES 12u
+static ULONG fatx_header_spc(const uint8_t *h, size_t n)
+{
+    uint32_t spc;
+    if (n < FATX_HEADER_BYTES || memcmp(h, "FATX", 4) != 0)
+        return XBOX_SECTORS_PER_CLUSTER;
+    memcpy(&spc, h + 8, 4);
+    if (spc < 1u || spc > 256u || (spc & (spc - 1u)))
+        return XBOX_SECTORS_PER_CLUSTER;
+    return spc;
+}
+
+/* 1 for "Partition<digit>.img", the name kernel_path.c gives a bare
+ * partition's image: a title's own file is never read as a volume. */
+static int is_partition_image(const char *name)
+{
+    return strncmp(name, "Partition", 9) == 0 && name[9] >= '0' && name[9] <= '9' &&
+           strcmp(name + 10, ".img") == 0;
+}
+
+/* A partition opened as a directory gets the directory its image is in (see
+ * NtCreateFile), which does not say which partition: the digit of the last one
+ * opened so. XAPI opens the volume, asks for its size and closes it. */
+static volatile char s_volume_digit;
+
+static void note_volume_open(const char *image)
+{
+    if (is_partition_image(image))
+        s_volume_digit = image[9];
+}
 
 /* ======================================================================== */
 /* Shared by both backends. kernel_bridge.c calls xbox_LastFileError()
@@ -403,6 +442,9 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         !(GetFileAttributesW(win_path) & FILE_ATTRIBUTE_DIRECTORY)) {
         WCHAR *slash = wcsrchr(win_path, L'\\');
         if (slash && slash != win_path) {
+            char image[24];
+            if (WideCharToMultiByte(CP_UTF8, 0, slash + 1, -1, image, sizeof image, NULL, NULL))
+                note_volume_open(image);
             *slash = 0;
             device_dir = 1;
             xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE,
@@ -854,11 +896,38 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
     }
 }
 
+/* The cluster size of the volume a handle is on. The image is opened again: the
+ * title's handle may not be readable, and its file pointer must not move. */
+static ULONG volume_spc(HANDLE file)
+{
+    WCHAR path[MAX_PATH + 16], *base;
+    char name[24] = "", digit = s_volume_digit;
+    uint8_t h[FATX_HEADER_BYTES];
+    DWORD n = GetFinalPathNameByHandleW(file, path, MAX_PATH, FILE_NAME_NORMALIZED), got = 0;
+    HANDLE img;
+    if (n == 0 || n >= MAX_PATH || !(base = wcsrchr(path, L'\\')))
+        return XBOX_SECTORS_PER_CLUSTER;
+    if (!WideCharToMultiByte(CP_UTF8, 0, base + 1, -1, name, sizeof name, NULL, NULL) ||
+        !is_partition_image(name)) {
+        if (!digit)
+            return XBOX_SECTORS_PER_CLUSTER;
+        swprintf_s(path + n, 16, L"\\Partition%c.img", (WCHAR)digit);
+    }
+    img = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      NULL, OPEN_EXISTING, 0, NULL);
+    if (img == INVALID_HANDLE_VALUE)
+        return XBOX_SECTORS_PER_CLUSTER;
+    if (!ReadFile(img, h, sizeof h, &got, NULL))
+        got = 0;
+    CloseHandle(img);
+    return fatx_header_spc(h, got);
+}
+
 NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
     HANDLE FileHandle, PXBOX_IO_STATUS_BLOCK IoStatusBlock,
     PVOID FsInformation, ULONG Length, XBOX_FS_INFORMATION_CLASS FsInformationClass)
 {
-    (void)FileHandle; (void)Length;
+    (void)Length;
     if (!IoStatusBlock || !FsInformation)
         return STATUS_INVALID_PARAMETER;
 
@@ -868,13 +937,13 @@ NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
             ULARGE_INTEGER free_bytes, total_bytes, total_free;
             if (GetDiskFreeSpaceExW(NULL, &free_bytes, &total_bytes, &total_free)) {
                 info->BytesPerSector = XBOX_BYTES_PER_SECTOR;
-                info->SectorsPerAllocationUnit = XBOX_SECTORS_PER_CLUSTER;
+                info->SectorsPerAllocationUnit = volume_spc(FileHandle);
                 ULONGLONG cs = (ULONGLONG)info->BytesPerSector * info->SectorsPerAllocationUnit;
                 info->TotalAllocationUnits.QuadPart = total_bytes.QuadPart / cs;
                 info->AvailableAllocationUnits.QuadPart = free_bytes.QuadPart / cs;
             } else {
                 info->BytesPerSector = XBOX_BYTES_PER_SECTOR;
-                info->SectorsPerAllocationUnit = XBOX_SECTORS_PER_CLUSTER;
+                info->SectorsPerAllocationUnit = volume_spc(FileHandle);
                 info->TotalAllocationUnits.QuadPart = 1048576;
                 info->AvailableAllocationUnits.QuadPart = 524288;
             }
@@ -1533,6 +1602,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         if (stat(host_path, &st) == 0 && S_ISREG(st.st_mode)) {
             char *slash = strrchr(host_path, '/');
             if (slash && slash != host_path) {
+                note_volume_open(slash + 1);
                 *slash = '\0';
                 device_dir = 1;
                 xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE,
@@ -2163,6 +2233,31 @@ NTSTATUS __stdcall xbox_RenameFileByHandle(
     return STATUS_SUCCESS;
 }
 
+/* The cluster size of the volume a handle is on. The image is opened again: the
+ * title's handle may not be readable. */
+static ULONG volume_spc(HANDLE file)
+{
+    const char *path = w32_handle_path(file), *base = path ? strrchr(path, '/') : NULL;
+    char image[4096], digit = s_volume_digit;
+    uint8_t h[FATX_HEADER_BYTES];
+    ssize_t n;
+    int fd;
+    if (!base)
+        return XBOX_SECTORS_PER_CLUSTER;
+    if (!is_partition_image(base + 1)) {
+        struct stat st;
+        if (!digit || stat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||
+            snprintf(image, sizeof image, "%s/Partition%c.img", path, digit) >= (int)sizeof image)
+            return XBOX_SECTORS_PER_CLUSTER;
+        path = image;
+    }
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+        return XBOX_SECTORS_PER_CLUSTER;
+    n = pread(fd, h, sizeof h, 0);
+    close(fd);
+    return fatx_header_spc(h, n > 0 ? (size_t)n : 0);
+}
+
 NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
     HANDLE FileHandle, PXBOX_IO_STATUS_BLOCK IoStatusBlock,
     PVOID FsInformation, ULONG Length, XBOX_FS_INFORMATION_CLASS FsInformationClass)
@@ -2179,7 +2274,7 @@ NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
             /* Xbox geometry, not the host's -- see the note on
              * XBOX_SECTORS_PER_CLUSTER above. */
             info->BytesPerSector = XBOX_BYTES_PER_SECTOR;
-            info->SectorsPerAllocationUnit = XBOX_SECTORS_PER_CLUSTER;
+            info->SectorsPerAllocationUnit = volume_spc(FileHandle);
             if (disc_of(FileHandle)) {
                 /* The DVD: its size, nothing free. */
                 ULONGLONG cs = (ULONGLONG)info->BytesPerSector * info->SectorsPerAllocationUnit;
