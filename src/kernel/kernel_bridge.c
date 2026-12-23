@@ -7097,12 +7097,32 @@ static void bridge_raise_record(const char *name, uint32_t record_ptr)
 {
     uint32_t code = record_ptr ? BRIDGE_MEM32(record_ptr) : 0;
     int handled = 0;
+    char what[640];
 
     static int raise_count = 0;
     raise_count++;
     if (raise_count <= 10) {
         fprintf(stderr, "  [KERNEL] %s: record=0x%08X code=0x%08X (#%d)\n",
                 name, record_ptr, code, raise_count);
+        /* A C++ throw says what it is, and from where: a title that stops on
+         * its own exception names the reason only there. The callers are the
+         * stack's words that point into code, so a stale one can slip in. */
+        if (xbox_SehCxxDescribe(record_ptr, what, sizeof what)) {
+            uint32_t i, shown = 0, lo, hi;
+            xbox_SehGetGuestStack(&lo, &hi);
+            fprintf(stderr, "  [SEH] C++ exception #%d: %s\n  [SEH]   thrown under", raise_count, what);
+            for (i = 0; i < 512 && shown < 12; i++) {
+                uint32_t at = g_esp + 4 * i, w;
+                if (hi ? at >= hi : i >= 256)       /* bounds unknown: 1 KB */
+                    break;
+                w = BRIDGE_MEM32(at);
+                if (w >= g_xbox_code_lo && w < g_xbox_code_hi) {
+                    fprintf(stderr, " 0x%08X", w);
+                    shown++;
+                }
+            }
+            fprintf(stderr, "\n");
+        }
         fflush(stderr);
     }
 

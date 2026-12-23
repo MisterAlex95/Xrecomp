@@ -625,6 +625,48 @@ static void test_worker_slice(void)
     check(lo == lo0 && hi == hi0, "freeing the slice gives the thread's bounds back");
 }
 
+/* What the raise's log line says of a C++ exception: MSVC's ThrowInfo chain,
+ * laid out by hand (attributes, unwind, forward compat, catchable types). */
+static void test_cxx_describe(void)
+{
+    enum { REC = 0x00032000, OBJ = 0x00032100, INFO = 0x00032200, TYPES = 0x00032220,
+           TYPE = 0x00032240, DESC = 0x00032280, MSG = 0x00032300 };
+    char t[640];
+
+    memset(g_mem + REC, 0, 0x400);
+    G32(REC) = 0xE06D7363u;
+    G32(REC + 0x10) = 3;                                  /* NumberParameters */
+    G32(REC + 0x14) = 0x19930520u;
+    G32(REC + 0x18) = OBJ;
+    G32(REC + 0x1C) = INFO;
+    G32(INFO + 12) = TYPES;
+    G32(TYPES) = 1; G32(TYPES + 4) = TYPE;
+    G32(TYPE + 4) = DESC; G32(TYPE + 20) = 12;
+    strcpy((char *)g_mem + DESC + 8, ".?AVFileError@@");
+    strcpy((char *)g_mem + MSG, "bad\nheader");
+    G32(OBJ) = 0x00031234u; G32(OBJ + 4) = MSG; G32(OBJ + 8) = 7;
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) > 0
+          && !strcmp(t, "type .?AVFileError@@, object 0x00032100 (12 bytes):"
+                        " 00031234 00032300 \"bad header\" 00000007"),
+          "C++ exception: type, words and message named");
+    G32(OBJ + 4) = 0x90000000u;                           /* a pointer to nowhere */
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) > 0 && strstr(t, "90000000 00000007"),
+          "an unmapped pointer is printed, not followed");
+    check(xbox_SehCxxDescribe(REC, t, 20) == 19 && strlen(t) == 19, "cut to the buffer");
+
+    strcpy((char *)g_mem + DESC + 8, ".PAVFileError@@");  /* throw new FileError */
+    G32(OBJ + 0x40) = 0; G32(OBJ + 0x44) = MSG; G32(OBJ) = OBJ + 0x40; G32(TYPE + 20) = 4;
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) > 0 && strstr(t, "\"bad header\""),
+          "a thrown class pointer: the object behind it");
+    G32(REC + 0x1C) = 0xFFFFFFF0u;
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) > 0 && strstr(t, "type not readable"),
+          "a wild ThrowInfo is not followed");
+    G32(REC + 0x18) = G32(REC + 0x1C) = 0;
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) > 0 && !strncmp(t, "rethrow", 7), "throw; said as one");
+    G32(REC) = 0xC0000005u;
+    check(xbox_SehCxxDescribe(REC, t, sizeof t) == 0 && !t[0], "another code: nothing");
+}
+
 int main(int argc, char **argv)
 {
     uint8_t *mem;
@@ -889,6 +931,7 @@ int main(int argc, char **argv)
     test_longjmp_local(1);
     test_longjmp_local(0);
     test_worker_slice();
+    test_cxx_describe();
 
 #ifndef _WIN32
     remove(disc_path);

@@ -35,6 +35,7 @@
 #ifndef XBOX_SEH_H
 #define XBOX_SEH_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <setjmp.h>
 
@@ -118,6 +119,12 @@ int xbox_RaiseGuestException(uint32_t code, uint32_t flags, uint32_t address,
  * has returned (arguments popped): the context a real raise captures.
  * Returns as xbox_RaiseGuestException does. */
 int xbox_SehRaiseRecord(uint32_t record_va, uint32_t eip, uint32_t esp_after);
+
+/* The type and content of a C++ exception's record (code 0xE06D7363) as one
+ * line of text for the log: `type .?AVFoo@@, object 0x... (n bytes): ` and its
+ * first words with the text they point at. Returns its length, 0 when the
+ * record is no C++ exception. */
+int xbox_SehCxxDescribe(uint32_t record_va, char *buf, size_t cap);
 
 /* RtlUnwind's body: pop and call (with EXCEPTION_UNWINDING) every frame above
  * target_frame (0: all of them, EXCEPTION_EXIT_UNWIND). exc_record may be 0;

@@ -571,6 +571,91 @@ int xbox_SehRaiseRecord(uint32_t record_va, uint32_t eip, uint32_t esp_after)
     return seh_raise(record_va, eip, esp_after, 0);
 }
 
+/* ---- what a C++ exception says (the raise's log line) ------------------ */
+
+/* Ordinary RAM past the header page, or the contiguous window: what a throw's
+ * pointers may name. Anything else is not followed. */
+static int cxx_readable(uint32_t va, uint32_t bytes)
+{
+    uint64_t end = (uint64_t)va + bytes;
+    return (va >= 0x1000u && end <= XBOX_CONTIG_SIZE)
+        || (va >= XBOX_CONTIG_BASE && end <= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE);
+}
+
+/* The printable text at va, at most 120 characters, 0 when it is shorter than
+ * `least` or runs into a byte that is not text (a pointer to anything else). */
+static int cxx_text(uint32_t va, char *out, int least)
+{
+    int n = 0;
+
+    while (n < 120 && cxx_readable(va + (uint32_t)n, 1)) {
+        unsigned char c = *(const unsigned char *)((uintptr_t)(va + (uint32_t)n) + g_xbox_mem_offset);
+        if (!c)
+            break;
+        if (c == '\n' || c == '\r' || c == '\t')
+            c = ' ';
+        if (c < 0x20 || c > 0x7E)
+            return 0;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    return n >= least ? n : 0;
+}
+
+/* Type and content of the C++ exception in `record` (code 0xE06D7363:
+ * parameters magic, object, ThrowInfo), as text: the type's decorated name,
+ * then the object's first words and the text they hold or point at. Returns
+ * the length, 0 for any other record. */
+int xbox_SehCxxDescribe(uint32_t record, char *buf, size_t cap)
+{
+    uint32_t obj, info, types, type = 0, desc = 0, size = 0, i;
+    char text[128];
+    size_t n = 0;
+
+#define CXX_OUT(...) do { int w_ = snprintf(buf + n, cap - n, __VA_ARGS__); \
+                          n = w_ < 0 ? n : n + (size_t)w_ < cap ? n + (size_t)w_ : cap - 1; } while (0)
+    if (!cap)
+        return 0;
+    buf[0] = 0;
+    if (!cxx_readable(record, XBOX_EXCREC_PARAMS + 12)
+        || SEH_MEM32(record + XBOX_EXCREC_CODE) != 0xE06D7363u
+        || SEH_MEM32(record + XBOX_EXCREC_NPARAMS) < 3)
+        return 0;
+    obj = SEH_MEM32(record + XBOX_EXCREC_PARAMS + 4);
+    info = SEH_MEM32(record + XBOX_EXCREC_PARAMS + 8);
+    if (!obj && !info) {
+        CXX_OUT("rethrow of the current exception (throw;)");
+        return (int)n;
+    }
+    /* ThrowInfo +12: the catchable types, the thrown type first; each +4 its
+     * type descriptor (name at +8), +20 the object's size. */
+    if (cxx_readable(info, 16) && cxx_readable(types = SEH_MEM32(info + 12), 8)
+        && SEH_MEM32(types) && cxx_readable(type = SEH_MEM32(types + 4), 24)) {
+        desc = SEH_MEM32(type + 4);
+        size = SEH_MEM32(type + 20);
+    }
+    if (desc && cxx_text(desc + 8, text, 1))
+        CXX_OUT("type %s, object 0x%08X (%u bytes)", text, obj, size);
+    else
+        CXX_OUT("type not readable (ThrowInfo 0x%08X), object 0x%08X", info, obj);
+    /* A pointer to a class or a struct (throw new T): the object behind it. */
+    if (desc && !strncmp(text, ".PA", 3) && (text[3] == 'V' || text[3] == 'U')
+        && cxx_readable(obj, 4)) {
+        obj = SEH_MEM32(obj);
+        size = 32;
+    }
+    if (!size || size > 32)
+        size = 32;
+    for (i = 0; i + 4 <= size && cxx_readable(obj + i, 4); i += 4) {
+        uint32_t v = SEH_MEM32(obj + i);
+        CXX_OUT("%s%08X", i ? " " : ": ", v);
+        if (cxx_text(v, text, 4) || ((i & 15) == 0 && cxx_text(obj + i, text, 5)))
+            CXX_OUT(" \"%s\"", text);
+    }
+#undef CXX_OUT
+    return (int)n;
+}
+
 /* A new record below g_esp, then dispatch. ctx_esp is the Esp the CONTEXT
  * reports (the guest esp at the fault). */
 static int seh_raise_new(uint32_t code, uint32_t flags, uint32_t address,
