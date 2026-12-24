@@ -8881,11 +8881,18 @@ public class LauncherActivity extends Activity {
         }
         if (shelves != null) {   // the new interface: the plan of the rows under the game
             List<String> names = new ArrayList<>(), counts = new ArrayList<>();
+            List<RowsPanel.Face> faces = new ArrayList<>();
             for (LibraryShelves.Shelf s : shelves.shelves()) {
                 names.add(s.title != 0 ? getString(s.title) : s.text);
                 counts.add(getResources().getQuantityString(R.plurals.SHELF_GAMES, s.games.size(), s.games.size()));
+                LibraryScreen.Entry g = s.games.isEmpty() ? e : s.games.get(0);   // the row's first game shows it
+                faces.add(new RowsPanel.Face(ArtCache.get(g.tid, LibraryScreen.artLoader(getFilesDir(), g),
+                    ArtCache.px(Theme.ART), b -> {
+                        if (b != null && screen == Screen.LIBRARY && e.tid.equals(focusTid) && !isDestroyed())
+                            libCompanion(e);
+                    }), Poster.hue(g.remote != null ? g.console().id : g.tid), TitleArt.initials(g.title())));
             }
-            companion.rows(names, counts, shelves.row(), Poster.hue(e.remote != null ? e.console().id : e.tid), i -> {
+            companion.rows(names, counts, faces, shelves.row(), Poster.hue(e.remote != null ? e.console().id : e.tid), i -> {
                 if (shelves != null && screen == Screen.LIBRARY) {
                     shelves.toRow(i);
                     shelves.requestFocusFromTouch();

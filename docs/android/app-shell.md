@@ -3664,8 +3664,11 @@ With the new interface (`GameStore.newUi`), every screen has its panel, in the n
 | Settings of the app or of a game | `ExplainPanel`: the setting's name, value (− / +), explanation, before / after picture |
 | In game, menu open or not | `GamePanel`: save, load, fast forward, screenshot, sound, menu, launcher, performance, log, quit |
 
-- `GamePanel` extends `CompanionPanel`: the console's own touch buttons, the figures and the dimming are unchanged. Save
-  and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
+- One composition for all: the game's picture over the width (`BoardPanel.backdrop`), one main action as a wide pill,
+  the rest as round buttons, large figures. A row of the library shows its first game's picture.
+- `GamePanel` extends `CompanionPanel`: the console's own touch buttons stay under the same thumbs and the dimming is
+  unchanged; the middle shows the last saved picture (else the cover), the time played, Save as the main action (Menu for
+  a game without save states). Save and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
   game does not have says so instead of doing nothing.
 - Nothing is only on the bottom screen: each action is also on the top one. The window is not focusable, so the pad
   stays on the top screen; an action taken below closes an open sheet first (`LauncherActivity.fromPanel`).

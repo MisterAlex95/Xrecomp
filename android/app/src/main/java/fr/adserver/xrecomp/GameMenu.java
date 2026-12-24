@@ -2781,7 +2781,7 @@ final class GameMenu {
      * The running game's title ID, read once: a GBA, PS1 or N64 game's library key, else the Xbox game's from its XBE
      * (GameLanguage.runningTitleId, XBA-181); null hides the per-game rows (nothing to key a choice on).
      */
-    private String titleId() {
+    String titleId() {
         if (!titleIdRead) {
             titleIdRead = true;
             titleIdValue = GameLanguage.runningTitleId(activity);
@@ -2957,7 +2957,11 @@ final class GameMenu {
 
     // ---- Header, overlay, messages -----------------------------------------------------------------------------
 
-    private String gameTitle() {
+    long sessionMs() {
+        return clock.getAsLong() - startedAt;
+    }
+
+    String gameTitle() {
         // A GBA, PS1 or N64 game: its own title. The chosen Xbox game's (chosenTitle) stays remembered while one
         // runs and is not this game's.
         String t = GameStore.launchedRom(activity) != null ? GameStore.launchedRomTitle(activity)

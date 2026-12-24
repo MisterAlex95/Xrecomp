@@ -68,7 +68,7 @@ final class CompareView extends View {
     }
 
     static final int SOURCE_W = 640;
-    private static final int CAPTION_H = 44;
+    static final int CAPTION_H = 44;
 
     private Bitmap source;
     private boolean example;
@@ -125,7 +125,7 @@ final class CompareView extends View {
         invalidate();
     }
 
-    private String captionText() {
+    String captionText() {
         return getContext().getString(example ? R.string.CMP_EXAMPLE : R.string.CMP_REAL);
     }
 

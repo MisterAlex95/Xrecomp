@@ -6,35 +6,51 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextUtils;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.function.IntConsumer;
 
 /**
- * The library on the second screen, with the new interface: the selected game and its action, a plan of the rows (a
- * tap goes to one), and the game being prepared. The other screens keep LauncherPanel.
+ * The library on the second screen, with the new interface: the selected game and its action, a plan of the rows, each
+ * with its first game's picture (a tap goes to one), and the game being prepared.
  */
-final class RowsPanel extends PanelView {
+final class RowsPanel extends BoardPanel {
     static final int PLAY = 1, ROW = 100, MOST = 8;
+    private static final float TOP = 212, STEP = 212, TALLEST = 410;
+
+    /** What a row shows of itself: its first game. */
+    static final class Face {
+        final Bitmap art;
+        final int hue;
+        final String initials;
+
+        Face(Bitmap art, int hue, String initials) {
+            this.art = art;
+            this.hue = hue;
+            this.initials = initials;
+        }
+    }
 
     private final Runnable play;
     private final IntConsumer pick;
     private final Poster poster = new Poster();
-    private final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF artBox = new RectF(60, 60, 260, 210), tmp = new RectF();
+    private final RectF pic = new RectF(), tmp = new RectF();
     private final Path clip = new Path();
-    private String title = "", status = "", preparing;
-    private int statusColor, hue, current, first;
-    private Bitmap art;
+    private String title = "", status = "";
+    private int statusColor, current;
+    private float cell;
     private List<String> names = Collections.emptyList(), counts = Collections.emptyList();
+    private List<Face> faces = Collections.emptyList();
 
     RowsPanel(Context c, Runnable play, IntConsumer pick) {
         super(c, LauncherPanel.DIM_MS);
         this.play = play;
         this.pick = pick;
-        clip.addRoundRect(artBox, Theme.ART_RADIUS, Theme.ART_RADIUS, Path.Direction.CW);
-        Button b = new Button(PLAY, Kind.TAP, 820, 80, 1180, 196, null, "", null);
+        Button b = new Button(PLAY, Kind.TAP, 800, 52, 1180, 182, null, "", null);
         b.accent = true;
         buttons.add(b);
     }
@@ -43,43 +59,43 @@ final class RowsPanel extends PanelView {
         this.title = title;
         this.status = status;
         this.statusColor = statusColor;
-        this.art = art;
-        this.hue = hue;
         Button b = button(PLAY);
         b.enabled = action != null;
         b.label = action == null ? "" : action;
         invalidate();
     }
 
-    /** The rows' names and what they hold; more than fit: those around the current one. */
-    void rows(List<String> names, List<String> counts, int current) {
+    /** The rows' names, what they hold and their faces; more than fit: those around the current one. */
+    void rows(List<String> names, List<String> counts, List<Face> faces, int current) {
         this.names = names;
         this.counts = counts;
+        this.faces = faces;
         this.current = current;
-        first = Math.max(0, Math.min(current - 3, names.size() - MOST)) / 2 * 2;
-        buttons.removeIf(b -> b.id >= ROW);
-        for (int i = first; i < Math.min(names.size(), first + MOST); i++) {
-            int k = i - first;
-            float x = 60 + k % 2 * 570, y = 290 + k / 2 * 160;
-            buttons.add(new Button(ROW + i, Kind.TAP, x, y, x + 550, y + 144, null, names.get(i), null));
-        }
+        place();
         invalidate();
     }
 
-    /** « Name: 42 %, … », or null: nothing is being prepared. */
+    @Override
     void preparing(String line) {
-        if (!java.util.Objects.equals(line, preparing)) {
-            preparing = line;
-            invalidate();
+        super.preparing(line);
+        place();   // its card takes the last line of rows
+    }
+
+    private void place() {
+        int most = preparingForTest() == null ? MOST : MOST - 2;
+        int lines = Math.max(1, (Math.min(most, names.size()) + 1) / 2);
+        cell = Math.min(TALLEST, (TOP + (preparingForTest() == null ? 4 : 3) * STEP - 16 * lines - TOP) / lines);
+        int first = Math.max(0, Math.min(current - 3, names.size() - most + 1)) / 2 * 2;
+        buttons.removeIf(b -> b.id >= ROW);
+        for (int i = first; i < Math.min(names.size(), first + most); i++) {
+            int k = i - first;
+            float x = 60 + k % 2 * 570, y = TOP + k / 2 * (cell + 16);
+            buttons.add(new Button(ROW + i, Kind.TAP, x, y, x + 550, y + cell, null, names.get(i), null));
         }
     }
 
     String titleForTest() {
         return title;
-    }
-
-    String preparingForTest() {
-        return preparing;
     }
 
     @Override
@@ -92,65 +108,84 @@ final class RowsPanel extends PanelView {
 
     @Override
     protected void drawPanel(Canvas c, boolean dimmed) {
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setTypeface(Theme.MEDIUM);
         if (dimmed) {   // the row's name alone, faint: pure black elsewhere (burn-in)
             if (current < names.size()) {
-                text.setTextSize(40);
-                text.setColor(Theme.alpha(dimInk(Theme.TEXT), 0.28f));
-                c.drawText(Widgets.fit(names.get(current), text, 700), 60, 360, text);
+                words(40, Theme.alpha(dimInk(Theme.TEXT), 0.28f));
+                c.drawText(fit(names.get(current), 700), 60, 360, text);
             }
             return;
         }
-        c.save();
-        c.clipPath(clip);
-        poster.draw(c, artBox, art, hue, TitleArt.initials(title));
-        c.restore();
-        float room = button(PLAY).enabled ? 510 : 900;
-        text.setTextSize(48);
-        text.setColor(Theme.TEXT);
-        c.drawText(Widgets.fit(title, text, room), 290, 128, text);
-        text.setTextSize(34);
-        text.setColor(statusColor);
-        c.drawText(Widgets.fit(status, text, room), 290, 180, text);
-        if (button(PLAY).enabled)
-            pill(c, button(PLAY));
+        ground(c);
+        boolean can = button(PLAY).enabled;
+        float room = can ? 700 : W - 120;
+        sized(c, title, 60, 112, room, 58, Theme.TEXT, false);
+        words(36, statusColor);
+        c.drawText(fit(status, room), 60, 166, text);
+        if (can)
+            drawPill(c, button(PLAY), 46);
         for (Button b : buttons)
             if (b.id >= ROW)
                 row(c, b, b.id - ROW);
-        if (preparing != null) {
-            mark.setAntiAlias(true);
-            ShelvesView.mark(c, mark, PlayState.PREPARING, 78, 996, 18, Theme.ACCENT);
-            text.setTextSize(34);
-            text.setColor(Theme.TEXT);
-            c.drawText(Widgets.fit(preparing, text, 1060), 116, 1008, text);
-        }
-    }
-
-    private void pill(Canvas c, Button b) {
-        fill.setColor(isHeld(b) ? Theme.TEXT : Theme.ACCENT);
-        c.drawRoundRect(b.r, 58, 58, fill);
-        text.setTextSize(38);
-        text.setColor(Theme.BG_BOTTOM);
-        String s = Widgets.fit(b.label, text, b.r.width() - 48);
-        c.drawText(s, b.r.centerX() - text.measureText(s) / 2, b.r.centerY() + 13, text);
+        if (preparingForTest() != null)
+            card(c);
     }
 
     private void row(Canvas c, Button b, int i) {
-        fill.setColor(isHeld(b) ? Theme.alpha(Theme.ACCENT, 0.3f) : Theme.PANEL);
-        c.drawRoundRect(b.r, 24, 24, fill);
-        if (i == current) {
-            stroke.setStrokeWidth(5);
-            stroke.setColor(Theme.ACCENT);
-            tmp.set(b.r);
-            tmp.inset(2.5f, 2.5f);
-            c.drawRoundRect(tmp, 22, 22, stroke);
+        RectF r = b.r;
+        fill.setColor(isHeld(b) ? Theme.ACCENT_DEEP : Theme.PANEL_HI);
+        c.drawRoundRect(r, 36, 36, fill);
+        Face f = i < faces.size() ? faces.get(i) : null;
+        float w = f == null || r.height() > 300 ? 490 : 296;
+        if (f != null) {
+            if (r.height() > 300)   // few rows: the picture above the words
+                pic.set(r.left + 24, r.top + 24, r.right - 24, r.bottom - 150);
+            else
+                pic.set(r.right - 218, r.top + 24, r.right - 24, r.bottom - 24);
+            clip.reset();
+            clip.addRoundRect(pic, 20, 20, Path.Direction.CW);
+            c.save();
+            c.clipPath(clip);
+            poster.fill(c, pic, f.art, f.hue, f.initials);
+            c.restore();
         }
-        text.setTextSize(42);
-        text.setColor(Theme.TEXT);
-        c.drawText(Widgets.fit(names.get(i), text, 490), b.r.left + 30, b.r.top + 64, text);
-        text.setTextSize(34);
-        text.setColor(Theme.TEXT_DIM);
-        c.drawText(counts.get(i), b.r.left + 30, b.r.top + 112, text);
+        if (i == current) {
+            stroke.setStrokeWidth(7);
+            stroke.setColor(Theme.ACCENT);
+            tmp.set(r);
+            tmp.inset(3.5f, 3.5f);
+            c.drawRoundRect(tmp, 33, 33, stroke);
+        }
+        bold(42, Theme.TEXT);
+        StaticLayout l = StaticLayout.Builder.obtain(names.get(i), 0, names.get(i).length(), text, (int)w)
+                .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL).build();
+        float top = r.height() > 300 ? r.bottom - 38 - l.getHeight() - 38 - 14 : r.centerY() - (l.getHeight() + 46) / 2;
+        c.save();
+        c.translate(r.left + 30, top);
+        l.draw(c);
+        c.restore();
+        words(34, Theme.TEXT_DIM);
+        text.setTypeface(Theme.REGULAR);
+        c.drawText(fit(counts.get(i), w), r.left + 30, top + l.getHeight() + 38, text);
+    }
+
+    /** « Name · step · time » of the game being prepared, in its own card. */
+    private void card(Canvas c) {
+        String s = preparingForTest(), head = s, line = "";
+        int cut = s.indexOf(" · ");
+        if (cut > 0) {
+            head = s.substring(0, cut);
+            line = s.substring(cut + 3);
+        }
+        tmp.set(62, TOP + 3 * STEP + 2, W - 62, TOP + 3 * STEP + 184);
+        stroke.setStrokeWidth(4);
+        stroke.setColor(Theme.LINE);
+        c.drawRoundRect(tmp, 36, 36, stroke);
+        drawMark(c, 140, tmp.centerY(), 32);
+        bold(42, Theme.TEXT);
+        c.drawText(fit(head, 920), 212, tmp.centerY() - 8, text);
+        words(34, Theme.TEXT_DIM);
+        text.setTypeface(Theme.REGULAR);
+        c.drawText(fit(line, 920), 212, tmp.centerY() + 42, text);
     }
 }

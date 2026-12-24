@@ -131,5 +131,7 @@
     <string name="PANEL_SLOT">Emplacement %1$d</string>
     <string name="PANEL_CLOSE">Fermer</string>
     <string name="PANEL_DRAWS">%1$s · %2$d dessins</string>
+    <string name="PANEL_MINUTES">%1$d min</string>
+    <string name="PANEL_HOLD_SHORT">Maintenir</string>
     <string name="PANEL_PAUSED">Jeu en pause</string>
 </resources>
