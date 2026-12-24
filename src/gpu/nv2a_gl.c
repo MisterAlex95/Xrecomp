@@ -5135,13 +5135,16 @@ static GLuint s_pvao, s_pvbo, s_pebo;
  *            changed this frame is hashed at every use: a ring of dynamic
  *            vertices rewritten within the frame is caught. A static buffer
  *            rewritten mid-frame is caught at the next frame.
- *   bounds   NV_GL_MAX_VB buffers or NV_GL_VB_BYTES bytes, then every
- *            buffer (and every vertex array, which name them) is dropped.
+ *   bounds   NV_GL_MAX_VB buffers or NV_GL_VB_BYTES bytes, then the buffers
+ *            not used lately go, with the vertex arrays that name them
+ *            (geom_make_room); all of them only when the last two frames
+ *            alone nearly fill the cache.
  *   arrays   one vertex array object per layout (buffers, offsets, formats,
  *            strides), with the shared element buffer s_pebo. */
 #define NV_GL_MAX_VB   4096         /* power of two */
 #define NV_GL_VB_BYTES (64u << 20)
-#define NV_GL_MAX_VAO  1024         /* power of two */
+#define NV_GL_MAX_VAO  4096         /* power of two; 1024 held 768: a scene of 1000 objects made
+                                     * all its arrays again every frame */
 
 typedef struct {
     uint32_t va, len, stride;       /* len 0: empty slot */
@@ -5149,6 +5152,7 @@ typedef struct {
     uint64_t hash;
     uint32_t checked;               /* s_frame + 1 of the last hash, 0 never */
     uint32_t uploaded;              /* s_frame + 1 of the last upload */
+    uint32_t used;                  /* s_frame of the last batch */
 } GlVb;
 
 typedef struct {
@@ -5163,17 +5167,19 @@ typedef struct {
     uint64_t hash;
     GLuint vao;                     /* 0: empty slot */
     GLuint ebo;                     /* element buffer bound in it */
+    uint32_t used;                  /* s_frame of the last batch */
 } GlVao;
 
 /* Index lists of raw batches, by content: one GL element buffer per
  * distinct triangle list (Fable sends the same ~1000 lists every frame).
- * Dropped whole when full, with the vertex arrays (they bind them). */
+ * When full, the lists not used lately go (geom_make_room). */
 #define NV_GL_MAX_IB   8192         /* power of two */
 #define NV_GL_IB_BYTES (32u << 20)
 typedef struct {
     uint64_t hash;
     uint32_t len;                   /* 0: empty slot */
     GLuint buf;
+    uint32_t used;                  /* s_frame of the last batch */
 } GlIb;
 static GlIb *s_ib;
 static uint32_t s_nib;
@@ -5183,6 +5189,9 @@ static GlVb s_vb[NV_GL_MAX_VB];
 static uint32_t s_nvb;
 static size_t s_vb_bytes;
 static uint32_t s_vb_gen;           /* vb_drop_all calls */
+static uint32_t s_geom_evictions;   /* geom_evict calls */
+static int s_geom_keep = 1;         /* RECOMP_GPU_GEOM_CACHE; 0: as before, for an A/B run:
+                                     * 768 vertex arrays, every table dropped whole when full */
 static GlVao *s_vao_cache;          /* NV_GL_MAX_VAO, allocated at first use */
 static uint32_t s_nvao;
 static int s_vbo_on;                /* RECOMP_GPU_VBO, default on */
@@ -5226,6 +5235,122 @@ static void ib_drop_all(void)
     s_ib_bytes = 0;
 }
 
+static uint32_t vb_slot(uint32_t va, uint32_t len, uint32_t stride)
+{
+    uint32_t h = (va * 2654435761u) ^ (len * 0x85EBCA6Bu) ^ (stride * 0xC2B2AE35u);
+    return (h ^ (h >> 15)) & (NV_GL_MAX_VB - 1);
+}
+
+static uint32_t ib_slot(uint64_t h)
+{
+    return (uint32_t)(h ^ (h >> 32)) & (NV_GL_MAX_IB - 1);
+}
+
+/* Delete the vertex arrays, vertex buffers and index lists no batch used in
+ * the last `age` frames and put the others back in their probe order (as
+ * tex_evict). The three go by one age on purpose: a batch marks its vertex
+ * array and the buffers it names in the same frame, so an array is never
+ * younger than a buffer it names, and no array is left holding a deleted
+ * buffer whose name GL may hand out again. What this frame used always
+ * stays. */
+static void geom_evict(uint32_t age)
+{
+    static union { GlVao vao[NV_GL_MAX_VAO]; GlVb vb[NV_GL_MAX_VB]; GlIb ib[NV_GL_MAX_IB]; } keep;
+    uint32_t i, n;
+
+    if (s_vao_cache) {
+        for (i = n = 0; i < NV_GL_MAX_VAO; i++) {
+            GlVao *c = &s_vao_cache[i];
+            if (!c->vao)
+                continue;
+            if (s_frame - c->used < age) {
+                keep.vao[n++] = *c;
+                continue;
+            }
+            if (s_sh.vao == c->vao)
+                sh_vao(0);
+            glDeleteVertexArrays(1, &c->vao);
+        }
+        memset(s_vao_cache, 0, NV_GL_MAX_VAO * sizeof *s_vao_cache);
+        for (i = 0; i < n; i++) {
+            uint32_t slot = (uint32_t)keep.vao[i].hash & (NV_GL_MAX_VAO - 1);
+            while (s_vao_cache[slot].vao)
+                slot = (slot + 1) & (NV_GL_MAX_VAO - 1);
+            s_vao_cache[slot] = keep.vao[i];
+        }
+        s_nvao = n;
+    }
+    for (i = n = 0; i < NV_GL_MAX_VB; i++) {
+        GlVb *c = &s_vb[i];
+        if (!c->len)
+            continue;
+        if (s_frame - c->used < age) {
+            keep.vb[n++] = *c;
+            continue;
+        }
+        if (s_sh.array_buf == c->buf)
+            sh_array_buffer(0);
+        glDeleteBuffers(1, &c->buf);
+        s_vb_bytes -= c->len;
+    }
+    memset(s_vb, 0, sizeof s_vb);
+    for (i = 0; i < n; i++) {
+        uint32_t slot = vb_slot(keep.vb[i].va, keep.vb[i].len, keep.vb[i].stride);
+        while (s_vb[slot].len)
+            slot = (slot + 1) & (NV_GL_MAX_VB - 1);
+        s_vb[slot] = keep.vb[i];
+    }
+    s_nvb = n;
+    if (s_ib) {
+        for (i = n = 0; i < NV_GL_MAX_IB; i++) {
+            GlIb *c = &s_ib[i];
+            if (!c->len)
+                continue;
+            if (s_frame - c->used < age) {
+                keep.ib[n++] = *c;
+                continue;
+            }
+            glDeleteBuffers(1, &c->buf);
+            s_ib_bytes -= c->len;
+        }
+        memset(s_ib, 0, NV_GL_MAX_IB * sizeof *s_ib);
+        for (i = 0; i < n; i++) {
+            uint32_t slot = ib_slot(keep.ib[i].hash);
+            while (s_ib[slot].len)
+                slot = (slot + 1) & (NV_GL_MAX_IB - 1);
+            s_ib[slot] = keep.ib[i];
+        }
+        s_nib = n;
+    }
+    s_geom_evictions++;
+    if (s_verbose)
+        fprintf(stderr, "  [GPUGL] geometry caches: what %u frames did not use deleted at frame %u;"
+                        " left %u vertex arrays, %u vertex buffers (%zu KB), %u index lists (%zu KB)\n",
+                age, s_frame, s_nvao, s_nvb, s_vb_bytes >> 10, s_nib, s_ib_bytes >> 10);
+}
+
+/* Every table at most `num`/8 full, in entries and bytes. */
+static int geom_under(uint32_t num)
+{
+    return s_nvao <= NV_GL_MAX_VAO / 8 * num && s_nvb <= NV_GL_MAX_VB / 8 * num
+        && s_nib <= NV_GL_MAX_IB / 8 * num && s_vb_bytes <= NV_GL_VB_BYTES / 8 * num
+        && s_ib_bytes <= NV_GL_IB_BYTES / 8 * num;
+}
+
+/* Room for more entries, as tex_make_room: what a second did not use, then
+ * what this frame and the last did not. 0: the live set alone nearly fills a
+ * table, the caller drops it whole. */
+static int geom_make_room(void)
+{
+    if (!s_geom_keep)
+        return 0;
+    geom_evict(60);
+    if (geom_under(4))
+        return 1;
+    geom_evict(2);
+    return geom_under(5);
+}
+
 /* The element buffer holding `n` indices idx (uploaded the first time this
  * list is seen). Binds nothing; 0 without memory. */
 static GLuint ib_get(const uint16_t *idx, uint32_t n)
@@ -5236,17 +5361,21 @@ static GLuint ib_get(const uint16_t *idx, uint32_t n)
 
     if (!s_ib && !(s_ib = (GlIb *)calloc(NV_GL_MAX_IB, sizeof *s_ib)))
         return 0;
-    slot = (uint32_t)(h ^ (h >> 32)) & (NV_GL_MAX_IB - 1);
+    slot = ib_slot(h);
     for (i = 0; i < NV_GL_MAX_IB; i++) {
         GlIb *c = &s_ib[(slot + i) & (NV_GL_MAX_IB - 1)];
         if (!c->len) {
             e = c;
             break;
         }
-        if (c->hash == h && c->len == len)
+        if (c->hash == h && c->len == len) {
+            c->used = s_frame;
             return c->buf;
+        }
     }
     if (!e || s_nib >= NV_GL_MAX_IB * 3 / 4 || s_ib_bytes + len > NV_GL_IB_BYTES) {
+        if (geom_make_room())
+            return ib_get(idx, n);
         if (s_verbose)
             fprintf(stderr, "  [GPUGL] index buffer cache full (%u lists, %zu KB):"
                             " dropping it at frame %u\n", s_nib, s_ib_bytes >> 10, s_frame);
@@ -5255,6 +5384,7 @@ static GLuint ib_get(const uint16_t *idx, uint32_t n)
     }
     e->hash = h;
     e->len = len;
+    e->used = s_frame;
     glGenBuffers(1, &e->buf);
     /* Through the copy target: the element binding is vertex-array state. */
     glBindBuffer(GL_COPY_WRITE_BUFFER, e->buf);
@@ -5286,8 +5416,7 @@ static void vb_drop_all(void)
 /* The GL buffer holding guest bytes [va, va + len), up to date. */
 static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
 {
-    uint32_t h = (va * 2654435761u) ^ (len * 0x85EBCA6Bu) ^ (stride * 0xC2B2AE35u);
-    uint32_t i, slot = (h ^ (h >> 15)) & (NV_GL_MAX_VB - 1);
+    uint32_t i, slot = vb_slot(va, len, stride);
     const uint8_t *src = guest(va);
     GlVb *e = NULL;
 
@@ -5312,10 +5441,13 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
                 }
                 c->checked = s_frame + 1;
             }
+            c->used = s_frame;
             return c->buf;
         }
     }
     if (!e || s_nvb >= NV_GL_MAX_VB * 3 / 4 || s_vb_bytes + len > NV_GL_VB_BYTES) {
+        if (geom_make_room())
+            return vb_get(va, len, stride);
         if (s_verbose)
             fprintf(stderr, "  [GPUGL] vertex buffer cache full (%u buffers, %zu KB):"
                             " dropping it at frame %u\n", s_nvb, s_vb_bytes >> 10, s_frame);
@@ -5326,6 +5458,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
     e->va = va;
     e->len = len;
     e->stride = stride;
+    e->used = s_frame;
     e->hash = vb_hash(src, len);
     e->checked = e->uploaded = s_frame + 1;
     glGenBuffers(1, &e->buf);
@@ -5358,15 +5491,20 @@ static GlVao *vao_get(const GlVaoKey *k)
             e = c;
             break;
         }
-        if (c->hash == h && memcmp(&c->key, k, sizeof *k) == 0)
+        if (c->hash == h && memcmp(&c->key, k, sizeof *k) == 0) {
+            c->used = s_frame;
             return c;
+        }
     }
-    if (!e || s_nvao >= NV_GL_MAX_VAO * 3 / 4) {
+    if (!e || s_nvao >= (s_geom_keep ? NV_GL_MAX_VAO : 1024) * 3 / 4) {
+        if (geom_make_room())
+            return vao_get(k);
         vao_drop_all();
         return vao_get(k);
     }
     e->key = *k;
     e->hash = h;
+    e->used = s_frame;
     glGenVertexArrays(1, &e->vao);
     sh_vao(e->vao);
     for (a = 0; a < 16; a++) {
@@ -6578,6 +6716,8 @@ int nv2a_gl_install_from_env(void)
      * gathered floats; 0 gathers every batch, as before. */
     e = getenv("RECOMP_GPU_VBO");
     s_vbo_on = !(e && strcmp(e, "0") == 0);
+    e = getenv("RECOMP_GPU_GEOM_CACHE");
+    s_geom_keep = !(e && strcmp(e, "0") == 0);
     if (s_vbo_on)
         s_backend.caps |= NV2A_BACKEND_CAP_RAW_VERTEX;
     e = getenv("RECOMP_GPU");
