@@ -829,10 +829,7 @@ started:;
         if (window) {
             running = host_window_pump();
         } else {
-            SDL_Event ev;
-            host_pad_update();
-            running = SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT) <= 0; /* SIGINT, a test */
-            SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+            running = host_window_pump_headless(); /* SIGINT, a test */
         }
         if (!running) {
             printf("gc: quit asked after %llu fields\n", (unsigned long long)frames);

@@ -55,6 +55,11 @@ int host_window_open(const char *title, int width, int height, int vsync);
  * (window closed, SDL_QUIT), 1 otherwise. */
 int host_window_pump(void);
 
+/* host_window_pump without a window (headless checks): updates the pads and empties the event queue. Returns 0 when
+ * SDL_QUIT was in it (SIGINT, a test), 1 otherwise. Each event is looked at as it is removed, so a quit pushed from
+ * another thread meanwhile is never dropped. */
+int host_window_pump_headless(void);
+
 /* Called by host_window_pump for every event, after the host layer's own
  * handling. NULL removes it. */
 typedef void (*host_window_event_fn)(const union SDL_Event *ev, void *user);
