@@ -101,6 +101,10 @@ typedef struct {
      * 16-19). Swizzled volumes are one 3D Morton order per level
      * (xbox_swizzle_offset_3d), each level halving all three sizes. */
     uint32_t depth, addr_p;
+    /* How many times the title has sent this stage's SET_TEXTURE_OFFSET. It
+     * moves when the title sets a texture again, the same one included, which
+     * it does after rewriting its texels between two batches. */
+    uint32_t sent;
 } Nv2aTexture;
 
 typedef struct {

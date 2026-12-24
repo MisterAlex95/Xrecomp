@@ -2205,6 +2205,7 @@ typedef struct {
 static GlTex s_tex[NV_GL_MAX_TEX];
 static int s_ntex;
 static const GlTex *s_bound[4];     /* what each unit sampled last batch */
+static uint32_t s_bound_sent[4];    /* ... and its Nv2aTexture.sent then */
 static uint32_t s_tex_evictions, s_tex_drops;   /* for the tests */
 
 static uint32_t tex_slot_key(uint32_t offset, uint32_t color, uint32_t width,
@@ -2503,7 +2504,9 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
             return e->failed ? NULL : e;
         }
         /* Hash the bytes once per frame; again within the frame only when
-         * this unit sampled something else in between AND the texture is
+         * this unit sampled something else in between, or the title set the
+         * same texture again (Crimson Skies writes each menu label into one
+         * 512x64 texture: every label read as the first), AND the texture is
          * volatile (changed in the last 60 frames: a glyph cache written
          * between two text batches) or new this frame (its first bytes may
          * be a buffer the title is still filling: Fable rewrote a 512x512
@@ -2511,7 +2514,7 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
          * created it, and the entry kept the first bytes). A texture that
          * has never changed is not hashed twice in a later frame. */
         if (e->checked == s_frame
-            && (s_recheck_frame || s_bound[unit] == e
+            && (s_recheck_frame || (s_bound[unit] == e && s_bound_sent[unit] == t->sent)
                 || (!s_recheck_switch && !(e->changes && s_frame - e->changed < 60)
                     && e->changed != s_frame)))
             return e->failed ? NULL : e;
@@ -2675,6 +2678,7 @@ static void tex_bind(GlTex *e, const Nv2aTexture *t, int unit, uint32_t shade)
         s_lodb[unit] = tex_lod_bias(t);
     }
     s_bound[unit] = e;
+    s_bound_sent[unit] = t->sent;
 }
 
 /* ---- shader programs ---------------------------------------------------- */

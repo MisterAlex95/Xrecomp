@@ -542,6 +542,28 @@ int main(void)
         CHECK(s_live_decodes == 1);
         CHECK(s_tex_evictions > evictions);
         CHECK(s_tex_drops == drops);
+        /* One texture rewritten between two batches of a frame (Crimson Skies'
+         * menu labels): set again, its new bytes are decoded; not set again,
+         * or set again unchanged, nothing is. */
+        t.offset = TEX_LIVE;
+        for (f = 0; f < 2; f++) {           /* the second frame: volatile */
+            GlTex *e;
+            for (i = 0; i < 3; i++) {
+                memset(s_mem + TEX_LIVE, (int)(0x10u + f * 16u + i), 64);
+                t.sent++;
+                s_live_decodes = 0;
+                e = tex_get(&t, 0, 0);
+                nul += e == NULL;
+                if (e)
+                    tex_bind(e, &t, 0, NV2A_SHADE_MODULATE);
+                CHECK(s_live_decodes == 1);
+            }
+            nul += tex_get(&t, 0, 0) == NULL;
+            t.sent++;
+            nul += tex_get(&t, 0, 0) == NULL;
+            CHECK(s_live_decodes == 1);
+            flip();
+        }
         /* A live set too big for the table still falls back to the drop. */
         for (i = 0; i < NV_GL_MAX_TEX; i++) {
             t.offset = TEX_LIVE + 0x100u + i * 64u;

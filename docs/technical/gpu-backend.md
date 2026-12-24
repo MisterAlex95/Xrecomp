@@ -1057,7 +1057,9 @@ hash of the guest bytes (all mip levels and faces, plus the palette for P8)
 decides re-upload. It is computed once per frame per texture, and again
 within the frame when a texture unit switches back to it only for a
 volatile texture (one whose bytes changed in the last 60 frames, such as a
-glyph cache written between two text batches). A texture overlapping a
+glyph cache written between two text batches), and again when the title sets
+the same volatile texture again (`Nv2aTexture.sent`; Crimson Skies writes each
+menu label into one texture, and every label read as the first). A texture overlapping a
 zeta surface bound in the last two frames is never hashed (the GPU's depth
 is not in guest memory; Fable's 1.2 MB shadow map was hashed every frame for
 nothing); one overlapping a colour target drawn in the last two frames is not
