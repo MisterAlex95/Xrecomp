@@ -1,6 +1,7 @@
 package fr.adserver.xrecomp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -288,11 +289,37 @@ public class GamePageTest {
         LauncherActivity a = launch();
         String ago = a.lastPlayedTextForTest(System.currentTimeMillis() - 3_600_000L);
         assertTrue(ago, ago.startsWith("Il y a"));
+        assertEquals("À l'instant", a.lastPlayedTextForTest(System.currentTimeMillis() - 5_000L));
         a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
         idle(300);
         for (GameProfile p : GameProfile.values())
             assertEquals(app.getString(p.brief), row(a, p.label).subtitle);
         assertEquals(app.getString(R.string.PROFILE_NONE_SHORT), row(a, R.string.PROFILE_NONE).subtitle);
+    }
+
+    /** The page never holds the focus (Play does), nor shows Android's grey one; a focused pill is not cut, old or new. */
+    @Test
+    public void focusIsTheAppsOwn() throws Exception {
+        game(false);
+        for (boolean on : new boolean[] { true, false }) {
+            GameStore.setNewUi(app, true);
+            launch();   // the game chosen
+            GameStore.setNewUi(app, on);
+            LauncherActivity a = Robolectric.buildActivity(LauncherActivity.class).setup().get();
+            idle(500);
+            a.goForTest(LauncherActivity.Screen.HOME);
+            idle(300);
+            for (android.widget.ScrollView s : all(a.getWindow().getDecorView(), android.widget.ScrollView.class)) {
+                assertFalse(s.getDefaultFocusHighlightEnabled());
+                assertFalse(on && s.isFocusable());
+            }
+            java.util.List<Widgets.PillRow> pills = all(a.getWindow().getDecorView(), Widgets.PillRow.class);
+            assertFalse(pills.isEmpty());
+            for (Widgets.PillRow r : pills)
+                for (android.view.ViewParent p = r; p instanceof android.view.ViewGroup && !(p instanceof Widgets.Stage)
+                                                   && !(p instanceof android.widget.ScrollView); p = p.getParent())
+                    assertFalse(((android.view.ViewGroup)p).getClipChildren());
+        }
     }
 
     /** Every option of before is in one tab of now, once. */

@@ -125,6 +125,8 @@ public class ShellActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         if (mBrokenLibraries)
             return;   // SDLActivity shows its error dialog and finishes
+        if (mSurface != null)   // back from the menu with a pad, Android would frame the whole picture in green
+            mSurface.setDefaultFocusHighlightEnabled(false);
         playBegin();
         startCrumbs(console, rom != null);
         SystemBars.hide(this);   // full screen: no status bar, no gesture pill (XBA-99)

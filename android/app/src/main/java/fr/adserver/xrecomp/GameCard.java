@@ -47,6 +47,7 @@ final class GameCard extends View {
     GameCard(Context c) {
         super(c);
         setFocusable(true);
+        setDefaultFocusHighlightEnabled(false);   // its ring is drawn here
         setClickable(true);
         lineP.setStyle(Paint.Style.STROKE);
         lineP.setStrokeWidth(2);

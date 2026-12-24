@@ -2136,7 +2136,7 @@ public class LauncherActivity extends Activity {
         if (someAtOnce)
             text += " " + getString(R.string.SETUP_FOUND_AT_ONCE);
         if (someFirst)
-            text += " " + getString(R.string.SETUP_FOUND_PREPARE);
+            text += " " + getString(XboxOnly.text(R.string.SETUP_FOUND_PREPARE));
         if (!onNetwork.isEmpty())
             text += " " + getString(R.string.SETUP_FOUND_NETWORK);
         LinearLayout buttons = setupLeft(h, R.string.SETUP_FOUND_HERO, text);
@@ -2377,6 +2377,7 @@ public class LauncherActivity extends Activity {
         TranslationDemo d = new TranslationDemo(this, this::demoEnd);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(MATCH, MATCH);
         d.setFocusable(true);   // A (or a tap) on it skips
+        d.setDefaultFocusHighlightEnabled(false);
         d.setOnClickListener(v -> demoEnd());
         body.addView(d, p);
         defaultFocus = d;
@@ -2671,6 +2672,7 @@ public class LauncherActivity extends Activity {
             }
         };
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFocusable(false);   // back from a game, the focus goes to Play, not to the page
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
         page = column();
@@ -3124,6 +3126,7 @@ public class LauncherActivity extends Activity {
 
     private String lastPlayedText(long last, long now) {
         return last <= 0 ? getString(R.string.VAL_NEVER)
+               : now - last < DateUtils.MINUTE_IN_MILLIS ? getString(R.string.VAL_JUST_NOW)   // not « 0 minutes ago »
                          : DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS).toString();
     }
 

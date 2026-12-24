@@ -38,6 +38,7 @@ final class XboxOnly {
     static {
         WORDS.put(R.string.SETUP_LIBRARY_TEXT, R.string.SETUP_LIBRARY_TEXT_XBOX_ONLY);
         WORDS.put(R.string.SETUP_EXAMPLE_TREE, R.string.SETUP_EXAMPLE_TREE_XBOX_ONLY);
+        WORDS.put(R.string.SETUP_FOUND_PREPARE, R.string.SETUP_FOUND_PREPARE_XBOX_ONLY);
         WORDS.put(R.string.SETUP_NONE_TEXT, R.string.SETUP_NONE_TEXT_XBOX_ONLY);
         WORDS.put(R.string.HELP_Q_AT_ONCE, R.string.HELP_Q_AT_ONCE_XBOX_ONLY);
         WORDS.put(R.string.HELP_A_AT_ONCE, R.string.HELP_A_AT_ONCE_XBOX_ONLY);
