@@ -95,6 +95,7 @@ One per stage, in the order you run them.
 ## Android Port
 
 - [Android Port](android/README.md) — What the fork adds: NDK build, GLES, the app shell, one pack per title
+- [Devices](android/devices.md) — What each console needs (RAM, chip, GPU, disk) and Android handhelds, tested or estimated
 - [Android Toolchain](android/toolchain.md) — The NDK build, the embedded Prepare toolchain, CI gating and the signed APK
 - [Linux arm64 Baseline](android/baseline-arm64.md) — The toolkit on arm64 Linux first: what passes, what is expected to fail
 - [Android App Shell](android/app-shell.md) — Launcher, library, Controls, settings, in-game menu, dual screen, library check; each feature's device check
