@@ -16,6 +16,7 @@ import java.util.List;
  */
 final class PagePanel extends BoardPanel {
     static final int PLAY = 1, TILE = 100, MOST = 8;
+    private static final float TILES_Y = 344, GAP = 20, TALLEST = 200;
 
     /** One tile: what it is called on the page, and what it does there. */
     static final class Tile {
@@ -37,6 +38,7 @@ final class PagePanel extends BoardPanel {
     private final Path artClip = new Path();
     private String title = "", status = "";
     private int statusColor, hue;
+    private float down;
     private Bitmap picture;
     private List<Tile> tiles = Collections.emptyList();
 
@@ -69,9 +71,30 @@ final class PagePanel extends BoardPanel {
         buttons.removeIf(b -> b.id >= TILE);
         for (int i = 0; i < tiles.size(); i++) {
             Tile t = tiles.get(i);
-            buttons.add(tile(TILE + i, Kind.TAP, 60 + i % 2 * 570, 344 + i / 2 * 148, 550, 132, t.icon, t.name, t.sub));
+            buttons.add(tile(TILE + i, Kind.TAP, 0, 0, 1, 1, t.icon, t.name, t.sub));
         }
+        place();
         invalidate();
+    }
+
+    @Override
+    void preparing(String line) {
+        super.preparing(line);
+        place();
+    }
+
+    /** The tiles fill the height left under the picture (less the preparing line); few of them: the whole is centred. */
+    private void place() {
+        int n = tiles.size(), rows = (n + 1) / 2;
+        float bottom = preparingForTest() == null ? H - 44 : STRIP_Y - 58, room = bottom - TILES_Y;
+        float h = rows == 0 ? 0 : Math.min(TALLEST, (room - GAP * (rows - 1)) / rows);
+        down = rows == 0 ? 0 : (room - rows * h - GAP * (rows - 1)) / 2;
+        button(PLAY).r.set(420, 190 + down, 860, 300 + down);
+        for (int i = 0; i < n; i++) {
+            float l = 60 + i % 2 * 570, t = TILES_Y + down + i / 2 * (h + GAP);
+            boolean last = i == n - 1 && i % 2 == 0;   // alone on its row: the whole width
+            button(TILE + i).r.set(l, t, last ? W - 60 : l + 550, t + h);
+        }
     }
 
     String titleForTest() {
@@ -98,9 +121,11 @@ final class PagePanel extends BoardPanel {
     protected void drawPanel(Canvas c, boolean dimmed) {
         if (dimmed) {   // the name alone, faint, on black (burn-in)
             words(44, Theme.alpha(dimInk(Theme.TEXT), 0.28f));
-            c.drawText(fit(title, 760), 420, 128, text);
+            c.drawText(fit(title, 760), 420, 128 + down, text);
             return;
         }
+        c.save();
+        c.translate(0, down);
         String name = title.isEmpty() ? getContext().getString(R.string.PANEL_NO_GAME) : title;
         if (!title.isEmpty()) {
             c.save();
@@ -113,6 +138,7 @@ final class PagePanel extends BoardPanel {
         c.drawText(fit(name, W - 60 - x), x, 110, text);
         words(34, statusColor);
         c.drawText(fit(status, W - 60 - x), x, 162, text);
+        c.restore();
         for (Button b : buttons)
             if (b.id != PLAY)
                 drawTile(c, b);

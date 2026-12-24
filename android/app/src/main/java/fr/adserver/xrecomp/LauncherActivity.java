@@ -2826,7 +2826,7 @@ public class LauncherActivity extends Activity {
                 journalTitle = title;
                 go(Screen.JOURNAL);
             });
-        pageTile(f, Icon.SLIDERS, R.string.SETTINGS, getString(R.string.PAGE_ALL_GAMES), () -> go(Screen.SETTINGS));
+        pageTile(f, Icon.GEAR, R.string.SETTINGS, getString(R.string.PAGE_ALL_GAMES), () -> go(Screen.SETTINGS));
         page.addView(f, lp(MATCH, WRAP));
     }
 
@@ -6027,8 +6027,9 @@ public class LauncherActivity extends Activity {
             prepEta.setText("");
         } else {
             String step = s == null ? getString(R.string.PREPARE_STARTING) : PrepareService.stepName(this, s.id);
-            prepStatus.set(s != null && s.step > 0 ? getString(R.string.PREPARE_STATUS, s.step, s.n, step)
-                                                   : getString(R.string.PREPARE_STATUS_SHORT, step), Theme.OK);
+            int stage = s == null ? 0 : PrepareProtocol.stage(s.id);
+            prepStatus.set(stage > 0 ? getString(R.string.PREPARE_STATUS, stage, PrepareProtocol.STAGES, step)
+                                     : getString(R.string.PREPARE_STATUS_SHORT, step), Theme.OK);
             float frac = s == null ? -1 : s.step > 0 ? PrepareProtocol.overall(s.step, s.n, s.pct) : -1;
             prepMeter.set(Math.max(0, frac), Theme.ACCENT);
             prepPct.setText(frac >= 0 ? String.format(Locale.getDefault(), "%d %%", Math.round(frac * 100)) : "");

@@ -130,5 +130,6 @@
     <string name="PANEL_HOLD_LOAD">Hold to load</string>
     <string name="PANEL_SLOT">Slot %1$d</string>
     <string name="PANEL_CLOSE">Close</string>
+    <string name="PANEL_DRAWS">%1$s · %2$d draws</string>
     <string name="PANEL_PAUSED">Game paused</string>
 </resources>

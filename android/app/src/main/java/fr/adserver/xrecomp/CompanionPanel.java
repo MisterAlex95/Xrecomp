@@ -173,7 +173,7 @@ class CompanionPanel extends BoardPanel {
             if (!flash.isEmpty()) {
                 drawStatus(c, 44, y, Theme.ACCENT, flash, Theme.TEXT);
             } else {
-                drawStatus(c, 44, y, Theme.ACCENT, fpsText, Theme.TEXT);
+                drawStatus(c, 44, y, Theme.ACCENT, speedText(fpsText, draws), Theme.TEXT);
             }
             if (!batteryText.isEmpty()) {
                 String s = ctx.getString(R.string.PANEL_BATTERY, batteryText);
@@ -182,7 +182,7 @@ class CompanionPanel extends BoardPanel {
                 float w = text.measureText(s) + 30;
                 drawStatus(c, W / 2 - w / 2 + 40, y, 0, s, Theme.TEXT_DIM);
             }
-            String th = ctx.getString(thermalLabel(thermal));
+            String th = heatText(ctx.getString(thermalLabel(thermal)), temp);
             text.setTextSize(30);
             text.setTypeface(Theme.MEDIUM);
             float tw = text.measureText(th) + 30;
@@ -205,8 +205,13 @@ class CompanionPanel extends BoardPanel {
         drawButton(c, b, dimmed);
     }
 
-    protected float figuresY() {
-        return 750;
+    /** The status strip's two ends: the speed, the heat. */
+    protected String speedText(String fps, int draws) {
+        return fps;
+    }
+
+    protected String heatText(String heat, float temp) {
+        return heat;
     }
 
     /** The performance figures, when Perf is on. */
@@ -217,11 +222,11 @@ class CompanionPanel extends BoardPanel {
             text.setTextSize(30);
             text.setTextAlign(Paint.Align.CENTER);
             text.setColor(Theme.TEXT_DIM);
-            c.drawText(ctx.getString(R.string.PANEL_PERF_LINE1, fpsText, draws), 620, figuresY(), text);
+            c.drawText(ctx.getString(R.string.PANEL_PERF_LINE1, fpsText, draws), 620, 750, text);
             String tl = Float.isNaN(temp) ? ctx.getString(thermalLabel(thermal))
                                           : ctx.getString(R.string.PANEL_PERF_LINE2, fmt("%.1f", temp),
                                                           ctx.getString(thermalLabel(thermal)));
-            c.drawText(tl, 620, figuresY() + 44, text);
+            c.drawText(tl, 620, 794, text);
         }
     }
 

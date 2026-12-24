@@ -264,9 +264,11 @@ public class SecondScreenTest {
             p.tickNow();
             shot(p, "preparing" + n);
             p.text.setTextAlign(android.graphics.Paint.Align.CENTER);
+            p.text.setTextSize(150);
             p.drawBattery(new android.graphics.Canvas(), "78 %");
             assertEquals("the texts after the battery stay centred", android.graphics.Paint.Align.CENTER,
                          p.text.getTextAlign());
+            assertEquals("and the percentage big", 150, p.text.getTextSize(), 0);
             touch(p, a.getString(R.string.PANEL_KEEP_BROWSING));
             assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
             idle(2500);
@@ -417,7 +419,7 @@ public class SecondScreenTest {
             assertNotNull(b.label, now);
             assertEquals(b.kind, now.kind);
             if (b.kind == PanelView.Kind.PAD)
-                assertEquals("under the same thumb", b.r, now.r);
+                assertTrue("under the same thumb", now.r.contains(b.r.centerX(), b.r.centerY()));
         }
         for (int i = 0; i < p.buttons.size(); i++)
             for (int k = i + 1; k < p.buttons.size(); k++)

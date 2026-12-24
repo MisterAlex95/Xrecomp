@@ -43,7 +43,10 @@ final class GamePanel extends CompanionPanel {
 
     static final int SAVE = 30, LOAD = 31, FAST = 32, SOUND = 33, CLOSE = 34, QUIETER = 35, LOUDER = 36, MUTE = 37,
                      SLOT = 40, SLOTS = 4, VOLUME_STEP = 10;
-    private static final float X = 290, Y = 150, TW = 206, TH = 164, GAP = 21, VGAP = 16;
+    private static final float X = 290, Y = 150, TW = 206, TH = 210, GAP = 21, VGAP = 18,
+                               BOTTOM = Y + 4 * TH + 3 * VGAP;
+
+    private static final float SLOTS_Y = 216, CLOSE_H = 130, SLOT_H = (BOTTOM - CLOSE_H - 2 * VGAP - SLOTS_Y) / 2;
 
     private final Game game;
     private final Bitmap[] pictures = new Bitmap[SLOTS + 1];
@@ -54,6 +57,13 @@ final class GamePanel extends CompanionPanel {
     GamePanel(Context c, Sink sink, Stats stats, Game game) {
         super(c, sink, stats, false);
         this.game = game;
+        float half = (BOTTOM - Y - VGAP) / 2;   // the pad's columns take the whole height
+        for (int id : new int[] { BACK, WHITE })
+            button(id).r.bottom = Y + half;
+        for (int id : new int[] { START, BLACK }) {
+            button(id).r.top = Y + half + VGAP;
+            button(id).r.bottom = BOTTOM;
+        }
         show(Page.TOOLS);
     }
 
@@ -101,8 +111,8 @@ final class GamePanel extends CompanionPanel {
                 long when = game.slotTime(i);
                 boolean save = p == Page.SAVE, full = when > 0;
                 pictures[i] = full ? game.slotPicture(i) : null;
-                Button b = new Button(SLOT + i, full ? Kind.HOLD : Kind.TAP, X + (i - 1) % 2 * 340, 210 + (i - 1) / 2 * 262,
-                                      X + (i - 1) % 2 * 340 + 320, 210 + (i - 1) / 2 * 262 + 246, null,
+                float l = X + (i - 1) % 2 * 340, t = SLOTS_Y + (i - 1) / 2 * (SLOT_H + VGAP);
+                Button b = new Button(SLOT + i, full ? Kind.HOLD : Kind.TAP, l, t, l + 320, t + SLOT_H, null,
                                       getContext().getString(R.string.PANEL_SLOT, i),
                                       full ? GameMenu.slotTime(getContext(), when, now) : s(R.string.MENU_STATE_EMPTY));
                 b.enabled = save || full;
@@ -123,7 +133,7 @@ final class GamePanel extends CompanionPanel {
     }
 
     private void close() {
-        Button b = tile(CLOSE, Kind.TAP, X, 740, 660, 112, Widgets.Icon.BACK, s(R.string.PANEL_CLOSE), null);
+        Button b = tile(CLOSE, Kind.TAP, X, BOTTOM - CLOSE_H, 660, CLOSE_H, Widgets.Icon.BACK, s(R.string.PANEL_CLOSE), null);
         buttons.add(b);
     }
 
@@ -221,8 +231,13 @@ final class GamePanel extends CompanionPanel {
     }
 
     @Override
-    protected float figuresY() {
-        return 930;
+    protected String speedText(String fps, int draws) {
+        return paused ? s(R.string.PANEL_PAUSED) : perf ? getContext().getString(R.string.PANEL_DRAWS, fps, draws) : fps;
+    }
+
+    @Override
+    protected String heatText(String heat, float temp) {
+        return perf && !Float.isNaN(temp) ? fmt("%.0f", temp) + " °C · " + heat : heat;
     }
 
     @Override
@@ -240,7 +255,6 @@ final class GamePanel extends CompanionPanel {
 
     @Override
     protected void drawFigures(Canvas c) {
-        super.drawFigures(c);
         if (page == Page.SAVE || page == Page.LOAD) {
             words(36, Theme.TEXT);
             text.setTextAlign(Paint.Align.CENTER);
@@ -248,12 +262,7 @@ final class GamePanel extends CompanionPanel {
         } else if (page == Page.SOUND) {
             words(72, Theme.TEXT);
             text.setTextAlign(Paint.Align.CENTER);
-            c.drawText(game.volume() + " %", W / 2, 268, text);
-        }
-        if (paused && !perf) {
-            words(34, Theme.TEXT_DIM);
-            text.setTextAlign(Paint.Align.CENTER);
-            c.drawText(s(R.string.PANEL_PAUSED), W / 2, 930, text);
+            c.drawText(game.volume() + " %", W / 2, 290, text);
         }
     }
 
@@ -261,7 +270,7 @@ final class GamePanel extends CompanionPanel {
     private void drawSlot(Canvas c, Button b) {
         drawPlate(c, b);
         Bitmap p = pictures[b.id - SLOT];
-        box.set(b.r.left + 10, b.r.top + 10, b.r.right - 10, b.r.top + 158);
+        box.set(b.r.left + 10, b.r.top + 10, b.r.right - 10, b.r.bottom - 92);
         if (p != null) {
             float w = Math.min(box.width(), box.height() * p.getWidth() / p.getHeight());
             box.set(box.centerX() - w / 2, box.top, box.centerX() + w / 2, box.bottom);
@@ -270,12 +279,12 @@ final class GamePanel extends CompanionPanel {
         float a = b.enabled ? 1 : 0.4f;
         words(32, Theme.alpha(Theme.TEXT, a));
         text.setTextAlign(Paint.Align.CENTER);
-        c.drawText(fit(b.label, b.r.width() - 20), b.r.centerX(), b.r.top + 196, text);
+        c.drawText(fit(b.label, b.r.width() - 20), b.r.centerX(), b.r.bottom - 52, text);
         words(26, Theme.alpha(Theme.TEXT_DIM, a));
         text.setTypeface(Theme.REGULAR);
         text.setTextAlign(Paint.Align.CENTER);
         boolean full = b.kind == Kind.HOLD;
         String sub = full && isHeld(b) ? s(page == Page.SAVE ? R.string.PANEL_HOLD_REPLACE : R.string.PANEL_HOLD_LOAD) : b.hint;
-        c.drawText(fit(sub, b.r.width() - 20), b.r.centerX(), b.r.top + 230, text);
+        c.drawText(fit(sub, b.r.width() - 20), b.r.centerX(), b.r.bottom - 18, text);
     }
 }

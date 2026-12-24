@@ -378,7 +378,7 @@ final class Widgets {
     // ---- Icons -----------------------------------------------------------------------------------------------------
 
     enum Icon {
-        PLAY, SLIDERS, DISC, INFO, FOLDER, KEY, COPY, SWAP, TRASH, ARROW, CHECK, BACK, RESET, PAD, SOUND, BUZZ,
+        PLAY, SLIDERS, GEAR, DISC, INFO, FOLDER, KEY, COPY, SWAP, TRASH, ARROW, CHECK, BACK, RESET, PAD, SOUND, BUZZ,
         // The library's search and sort pills, a favourite (XBA-206).
         SEARCH, SORT, STAR,
         // XBA-319: the library's Show pill (on the device, on the network).
@@ -422,6 +422,15 @@ final class Widgets {
                 float y = cy + i * h * 0.6f, kx = cx + (i == 0 ? h * 0.35f : -h * 0.3f);
                 c.drawLine(cx - h * 0.8f, y, cx + h * 0.8f, y, p);
                 c.drawCircle(kx, y, h * 0.2f, f);
+            }
+            break;
+        case GEAR:
+            c.drawCircle(cx, cy, h * 0.52f, p);
+            c.drawCircle(cx, cy, h * 0.18f, p);
+            for (int i = 0; i < 8; i++) {
+                double a = Math.PI / 4 * i;
+                float x = (float)Math.cos(a), y = (float)Math.sin(a);
+                c.drawLine(cx + x * h * 0.55f, cy + y * h * 0.55f, cx + x * h * 0.82f, cy + y * h * 0.82f, p);
             }
             break;
         case DISC:

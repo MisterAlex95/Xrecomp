@@ -523,12 +523,16 @@ abstract class PanelView extends View {
     protected void drawBattery(Canvas c, String bat) {
         if (bat.isEmpty())
             return;
-        Paint.Align was = text.getTextAlign(); // the panel goes on with its own texts
+        Paint.Align was = text.getTextAlign();   // the panel goes on with its own texts
+        float size = text.getTextSize();
+        android.graphics.Typeface face = text.getTypeface();
         text.setTypeface(Theme.REGULAR);
         text.setTextSize(Theme.T_SMALL);
         text.setTextAlign(Paint.Align.RIGHT);
         text.setColor(Theme.TEXT_DIM);
         c.drawText(bat, W - 48, 76, text);
         text.setTextAlign(was);
+        text.setTextSize(size);
+        text.setTypeface(face);
     }
 }
