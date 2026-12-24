@@ -66,7 +66,7 @@ public class GamePageTest {
     public void tearDown() {
         Toolchain.assetsOverride = null;
         Toolchain.nativeDirOverride = null;
-        RuntimeEnvironment.setQualifiers("en-w1920dp-h1080dp-land-mdpi");
+        TestSupport.device("en-w1920dp-h1080dp-land-mdpi");
     }
 
     private static void idle(long ms) {
@@ -280,6 +280,21 @@ public class GamePageTest {
         assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
     }
 
+    /** Android's own words for a date are in the language of the screen; each profile says what it does and costs. */
+    @Test
+    public void french() throws Exception {
+        game(false);
+        TestSupport.device("fr-w1920dp-h1080dp-land-mdpi");
+        LauncherActivity a = launch();
+        String ago = a.lastPlayedTextForTest(System.currentTimeMillis() - 3_600_000L);
+        assertTrue(ago, ago.startsWith("Il y a"));
+        a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
+        idle(300);
+        for (GameProfile p : GameProfile.values())
+            assertEquals(app.getString(p.brief), row(a, p.label).subtitle);
+        assertEquals(app.getString(R.string.PROFILE_NONE_SHORT), row(a, R.string.PROFILE_NONE).subtitle);
+    }
+
     /** Every option of before is in one tab of now, once. */
     @Test
     public void noOptionLost() throws Exception {
@@ -324,7 +339,7 @@ public class GamePageTest {
                              { "1x1", "fr-w480dp-h480dp-land-240dpi" }, { "phone", "fr-w411dp-h914dp-port-420dpi" } };
         for (String[] s : sizes) {
             GameStore.setLook(app, s[0].equals("5in") ? GameStore.Look.LIGHT : GameStore.Look.DARK);
-            RuntimeEnvironment.setQualifiers(s[1]);
+            TestSupport.device(s[1]);
             LauncherActivity a = launch();
             a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
             idle(500);
@@ -344,7 +359,7 @@ public class GamePageTest {
                 if (look == GameStore.Look.LIGHT && !s[0].equals("thor"))
                     continue;
                 GameStore.setLook(app, look);
-                RuntimeEnvironment.setQualifiers(s[1]);
+                TestSupport.device(s[1]);
                 LauncherActivity a = launch();
                 View root = a.getWindow().getDecorView();
                 String n = "page-" + s[0] + (look == GameStore.Look.LIGHT ? "-light" : "") + kind;

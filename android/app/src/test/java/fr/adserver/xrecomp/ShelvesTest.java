@@ -74,7 +74,7 @@ public class ShelvesTest {
     public void tearDown() {
         Toolchain.assetsOverride = null;
         Toolchain.nativeDirOverride = null;
-        RuntimeEnvironment.setQualifiers("en-w1920dp-h1080dp-land-mdpi");
+        TestSupport.device("en-w1920dp-h1080dp-land-mdpi");
     }
 
     private static void idle(long ms) {
@@ -314,7 +314,7 @@ public class ShelvesTest {
                 if (look == GameStore.Look.LIGHT && !s[0].equals("thor") && !s[0].equals("phone"))
                     continue;
                 GameStore.setLook(app, look);
-                RuntimeEnvironment.setQualifiers(s[1]);
+                TestSupport.device(s[1]);
                 LauncherActivity a = launch();
                 String n = s[0] + (look == GameStore.Look.LIGHT ? "-light" : "");
                 shot(a, n);

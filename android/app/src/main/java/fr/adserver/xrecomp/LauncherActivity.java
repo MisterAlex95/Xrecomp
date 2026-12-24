@@ -3127,6 +3127,10 @@ public class LauncherActivity extends Activity {
                          : DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS).toString();
     }
 
+    String lastPlayedTextForTest(long last) {
+        return lastPlayedText(last, System.currentTimeMillis());
+    }
+
     /** « 45 min », « 3 h 05 », « — » for none. */
     private String playTimeText(long ms) {
         long min = ms / 60_000;
@@ -9937,6 +9941,7 @@ public class LauncherActivity extends Activity {
                 if (con == Console.N64)
                     warmupSoon(key);
             });
+            r.setSubtitle(getString(p == null ? R.string.PROFILE_NONE_SHORT : p.brief));
             rows.add(r);
             onFocus(r, () -> profileFocused(p, key, con));
         }

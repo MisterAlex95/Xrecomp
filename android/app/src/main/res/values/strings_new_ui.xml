@@ -71,12 +71,16 @@
     <string name="PAGE_ALL_GAMES">every game</string>
     <string name="PAGE_SAVES_SUB">load them from the in-game menu</string>
     <string name="PROFILE_ECO">Battery saver</string>
+    <string name="PROFILE_ECO_SHORT">Original picture · Runs coolest</string>
     <string name="PROFILE_ECO_COST">The game\'s original picture. The device stays cooler and the battery lasts longer.</string>
     <string name="PROFILE_BALANCED">Balanced</string>
+    <string name="PROFILE_BALANCED_SHORT">Finer picture · Good to start with</string>
     <string name="PROFILE_BALANCED_COST">A finer picture for a moderate cost. Try this one first.</string>
     <string name="PROFILE_BEST">Best picture</string>
+    <string name="PROFILE_BEST_SHORT">Finest picture · May slow down</string>
     <string name="PROFILE_BEST_COST">The finest picture. Some games may slow down, and the battery drains faster.</string>
     <string name="PROFILE_NONE">As in Settings</string>
+    <string name="PROFILE_NONE_SHORT">Follows the settings of all games</string>
     <string name="PROFILE_NONE_TEXT">No profile: this game follows the settings of all games.</string>
     <string name="PROFILE_CHOSEN">Chosen</string>
     <string name="PROFILE_VALUE">%1$s: %2$s</string>

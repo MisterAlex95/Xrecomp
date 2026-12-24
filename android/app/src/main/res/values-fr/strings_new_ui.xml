@@ -71,12 +71,16 @@
     <string name="PAGE_ALL_GAMES">tous les jeux</string>
     <string name="PAGE_SAVES_SUB">elles se chargent depuis le menu en jeu</string>
     <string name="PROFILE_ECO">Économe</string>
+    <string name="PROFILE_ECO_SHORT">Image d\'origine · Chauffe le moins</string>
     <string name="PROFILE_ECO_COST">L\'image d\'origine du jeu. L\'appareil chauffe moins et la batterie dure plus longtemps.</string>
     <string name="PROFILE_BALANCED">Équilibré</string>
+    <string name="PROFILE_BALANCED_SHORT">Image plus fine · À essayer d\'abord</string>
     <string name="PROFILE_BALANCED_COST">Une image plus fine pour un coût modéré. À essayer en premier.</string>
     <string name="PROFILE_BEST">Beau</string>
+    <string name="PROFILE_BEST_SHORT">Image la plus fine · Peut ralentir</string>
     <string name="PROFILE_BEST_COST">L\'image la plus fine. Certains jeux peuvent ralentir et la batterie se vide plus vite.</string>
     <string name="PROFILE_NONE">Comme les Réglages</string>
+    <string name="PROFILE_NONE_SHORT">Suit les réglages de tous les jeux</string>
     <string name="PROFILE_NONE_TEXT">Pas de profil : ce jeu suit les réglages de tous les jeux.</string>
     <string name="PROFILE_CHOSEN">Choisi</string>
     <string name="PROFILE_VALUE">%1$s : %2$s</string>

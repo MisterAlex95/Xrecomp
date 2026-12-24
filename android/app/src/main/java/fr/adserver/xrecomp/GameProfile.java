@@ -10,17 +10,19 @@ import java.util.List;
  * game only, and the screen names it (replaced()). Ignored with the new interface off.
  */
 enum GameProfile {
-    ECO(R.string.PROFILE_ECO, R.string.PROFILE_ECO_COST),
-    BALANCED(R.string.PROFILE_BALANCED, R.string.PROFILE_BALANCED_COST),
-    BEST(R.string.PROFILE_BEST, R.string.PROFILE_BEST_COST);
+    ECO(R.string.PROFILE_ECO, R.string.PROFILE_ECO_SHORT, R.string.PROFILE_ECO_COST),
+    BALANCED(R.string.PROFILE_BALANCED, R.string.PROFILE_BALANCED_SHORT, R.string.PROFILE_BALANCED_COST),
+    BEST(R.string.PROFILE_BEST, R.string.PROFILE_BEST_SHORT, R.string.PROFILE_BEST_COST);
 
     /** The launcher's own: never exported (GameSettings.runEnv exports known keys only). */
     static final String KEY = "XRECOMP_PROFILE";
 
-    final int label, cost;
+    /** Its name, what it does and costs in a few words (its row), then in full (beside the list). */
+    final int label, brief, cost;
 
-    GameProfile(int label, int cost) {
+    GameProfile(int label, int brief, int cost) {
         this.label = label;
+        this.brief = brief;
         this.cost = cost;
     }
 

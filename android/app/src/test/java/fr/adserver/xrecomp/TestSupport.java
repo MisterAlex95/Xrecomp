@@ -24,6 +24,15 @@ import java.util.zip.ZipOutputStream;
 final class TestSupport {
     private TestSupport() {}
 
+    /**
+     * A device of this size and language. Robolectric's qualifiers change the resources only; on a device the default
+     * locale, which Android's own dates (« 1 hour ago ») follow, changes with them.
+     */
+    static void device(String qualifiers) {
+        java.util.Locale.setDefault(qualifiers.startsWith("fr") ? java.util.Locale.FRANCE : java.util.Locale.US);
+        org.robolectric.RuntimeEnvironment.setQualifiers(qualifiers);
+    }
+
     static void write(File f, String text) throws IOException {
         write(f, text.getBytes(StandardCharsets.UTF_8));
     }
