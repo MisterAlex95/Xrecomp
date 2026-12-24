@@ -217,6 +217,17 @@ static void argb_to_rgba(uint32_t c, uint8_t *o)
     o[3] = (uint8_t)(c >> 24);
 }
 
+/* n texels, a whole register at a time where the compiler can. */
+static void argb_to_rgba_n(const uint32_t *__restrict c, uint8_t *__restrict o, uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        uint32_t v = (c[i] & 0xFF00FF00u) | ((c[i] >> 16) & 0xFFu) | ((c[i] & 0xFFu) << 16);
+        memcpy(o + (size_t)i * 4, &v, 4);   /* little-endian, as every host */
+    }
+}
+
 static void unpack4(uint32_t argb, float o[4])
 {
     o[0] = (float)((argb >> 16) & 0xFF) / 255.0f;
@@ -2301,7 +2312,7 @@ static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
  * level `level`. */
 static int tex_upload_image(GLenum target, GLint level, const Nv2aTexture *t)
 {
-    uint32_t bb = d3d8_format_dxt_block_bytes(t->color), n, i;
+    uint32_t bb = d3d8_format_dxt_block_bytes(t->color), n;
     uint32_t *argb;
     uint8_t *buf;
 
@@ -2325,8 +2336,7 @@ static int tex_upload_image(GLenum target, GLint level, const Nv2aTexture *t)
         free(buf);
         return 0;
     }
-    for (i = 0; i < n; i++)
-        argb_to_rgba(argb[i], buf + (size_t)i * 4);
+    argb_to_rgba_n(argb, buf, n);
     glTexImage2D(target, level, GL_RGBA8, (GLsizei)t->width, (GLsizei)t->height, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, buf);
     s_st.upload_kb += n >> 8;
@@ -2362,7 +2372,7 @@ static uint32_t tex_upload_levels(GLenum target, const Nv2aTexture *face)
  * uploaded with glTexImage3D. Returns the levels uploaded, 0 on failure. */
 static uint32_t tex_upload_volume(const Nv2aTexture *t)
 {
-    uint32_t n = s_mips && t->levels > 1 ? t->levels : 1, lv, i;
+    uint32_t n = s_mips && t->levels > 1 ? t->levels : 1, lv;
     Nv2aTexture one;
 
     for (lv = 0; lv < n; lv++) {
@@ -2380,8 +2390,7 @@ static uint32_t tex_upload_volume(const Nv2aTexture *t)
             free(buf);
             break;
         }
-        for (i = 0; i < texels; i++)
-            argb_to_rgba(argb[i], buf + (size_t)i * 4);
+        argb_to_rgba_n(argb, buf, texels);
         glTexImage3D(GL_TEXTURE_3D, (GLint)lv, GL_RGBA8, (GLsizei)one.width,
                      (GLsizei)one.height, (GLsizei)one.depth, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf);
         s_st.upload_kb += texels >> 8;
