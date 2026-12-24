@@ -299,6 +299,7 @@ draws.
 | `RECOMP_PB_SCAN` | read-only survey of the pushbuffer; ranks what is not implemented |
 | `RECOMP_PB_EXEC` | execute it |
 | `RECOMP_PB_WALK=dma` | walk the pushbuffer like the DMA engine (JUMPs, wraps, GET per command, the `0x0310` latch) instead of scanning each submitted segment; see [The DMA Walk Is Opt-In](#the-dma-walk-is-opt-in) |
+| `RECOMP_PB_RUNS=0` | send every word through the dispatcher; see [Data Words by Runs](#data-words-by-runs) |
 | `RECOMP_PB_EXEC_VERBOSE` | per-batch trace |
 | `RECOMP_FFP_TRACE` | composite matrix and sample vertices of the first fixed-function batches |
 | `RECOMP_TEX_BILINEAR` | the CPU rasteriser blends the four nearest texels of every textured pixel instead of taking the nearest one, whatever `SET_TEXTURE_FILTER` asked for. All three sampling paths: pixel-position batches, the perspective path and the register-combiner stages. Off by default: nearest texel. No mip levels, so a minified texture is not blurred by level. A GPU back end has its own filtering and is not affected |
@@ -306,6 +307,14 @@ draws.
 | `RECOMP_FFP_INLINE` | `1` (default) inline fixed-function batches go through the composite matrix; `0` the old screen-space guess; `2` transform only the inline batches the guess would skip. A/B switch for one release |
 | `RECOMP_FFP_FLIP_NORMALS` | light the side of a fixed-function mesh that faces the viewer, even when the title left two-sided lighting off. Not hardware behaviour: a compatibility option for a game project to turn on, off by default |
 | `RECOMP_STRIP_ALT_WINDING` | emit every odd triangle of a triangle strip with its first two vertices swapped, so all of a strip's triangles wind the same way, as a strip does on hardware. Off by default: the executor emits `(i, i+1, i+2)` for every `i`. A back end that culls, or lights two-sided, from the winding drops or back-lights every second strip triangle without it |
+
+## Data Words by Runs
+
+Most of a frame's words are data: index lists (`0x1800`, `0x1808`), vertices written into the stream (`0x1818`) and
+vertex program constants (`0x0B80`-`0x0BFC`). None has an effect beyond its place in a buffer and the register file, so
+both walks hand such a run to `nv2a_pb_exec_run` in one call instead of one dispatcher call a word. The run stops at
+PUT, at the end of RAM or at the header's count; any other method, a trace, or `RECOMP_PB_RUNS=0` goes word by word.
+`tests/nv2a_pb_run` compares the executor's whole state after random streams both ways, in both walks.
 
 ## The DMA Walk Is Opt-In
 

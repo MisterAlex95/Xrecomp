@@ -12,7 +12,7 @@ F="-O3 -g -w -fno-pie -DNV2A_GL_FORCE_ES=1"
 sed "s#../../../src/#$SRC/src/#" "$HERE/bench.c" > "$O/bench.c"
 pids=()
 for f in gpu/nv2a_gl_context gpu/nv2a_gl_scale gpu/nv2a_gl_shader gpu/nv2a_gl_vsh platform/host_shader_progress platform/host_measure \
-         kernel/nv2a_pb_exec kernel/guest_clock kernel/nv2a_coverage kernel/recomp_status kernel/recomp_discovery \
+         kernel/nv2a_pb_exec kernel/nv2a_pb_scan kernel/guest_clock kernel/nv2a_coverage kernel/recomp_status kernel/recomp_discovery \
          platform/host_cpus kernel/nv2a_vsh_interp kernel/nv2a_combiner kernel/nv2a_flip_hold; do
     clang $F $I -c "$SRC/src/$f.c" -o "$O/$(basename $f).o" & pids+=($!)
 done
