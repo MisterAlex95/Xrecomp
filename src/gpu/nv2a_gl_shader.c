@@ -83,15 +83,20 @@ void nv2a_gl_shader_key(const Nv2aPixelState *ps, const Nv2aRenderState *rs,
 
 uint64_t nv2a_gl_shader_key_hash(const Nv2aGlShaderKey *key)
 {
+    /* Once a draw: eight bytes at a time (the key is 32-bit words, and lives
+     * in memory only, so the value may differ between versions). */
     const unsigned char *p = (const unsigned char *)key;
-    uint64_t h = 1469598103934665603ull;
+    uint64_t h = 1469598103934665603ull, w;
     size_t i;
 
-    for (i = 0; i < sizeof *key; i++) {
-        h ^= p[i];
-        h *= 1099511628211ull;
+    for (i = 0; i + 8 <= sizeof *key; i += 8) {
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0xFF51AFD7ED558CCDull;
+        h ^= h >> 32;
     }
-    return h;
+    for (; i < sizeof *key; i++)
+        h = (h ^ p[i]) * 1099511628211ull;
+    return h ^ (h >> 32);
 }
 
 const char *nv2a_gl_glsl_header(int gles)

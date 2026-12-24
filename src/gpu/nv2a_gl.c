@@ -5076,6 +5076,16 @@ static int c_held(const GlProg *p, uint32_t i, const float *v)
     return (p->cvalid[i >> 5] >> (i & 31) & 1u) && memcmp(p->cshadow[i], v, 16) == 0;
 }
 
+/* Is one of these eight stamps later than `synced`? (No branch per stamp.) */
+static int stamps_after(const uint64_t *s, uint64_t synced)
+{
+    int i, any = 0;
+
+    for (i = 0; i < 8; i++)
+        any |= s[i] > synced;
+    return any;
+}
+
 static void sync_constants(GlProg *p, const Nv2aProgramBatch *pb)
 {
     uint32_t i, k, lo = 192, hi = 0;
@@ -5087,12 +5097,18 @@ static void sync_constants(GlProg *p, const Nv2aProgramBatch *pb)
     if (!p->cshadow)
         p->cshadow = (float (*)[4])malloc(192 * sizeof *p->cshadow);
     sh = p->cshadow != NULL;            /* recorded even with the shadow off */
-    for (i = 0; i < 192; i++)
-        if (pb->const_stamp[i] > p->const_synced) {
-            if (lo == 192)
-                lo = i;
-            hi = i;
-        }
+    /* The first and the last constant written since: from each end, eight at
+     * a time over the ones that were not. */
+    for (i = 0; i < 192 && !stamps_after(pb->const_stamp + i, p->const_synced); i += 8)
+        ;
+    for (; i < 192 && lo == 192; i++)
+        if (pb->const_stamp[i] > p->const_synced)
+            lo = i;
+    for (i = 192; i > lo && !stamps_after(pb->const_stamp + i - 8, p->const_synced); i -= 8)
+        ;
+    for (; i > lo && !hi; i--)
+        if (pb->const_stamp[i - 1] > p->const_synced)
+            hi = i - 1;
     for (i = lo; i <= hi && i < 192;) {
         uint32_t j = i + 1, a = i, b;
         if (p->cloc[i] < 0) {
@@ -5486,14 +5502,12 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
 
 static GlVao *vao_get(const GlVaoKey *k)
 {
-    uint64_t h = hash_str(0xCBF29CE484222325ull, "");
-    const uint8_t *kb = (const uint8_t *)k;
+    uint64_t h = hash4_bytes((const uint8_t *)k, sizeof *k);
     uint32_t i, a, slot;
     GlVao *e = NULL;
     static const GLenum gl_type[4] = { GL_FLOAT, GL_UNSIGNED_BYTE, GL_SHORT, GL_INT };
 
-    for (i = 0; i < sizeof *k; i++)
-        h = (h ^ kb[i]) * 0x100000001B3ull;
+    h ^= h >> 32;
     if (!s_vao_cache
         && !(s_vao_cache = (GlVao *)calloc(NV_GL_MAX_VAO, sizeof *s_vao_cache)))
         return NULL;
