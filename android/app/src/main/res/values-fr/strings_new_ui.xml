@@ -215,4 +215,18 @@
     <string name="SURFACE_NO_STICK">Ce jeu n\'a pas de stick pour regarder autour</string>
     <string name="SURFACE_SPEED">Vitesse du doigt</string>
     <string name="SURFACE_CHOOSE">Touchez un bouton du bas pour le changer</string>
+    <string name="PANEL_SOUVENIRS">Souvenirs</string>
+    <string name="PANEL_SOUVENIRS_DETAIL">Des photos de votre partie, prises pendant le jeu</string>
+    <string name="SOUVENIRS_NONE">Pas encore de photo</string>
+    <string name="SOUVENIRS_HOW">Une toutes les cinq minutes quand ce panneau est affiché.</string>
+    <string name="SOUVENIRS_STOPPED">La prise de photos est arrêtée.</string>
+    <string name="SOUVENIRS_HERE">40 au plus par jeu, sur cet appareil seulement.</string>
+    <string name="SOUVENIRS_ON">Photos : oui</string>
+    <string name="SOUVENIRS_OFF">Photos : non</string>
+    <string name="SOUVENIRS_CLEAR">Tout effacer</string>
+    <string name="SOUVENIRS_DELETE">Effacer</string>
+    <plurals name="SOUVENIRS_SURE">
+        <item quantity="one">Effacer %d photo ?</item>
+        <item quantity="other">Effacer %d photos ?</item>
+    </plurals>
 </resources>

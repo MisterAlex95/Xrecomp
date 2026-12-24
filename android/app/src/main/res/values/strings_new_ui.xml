@@ -214,4 +214,18 @@
     <string name="SURFACE_NO_STICK">This game has no stick to look around</string>
     <string name="SURFACE_SPEED">Speed of the finger</string>
     <string name="SURFACE_CHOOSE">Touch a button below to change it</string>
+    <string name="PANEL_SOUVENIRS">Souvenirs</string>
+    <string name="PANEL_SOUVENIRS_DETAIL">Pictures of your game, taken while you play</string>
+    <string name="SOUVENIRS_NONE">No picture yet</string>
+    <string name="SOUVENIRS_HOW">One every five minutes while this panel is up.</string>
+    <string name="SOUVENIRS_STOPPED">Taking pictures is off.</string>
+    <string name="SOUVENIRS_HERE">At most 40 a game, on this device only.</string>
+    <string name="SOUVENIRS_ON">Pictures: on</string>
+    <string name="SOUVENIRS_OFF">Pictures: off</string>
+    <string name="SOUVENIRS_CLEAR">Delete all</string>
+    <string name="SOUVENIRS_DELETE">Delete</string>
+    <plurals name="SOUVENIRS_SURE">
+        <item quantity="one">Delete %d picture?</item>
+        <item quantity="other">Delete %d pictures?</item>
+    </plurals>
 </resources>
