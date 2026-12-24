@@ -50,6 +50,8 @@ public class ShellActivity extends SDLActivity {
     /** A console game without a valid pack: its interpreter runs it (SlowNote says so when far below speed). */
     private boolean unprepared;
     /** « shell: fps N » every 10 s while started, panel or not (Device check: fps with the panel on and off). */
+    /** Over the game, what the bottom screen's Detached parts hides; null until then. */
+    private CoverView coverView;
     private final android.os.Handler fpsLog = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable fpsTick = new Runnable() {
         @Override
@@ -1258,6 +1260,35 @@ public class ShellActivity extends SDLActivity {
         @Override
         public long playedMs() {
             return menu.sessionMs();
+        }
+
+        @Override
+        public String key() {
+            return menu.titleId();
+        }
+
+        @Override
+        public float shape() {
+            android.view.SurfaceView s = mSurface;
+            android.graphics.Rect f = s == null ? new android.graphics.Rect() : s.getHolder().getSurfaceFrame();
+            return f.isEmpty() ? 0 : f.width() / (float)f.height();
+        }
+
+        @Override
+        public void cover(java.util.List<CoverView.Cover> covers) {
+            android.view.ViewParent p = mSurface == null ? null : mSurface.getParent();
+            if (!(p instanceof android.view.ViewGroup) || covers.isEmpty()) {
+                if (coverView != null && coverView.getParent() != null)
+                    ((android.view.ViewGroup)coverView.getParent()).removeView(coverView);
+                return;
+            }
+            if (coverView == null)
+                coverView = new CoverView(ShellActivity.this);
+            if (coverView.getParent() == null) {
+                android.view.ViewGroup g = (android.view.ViewGroup)p;
+                g.addView(coverView, g.indexOfChild(mSurface) + 1, new android.view.ViewGroup.LayoutParams(-1, -1));
+            }
+            coverView.show(covers);
         }
 
         @Override

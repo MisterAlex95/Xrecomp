@@ -196,4 +196,16 @@
     <string name="PANEL_FILTERS">Filters</string>
     <string name="PANEL_FILTERS_DETAIL">The picture\'s style, seen before it is chosen</string>
     <string name="FILTER_NONE">Normal</string>
+    <string name="PANEL_PARTS">Detached parts</string>
+    <string name="PANEL_PARTS_DETAIL">A part of the picture, large and live</string>
+    <string name="PARTS_DETACH">Detach</string>
+    <string name="PARTS_CIRCLE">Circle a part of the picture</string>
+    <string name="PARTS_LIVE">It shows here, large and live.</string>
+    <string name="PARTS_CHANGE">Change</string>
+    <string name="PARTS_REMOVE">Remove</string>
+    <string name="PARTS_ABOVE">In the picture above</string>
+    <string name="PARTS_SEEN">Shown</string>
+    <string name="PARTS_BLURRED">Blurred</string>
+    <string name="PARTS_COVERED">Covered</string>
+    <string name="PARTS_TOUCH">Touch it to hide it above, drag it to move it.</string>
 </resources>

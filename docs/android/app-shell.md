@@ -3703,6 +3703,7 @@ next (`Gallery`).
 | Disc (`DiscPanel`) | The game's picture on a disc that turns (20 drawings a second), the time played, the ring for the present hour; a touch pauses the game and opens its menu above, another goes on | The disc stands still |
 | Controller (`PadPanel`, `PadWatch`) | The pad, what is pressed lights up; drawn on a change only, 30 times a second at most. The buttons are the pad's own, read as the events pass, never taken | 10 a second |
 | Filters (`FiltersPanel`, `FilterPictures`) | The middle of the game's last frame through each picture filter, four at a time (a swipe shows the others); a touch puts one on at once, for this game, like the menu's row. A still picture, made on a worker, again every 20 s. Only the filters the game can be drawn with: an Xbox game has no LCD grid | One picture when it opens |
+| Detached parts (`PartsPanel`, `PanelZones`) | A part of the game's picture, circled with a finger on a copy of it, large and live. Kept per game and per shape of the picture's surface (`files/settings/zones_<TITLEID>`), as fractions, so any resolution will do | `PixelCopy` of that part only, at most 480 000 pixels, 30 a second (15 in the simple one); none before a part is chosen or while the game is paused |
 
 ### The setting « Bottom screen »
 

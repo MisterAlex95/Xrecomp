@@ -494,6 +494,18 @@ public class SecondScreenTest {
             return NAMES[0];
         }
 
+        String key = "58520001";
+
+        @Override
+        public String key() {
+            return key;
+        }
+
+        @Override
+        public float shape() {
+            return frame.getWidth() / (float)frame.getHeight();
+        }
+
         @Override
         public int hue() {
             return 210;
@@ -502,6 +514,13 @@ public class SecondScreenTest {
         @Override
         public long playedMs() {
             return 48 * 60_000;
+        }
+
+        List<CoverView.Cover> covers = new ArrayList<>();
+
+        @Override
+        public void cover(List<CoverView.Cover> l) {
+            covers = l;
         }
 
         Bitmap frame = GamePageTest.scene(1920, 1080, 250);
