@@ -26,4 +26,5 @@
     <string name="CTL_TOUCH_RESET_DETAIL_XBOX_ONLY">Supprime toutes les dispositions enregistrées de la manette tactile, pour tous les jeux : la disposition habituelle revient.</string>
     <string name="OPT_VK_DRIVER_DETAIL_XBOX_ONLY">Le pilote qu\'utilisent les jeux quand Rendu, juste au-dessus, est sur Vulkan (sans effet avec les autres) : celui de l\'appareil, ou un pilote Mesa Turnip que vous téléchargez ou importez. Un autre pilote peut être plus rapide, plus lent, ou afficher des défauts. Un jeu peut avoir le sien dans ses Options. Si le pilote choisi ne fonctionne pas, le jeu reprend celui de l\'appareil, puis OpenGL ES.</string>
     <string name="VKD_LAST_UNSUPPORTED_XBOX_ONLY">Non compatible avec le rendu Vulkan : à son dernier démarrage, ce pilote s\'est chargé, mais il ne peut pas dessiner les jeux. Le pilote du système a été utilisé.</string>
+    <string name="SETUP_FOUND_PREPARE_XBOX_ONLY">Chaque jeu est d\'abord préparé : traduit pour cet appareil, une fois, appareil branché. Vous le lancez depuis chaque jeu.</string>
 </resources>

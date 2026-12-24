@@ -327,6 +327,7 @@
     <string name="KV_PREPARE_HEAT">Le plus chaud pendant ce temps</string>
     <string name="PREPARE_HOT_FOR">%1$s (%2$s au niveau sévère ou plus)</string>
     <string name="VAL_NEVER">Jamais</string>
+    <string name="VAL_JUST_NOW">À l\'instant</string>
     <string name="VAL_NONE">—</string>
     <string name="PLAYTIME_MIN">%1$d min</string>
     <string name="PLAYTIME_H">%1$d h %2$s</string>

@@ -6,6 +6,8 @@
         <item name="android:windowBackground">@color/launcher_bg</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>
         <item name="android:colorAccent">#FF4FE38C</item>
+        <!-- Every focus is drawn by its view: no grey square of Android's over a scrolling page that holds the focus. -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
     </style>
     <color name="launcher_bg">#FF060807</color>
 </resources>

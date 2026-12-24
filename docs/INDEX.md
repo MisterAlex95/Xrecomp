@@ -1,13 +1,15 @@
 # Documentation Index
 
-Every document in the toolkit, in one place. The README's
-[Documentation](../README.md#documentation) section lists where to start; this
+Every document in the toolkit, in one place.
+[Development](DEVELOPMENT.md) says where to start; this
 page lists everything, and then the same pages again by the problem in front of
 you — because a title under bring-up rarely announces which subsystem it is
 stuck in.
 
 ## Start Here
 
+- [Development](DEVELOPMENT.md) — How XRecomp works, the repository map, how to build and test, where to help
+- [Demo title](../tools/demo_title/README.md) — Our own small Xbox program, to try the app without a game
 - [Getting Started](GETTING_STARTED.md) — End-to-end walkthrough from XBE to a running title
 - [Decompilation Guide](DECOMP.md) — Using the toolkit as a function splitter instead: one byte-exact `.s` per function, with signatures and the call graph
 - [Runtime Implementation Guide](runtime/README.md) — The four pillars every title needs: memory layout, kernel, graphics, input

@@ -575,6 +575,7 @@ final class LibraryScreen {
     static ScrollView scroll(Context c) {
         ScrollView scroll = new ScrollView(c);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFocusable(false);   // the focus goes to a card or a pill
         scroll.setClipToPadding(false);
         scroll.setClipChildren(false);
         scroll.setPadding(0, Theme.S1, 0, Theme.S3);

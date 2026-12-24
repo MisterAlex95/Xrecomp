@@ -318,9 +318,12 @@ final class Widgets {
             coverTop = !Theme.portrait ? null   // the tabs are over the picture there
                        : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 2.6f, new int[] { Theme.alpha(ground, 0.9f), Theme.alpha(ground, 0.75f), none },
                                             new float[] { 0, 0.6f, 1 }, Shader.TileMode.CLAMP);
-            coverFoot = new LinearGradient(0, coverR.height() * (Theme.portrait ? 0.35f : 0.5f), 0, coverR.bottom, none,
-                                           Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h),
-                                           Shader.TileMode.CLAMP);
+            int foot = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h);
+            coverFoot = Theme.portrait   // the title and the quiet lines under it are over the picture there
+                        ? new LinearGradient(0, coverR.height() * 0.25f, 0, coverR.bottom,
+                                             new int[] { none, Theme.alpha(foot, 0.8f), foot }, new float[] { 0, 0.42f, 1 },
+                                             Shader.TileMode.CLAMP)
+                        : new LinearGradient(0, coverR.height() * 0.5f, 0, coverR.bottom, none, foot, Shader.TileMode.CLAMP);
             shaderW = (int)w;
             shaderH = (int)h;
         }
@@ -1295,6 +1298,16 @@ final class Widgets {
         PillRow(Context c) {
             super(c);
             setOrientation(HORIZONTAL);
+            setClipChildren(false);
+        }
+
+        /** A focused pill grows (FOCUS_SCALE) past the row's edges: neither the row nor what holds it cuts it. */
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            for (android.view.ViewParent p = getParent();
+                 p instanceof ViewGroup && !(p instanceof Stage) && !(p instanceof android.widget.ScrollView); p = p.getParent())
+                ((ViewGroup)p).setClipChildren(false);
         }
 
         @Override

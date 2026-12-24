@@ -152,6 +152,12 @@ public class XboxOnlyTest {
     }
 
     @Test
+    public void firstStartNamesNoOtherConsole() {
+        String s = app.getString(XboxOnly.text(R.string.SETUP_FOUND_PREPARE));
+        assertFalse(s, s.contains("Xbox 360"));
+    }
+
+    @Test
     public void sortSkipsTheConsole() {
         LibraryView.Sort s = LibraryView.Sort.NAME;
         List<LibraryView.Sort> seen = new ArrayList<>();

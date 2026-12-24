@@ -26,4 +26,5 @@
     <string name="CTL_TOUCH_RESET_DETAIL_XBOX_ONLY">Removes every saved on-screen pad layout, for every game: the usual layout comes back.</string>
     <string name="OPT_VK_DRIVER_DETAIL_XBOX_ONLY">The driver games use when Renderer, just above, is Vulkan (it does nothing with the others): the device\'s own, or a Mesa Turnip driver you download or import. Another driver can be faster, slower, or show faults. A game can have its own in its Options. If the chosen driver does not work, the game falls back to the device\'s driver, then to OpenGL ES.</string>
     <string name="VKD_LAST_UNSUPPORTED_XBOX_ONLY">Not compatible with the Vulkan renderer: at its last start this driver loaded, but games cannot be drawn with it. The system driver was used.</string>
+    <string name="SETUP_FOUND_PREPARE_XBOX_ONLY">Each game is prepared first: translated for this device, once, plugged in. You start it from each game.</string>
 </resources>
