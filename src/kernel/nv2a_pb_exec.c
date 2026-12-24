@@ -1490,6 +1490,24 @@ int nv2a_backend_texture_level(const Nv2aTexture *tex, uint32_t level, Nv2aTextu
     return 1;
 }
 
+/* A row's texels brought together: n texels of `bytes` each, from the swizzled image at p, at x offsets of mask mx. */
+static void unswizzle_row(uint8_t *NV_RESTRICT row, const uint8_t *NV_RESTRICT p, uint32_t n, uint32_t mx,
+                          uint32_t at, uint32_t bytes)
+{
+    uint32_t x, ox = 0;
+
+    if (bytes == 1)
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            row[x] = p[ox | at];
+    else if (bytes == 2)
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            memcpy(row + (size_t)x * 2, p + (size_t)(ox | at) * 2, 2);
+    else
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            memcpy(row + (size_t)x * 4, p + (size_t)(ox | at) * 4, 4);
+}
+
+/* argb_out may be memory the GPU reads (nv2a_vk_tex.c), slow to read back on a phone: only written here. */
 int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
 {
     Texture saved = s_gpu.texs[0];
@@ -1513,30 +1531,28 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
     if (tex->depth > 1) {
         /* A volume: one 3D Morton order (xemu swizzle.c: x, y, z bits in
          * turn), swizzled formats only. */
-        const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
-        uint32_t z, fmt = linear_twin(tex->color);
-        ok = d3d8_format_is_swizzled(tex->color) && !d3d8_format_dxt_block_bytes(tex->color);
-        for (z = 0; z < tex->depth && ok; z++)
-            for (y = 0; y < tex->height && ok; y++)
-                for (x = 0; x < tex->width; x++)
-                    if (!decode_texel(&s_gpu.texs[0], fmt, mem + tex->offset,
-                                      xbox_swizzle_offset_3d(x, y, z, tex->width, tex->height,
-                                                             tex->depth),
-                                      &argb_out[((size_t)z * tex->height + y) * tex->width + x])) {
-                        ok = 0;
-                        break;
-                    }
+        const uint8_t *p = (const uint8_t *)xbox_GetMemoryOffset() + tex->offset;
+        const Nv2aTexFormat *f = nv2a_tex_format(tex->color);
+        uint32_t z, fmt = linear_twin(tex->color), mx, my, mz, oy, oz = 0, *out = argb_out;
+        uint8_t *row = (uint8_t *)malloc((size_t)tex->width * 4u);
+        ok = row && f && d3d8_format_is_swizzled(tex->color) && !d3d8_format_dxt_block_bytes(tex->color);
+        xbox_swizzle_masks_3d(tex->width, tex->height, tex->depth, &mx, &my, &mz);
+        for (z = 0; z < tex->depth && ok; z++, oz = swizzle_step(oz, mz))
+            for (y = 0, oy = 0; y < tex->height && ok; y++, oy = swizzle_step(oy, my), out += tex->width) {
+                unswizzle_row(row, p, tex->width, mx, oy | oz, f->bytes);
+                ok = decode_row(&s_gpu.texs[0], fmt, row, tex->width, out);
+            }
+        free(row);
         s_gpu.texs[0] = saved;
         return ok;
     }
     if (!d3d8_format_dxt_block_bytes(tex->color)) {
         /* What sample_texture(x, y) reads for every texel inside the image
          * (the clamp and the border test change nothing there), without
-         * its per-texel cost: the Morton offsets are walked with the
-         * masked increment (off = (off - mask) & mask, as
-         * xbox_unswizzle_rect) instead of rebuilding the masks and
-         * depositing both coordinates bit by bit for every texel, and the
-         * common 32-bit formats skip the format switch. A 512x512 swizzled
+         * its per-texel cost: swizzled texels are moved two by two in
+         * 4x4 squares (xbox_unswizzle_rows4) instead of rebuilding the
+         * masks and depositing both coordinates bit by bit for every texel,
+         * and the common 32-bit formats skip the format switch. A 512x512 swizzled
          * A8R8G8B8 level was 15-25 ms on arm64 through the sampler; the
          * GL back end decodes every upload here. */
         const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
@@ -1546,36 +1562,29 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
 
         if (d3d8_format_is_swizzled(fmt)) {
             const uint8_t *p = mem + tex->offset;
-            const uint32_t *p32 = (const uint32_t *)p;
-            uint32_t mx, my, oy = 0;
+            uint32_t bytes = nv2a_tex_format(fmt)->bytes, by4 = (uint32_t)xbox_swizzle_by4(w, h, bytes);
+            uint32_t mx, my, oy = 0, ox, r;
             fmt = linear_twin(fmt);
-            xbox_swizzle_masks(w, h, &mx, &my);
-            if (fmt != 0x12 && fmt != 0x1E) {
-                /* A row's texels brought together, then converted at once. */
-                uint32_t bytes = nv2a_tex_format(tex->color)->bytes;
-                uint8_t *row = (uint8_t *)malloc((size_t)w * 4u);
+            if (by4 && fmt == 0x12) {
+                xbox_unswizzle_rect(out, p, w, h, 4);
+            } else {
+                /* Four rows' texels brought together (one, in an image under 4 texels), then converted at once. */
+                uint32_t rows = by4 ? 4 : 1;
+                uint8_t *row = (uint8_t *)malloc((size_t)w * 4u * rows);
                 ok = row != NULL;
-                for (y = 0; y < h && ok; y++, oy = (oy - my) & my, out += w) {
-                    uint32_t ox = 0;
-                    if (bytes == 1)
-                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                            row[x] = p[ox | oy];
-                    else if (bytes == 2)
-                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                            ((uint16_t *)row)[x] = ((const uint16_t *)p)[ox | oy];
+                xbox_swizzle_masks(w, h, &mx, &my);
+                if (by4)
+                    my &= ~15u;
+                for (y = 0; y < h && ok; y += rows, oy = swizzle_step(oy, my)) {
+                    ox = 0;
+                    if (by4)
+                        xbox_unswizzle_rows4(row, (size_t)w * bytes, p, w, &ox, oy, mx, bytes);
                     else
-                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                            ((uint32_t *)row)[x] = p32[ox | oy];
-                    ok = decode_row(t, fmt, row, w, out);
+                        unswizzle_row(row, p, w, mx, oy, bytes);
+                    for (r = 0; r < rows && ok; r++, out += w)
+                        ok = decode_row(t, fmt, row + (size_t)r * w * bytes, w, out);
                 }
                 free(row);
-            } else {
-                uint32_t a = fmt == 0x1E ? 0xFF000000u : 0; /* X8R8G8B8 */
-                for (y = 0; y < h; y++, oy = (oy - my) & my, out += w) {
-                    uint32_t ox = 0;
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        out[x] = p32[ox | oy] | a;
-                }
             }
         } else {
             for (y = 0; y < h && ok; y++, out += w)

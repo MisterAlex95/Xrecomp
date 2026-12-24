@@ -1401,7 +1401,7 @@ static void rt_cpu_merge(GlRT *r)
     sh_tex_scratch(GL_TEXTURE_2D, dst);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)r->w);
     if (d.runs > NV_GL_CPU_MAX_RUNS || d.px == (x1 - x0) * (y1 - y0)) {
-        nv2a_rt_fill_box(&l, mem, buf, mask, &d);
+        nv2a_rt_fill_box(&l, mem, buf, &d);
         glTexSubImage2D(GL_TEXTURE_2D, 0, (GLint)x0, (GLint)y0, (GLsizei)(x1 - x0),
                         (GLsizei)(y1 - y0), GL_RGBA, GL_UNSIGNED_BYTE,
                         buf + ((size_t)y0 * r->w + x0) * 4);

@@ -42,6 +42,7 @@ typedef struct {
 } SamplerKey;
 static struct { SamplerKey k; VkSampler s; } s_samp[MAX_SAMPLERS];
 static int s_nsamp;
+static VkSampler s_none;                /* one of them: nv_vk_sampler_none's */
 
 static const uint8_t *guest(uint32_t va)
 {
@@ -349,6 +350,7 @@ VkSampler nv_vk_sampler(const Nv2aTexture *t, uint32_t shade, uint32_t levels, i
     if (s_nsamp == MAX_SAMPLERS) {
         while (s_nsamp)
             host_vk_sampler_free(s_samp[--s_nsamp].s);
+        s_none = VK_NULL_HANDLE;
     }
     memset(&ci, 0, sizeof ci);
     ci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -381,6 +383,15 @@ VkSampler nv_vk_sampler(const Nv2aTexture *t, uint32_t shade, uint32_t levels, i
     return s_samp[s_nsamp++].s;
 }
 
+VkSampler nv_vk_sampler_none(void)
+{
+    static const Nv2aTexture none;
+
+    if (!s_none)
+        s_none = nv_vk_sampler(&none, NV2A_SHADE_REPLACE, 1, -1);
+    return s_none;
+}
+
 VkImageView nv_vk_tex_white(void)
 {
     VkClearColorValue v = { { 1.0f, 1.0f, 1.0f, 1.0f } };
@@ -407,6 +418,7 @@ void nv_vk_tex_drop(void)
             entry_free(i);
     while (s_nsamp)
         host_vk_sampler_free(s_samp[--s_nsamp].s);
+    s_none = VK_NULL_HANDLE;
     host_vk_img_free(&s_white);
     memset(s_bound, 0, sizeof s_bound);
 }
