@@ -64,6 +64,9 @@ vk_test(nv2a-vk-rewritten TEST_SCENE=19)
 vk_test(nv2a-vk-programs TEST_SCENE=20)
 vk_test(nv2a-vk-fixed TEST_SCENE=21)
 vk_test(nv2a-vk-visible TEST_SCENE=22)
+# The comparison itself: white pictures from Vulkan, then from both, are refused in every scene.
+vk_test(nv2a-vk-blank-one TEST_SCENE=0-8,17-19,22 TEST_BLANK=1)
+vk_test(nv2a-vk-blank-both TEST_SCENE=0-8,17-19,22 TEST_BLANK=2)
 # OpenGL takes over: no Vulkan driver at the start, and a device lost between two frames.
 vk_test(nv2a-vk-none TEST_CASE=none VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json)
 vk_test(nv2a-vk-lost TEST_CASE=lost)
@@ -76,7 +79,7 @@ if(NOT APPLE AND NOT ANDROID)
     target_link_libraries(player_driver PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(nv2a-vk-backend-test player_driver)
     function(driver_test name id status)
-        set(dir ${CMAKE_CURRENT_BINARY_DIR}/vk_drivers/${id})
+        set(dir ${CMAKE_CURRENT_BINARY_DIR}/${name}/vk_drivers/${id})  # its own: they run at the same time
         file(WRITE ${dir}/vulkan.test.so "")
         vk_test(${name} TEST_SCENE=0-3 RECOMP_VK_DRIVER_DIR=${dir} TEST_DRIVER=${id} TEST_DRIVER_STATUS=${status}
                 LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/player_driver ${ARGN})

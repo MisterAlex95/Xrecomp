@@ -12,6 +12,7 @@
  * differ (FAR_PIXELS): OpenGL maps depth and rows to -1..1 and back where Vulkan maps to 0..1, so a corner can round to
  * the next 1/256 of a pixel, which moves the odd edge pixel or nearest texel. Anything wrong with a state or a shader
  * changes hundreds. TEST_EACH=1 keeps a picture a batch and says what each batch is, to find the one that differs;
+ * TEST_BLANK=1 or 2 makes Vulkan's pictures, or both sides', white before they are compared: every scene must then fail.
  * TEST_SCENE=9-12,17 runs those scenes; TEST_TIMES=n draws n times the batches.
  *
  * vk/host_vk_dev.c is included, not linked, to lose the device. The executor is linked for its texture decoder; the back
@@ -1043,7 +1044,7 @@ static void scene_shadow(void)
 
     for (z16 = 0; z16 < 2; z16++)
         for (f = 0; f < 8; f++) {
-            float zmax = z16 ? 65535.0f : 16777215.0f;
+            float zmax = z16 ? 65535.0f : 16777215.0f, half = z16 ? 32768.0f : 8388608.0f;
             memset(&s_rs, 0, sizeof s_rs);
             z.color_valid = 0;
             z.format = z16 ? 0x0118 : 0x0128;
@@ -1053,8 +1054,9 @@ static void scene_shadow(void)
             s_rs.depth_func = 0x201;
             memset(&p, 0, sizeof p);
             p.shade = NV2A_SHADE_MODULATE;
-            for (i = 0; i < 4; i++) {
-                rect(v, 10 + 25 * (float)i, 20, 30 + 25 * (float)i, 100, zmax * (0.2f + 0.2f * (float)i), 0, 0);
+            for (i = 0; i < 4; i++) {       /* nearer, nearer, the depth compared with, farther */
+                rect(v, 10 + 25 * (float)i, 20, 30 + 25 * (float)i, 100, i == 2 ? half : zmax * (0.2f + 0.2f * (float)i),
+                     0, 0);
                 send(&z, &p, v, 6, 0, 1, 0);
             }
             memset(&s_rs, 0, sizeof s_rs);
@@ -1067,7 +1069,7 @@ static void scene_shadow(void)
             p.shadow_func = f;
             rect(v, 0, 0, 160, 120, 0, 128, 128);
             for (i = 0; i < 6; i++)
-                v[i].tex[0][2] = zmax * 0.5f;
+                v[i].tex[0][2] = half;
             send(&s, &p, v, 6, 0, 1, 0);
             keep("a shadow map", &s);
         }
@@ -1529,17 +1531,19 @@ static void scene_visible(void)
     s_rs.zeta_va = 0;
 }
 
-static const struct { const char *name; void (*run)(void); } scenes[] = {
-    { "a picture made of clears", scene_picture }, { "surface formats", scene_formats },
-    { "swizzled surfaces", scene_swizzled }, { "guest CPU writes", scene_cpu_writes },
-    { "one address, several layouts", scene_layouts }, { "forty surfaces", scene_many },
-    { "anti-aliased frames", scene_antialiased }, { "depth surfaces", scene_depth },
-    { "save states", scene_state }, { "triangles", scene_triangles }, { "blending", scene_blend },
-    { "depth and stencil", scene_zeta }, { "textures", scene_textures }, { "mip levels", scene_mips },
-    { "combiners", scene_combiners }, { "stage modes", scene_modes }, { "points and lines", scene_points },
-    { "targets as textures", scene_targets }, { "shadow maps", scene_shadow },
-    { "textures rewritten", scene_changing }, { "vertex programs", scene_programs },
-    { "fixed function", scene_ffp }, { "visibility counts", scene_visible } };
+/* plain: how many of its pictures are of one colour, because that is what they show (a clear, a comparison that never or
+ * always passes). Any other number is a picture that was not drawn. */
+static const struct { const char *name; void (*run)(void); uint32_t plain; } scenes[] = {
+    { "a picture made of clears", scene_picture, 0 }, { "surface formats", scene_formats, 4 },
+    { "swizzled surfaces", scene_swizzled, 0 }, { "guest CPU writes", scene_cpu_writes, 1 },
+    { "one address, several layouts", scene_layouts, 0 }, { "forty surfaces", scene_many, 0 },
+    { "anti-aliased frames", scene_antialiased, 0 }, { "depth surfaces", scene_depth, 1 },
+    { "save states", scene_state, 0 }, { "triangles", scene_triangles, 0 }, { "blending", scene_blend, 0 },
+    { "depth and stencil", scene_zeta, 0 }, { "textures", scene_textures, 0 }, { "mip levels", scene_mips, 0 },
+    { "combiners", scene_combiners, 0 }, { "stage modes", scene_modes, 0 }, { "points and lines", scene_points, 0 },
+    { "targets as textures", scene_targets, 0 }, { "shadow maps", scene_shadow, 4 },
+    { "textures rewritten", scene_changing, 0 }, { "vertex programs", scene_programs, 0 },
+    { "fixed function", scene_ffp, 0 }, { "visibility counts", scene_visible, 0 } };
 #define SCENES (sizeof scenes / sizeof scenes[0])
 
 static void run_scene(uint32_t i)
@@ -1568,6 +1572,22 @@ static int listed(const char *list, uint32_t i)
 /* Pixels of a picture of random batches that may be off by more than 2. */
 #define FAR_PIXELS 24
 #define FIRST_RANDOM 9                  /* scenes before it: every byte the same */
+
+/* Of the pixels of p, how many are not its commonest colour: 0 is a picture with nothing in it. */
+static size_t drawn(const Picture *p)
+{
+    size_t n = (size_t)p->w * p->h, i, votes = 0, same = 0;
+    uint32_t most = 0;
+
+    for (i = 0; i < n; i++) {
+        if (!votes)
+            most = p->px[i];
+        votes += p->px[i] == most ? 1 : (size_t)-1;
+    }
+    for (i = 0; i < n; i++)
+        same += p->px[i] == most;
+    return n - same;
+}
 
 static int skip(const char *why)
 {
@@ -1766,7 +1786,7 @@ static void driver_status(const char *dir, const char *want)
 int main(void)
 {
     const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES"), *only = getenv("TEST_SCENE");
-    uint32_t first[SCENES + 1], i, k;
+    uint32_t first[SCENES + 1], i, k, blank = getenv("TEST_BLANK") ? (uint32_t)atoi(getenv("TEST_BLANK")) : 0;
     Nv2aSurface s = surf(0x100000, 64, 32, 256, 4, 0x0128);
 
     s_mem = (uint8_t *)calloc(1, MEM_BYTES);
@@ -1832,7 +1852,7 @@ int main(void)
     }
 #endif
     for (i = 0; i < SCENES; i++) {
-        uint32_t bad = 0, worst = 0, total = 0, off = 0;
+        uint32_t bad = 0, worst = 0, total = 0, off = 0, plain = 0;
         for (k = first[i]; k < first[i + 1]; k++) {
             const Picture *a = &s_pic[0][k], *b = &s_pic[1][k];
             size_t n = (size_t)a->w * a->h, p;
@@ -1844,6 +1864,13 @@ int main(void)
                 s_fail = 1;
                 continue;
             }
+            if (blank)
+                for (p = 0; p < n; p++) {
+                    b->px[p] = 0xFFFFFFFFu;
+                    if (blank == 2)
+                        a->px[p] = 0xFFFFFFFFu;
+                }
+            plain += n && (!drawn(a) || !drawn(b));
             for (p = 0; p < n; p++)
                 if (a->px[p] != b->px[p]) {
                     int c, most = 0;
@@ -1878,6 +1905,12 @@ int main(void)
             continue;
         printf("%-30s %2u pictures, %8u pixels: %u differ (by %u at most)\n", scenes[i].name,
                first[i + 1] - first[i], total, bad, worst);
+        if (plain != scenes[i].plain && !s_each && s_times == 1) {
+            printf("  %u pictures of one colour, %u expected\n", plain, scenes[i].plain);
+            off++;
+        }
+        if (blank)                      /* white pictures: every scene must be refused */
+            off = !off;
         CHECK(off == 0);
     }
     printf("%d batches; validation: %d errors%s\n", s_batches / 2, host_vk_errors(), host_vk_errors() < 0 ? " (layer not installed)" : "");
