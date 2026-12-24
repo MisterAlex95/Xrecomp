@@ -7,7 +7,9 @@ interpreter and 47 % to the rasteriser, on one thread. The GPU back end moves
 the per-pixel half (rasteriser, texturing, register combiners, depth, stencil,
 blending) to OpenGL. `RECOMP_GPU=1` selects it; it is the default on Android
 (XBA-119, `RECOMP_GPU=0` keeps the CPU rasteriser), the CPU rasteriser stays
-the default on desktop and is unchanged.
+the default on desktop and is unchanged. `RECOMP_GPU=vulkan` is a second GPU
+back end being written ([Vulkan](#vulkan-experimental)); everything else on this
+page is about the OpenGL one.
 
 Stages: **7a** interface (done), **7b** GL back end with CPU-transformed
 vertices (done), **7c** vertex programs in GLSL (7c-lite done: programs in
@@ -24,6 +26,10 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `src/gpu/nv2a_gl_vsh.c` | Vertex program (nv2a_vsh_interp.c encoding) → GLSL vertex shader, one per program hash. No GL calls. |
 | `src/gpu/nv2a_gl_scale.c` | Internal resolution policy (which targets scale) and rectangle rounding. No GL calls. |
 | `src/gpu/nv2a_gl_context.c` | Headless context: CGL (macOS), EGL pbuffer or surfaceless (Android, Linux); loss detection. |
+| `src/gpu/nv2a_rt.h` | A colour surface in guest memory: its layout, its pixels to and from RGBA8, what the guest CPU changed. Used by both back ends; no graphics API. |
+| `src/gpu/nv2a_gpu.c` | Which back end draws (`RECOMP_GPU`): Vulkan, with OpenGL behind it, or OpenGL. |
+| `src/gpu/nv2a_vk.c`, `nv2a_vk_dev.c` | The Vulkan back end ([below](#vulkan-experimental)) and the device under it. |
+| `src/gpu/vk_shaders/`, `nv2a_vk_spv.h` | Its fixed shaders and their SPIR-V, written by `tools/gen_vk_shaders.sh`. |
 | `src/gpu/nv2a_gl_api.h` | GL headers per platform: `OpenGL/gl3.h`, `GLES3/gl3.h`, libepoxy. |
 | `tests/nv2a_gl_shader` | 400 random combiner programs through the generated shaders, each pixel compared with `nv2a_rc_eval`. |
 | `tests/nv2a_gl_scale` | The internal resolution policy (0x121 / 0x2121 back buffer, swizzled and depth-only targets), the scale sticking to a scaled target's memory (Burnout 3's HUD clip and menu scissor, promotion, other pitch / swizzled), scissor rounding at 2.25, visibility count scaling, `RECOMP_GPU_SCALE_TARGETS` parsing, the variable that sets the scale (`RECOMP_GPU_SCALE` over `RECOMP_UPSCALE`, XBA-237). |
@@ -33,6 +39,7 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `tests/nv2a_coverage` | The executor over a fake guest memory: the format table against the decoder, method names, each gap counted once per batch and reaching the status file. |
 | `tests/nv2a_gl_coverage` | Pushbuffer methods through the real executor into the back end (GL and forced GLES 3.0), pixels read back: points and lines from the screen-space, fixed-function and vertex-program paths, point sprites; then mip chains, cube and volume textures, the added formats (XBA-120). |
 | `tests/nv2a_gl_backend` | The back end itself (nv2a_gl.c included) on a real context and a fake guest memory: guest CPU writes into targets (clean, dirty, host present, scaled 16-bit, swizzled, none), the scratch depth growing, an anti-aliased surface presented. `-cpu-writes-off` runs the same cases with `RECOMP_GPU_CPU_WRITES=0` and expects them wrong. |
+| `tests/nv2a_vk_backend` | The same scenes through the OpenGL and the Vulkan back end, the same bytes wanted; no Vulkan driver, and a device lost between two frames, both ending on OpenGL; no error from the Vulkan validation layer. |
 
 The GL tests are built twice on Linux: for desktop GL 3.3 core and, with
 `NV2A_GL_FORCE_ES=1` (nv2a_gl_api.h), for the GLES 3.0 path Android runs
@@ -1639,6 +1646,55 @@ The original list (the interpreter was 41 % of the in-world executor):
 4. Device: profile on the AYN Thor (Adreno), check S3TC availability (if
    absent, DXT is decoded on the CPU once per upload), driver shader
    compile times.
+
+## Vulkan (experimental)
+
+`RECOMP_GPU=vulkan` draws with `src/gpu/nv2a_vk.c` instead of OpenGL. OpenGL
+stays the default. The app does not offer Vulkan yet: it draws clears, not
+triangles.
+
+**Why.** On a phone the OpenGL driver does on the drawing thread what Vulkan
+lets the back end do once or elsewhere: state validation at every draw, shader
+compiles at a first draw. And a tiled GPU pays for each target it has to load
+into its tiles and store back, which Vulkan states per pass and OpenGL guesses.
+
+**Falling back.** Vulkan 1.1 is the only requirement, no extension is. Before
+the game starts, `nv_vk_open` opens the player's driver when one is chosen (the
+way the N64's Vulkan renderer does, `n64_vk_driver.h`), else the system's, makes
+a device, clears a small picture on it and reads it back. If anything of that
+fails, the reason is logged (`[GPUVK] Vulkan cannot be used: ...`) and OpenGL is
+installed. A device lost later is noticed at the flip: OpenGL takes the next
+frame, and what only the lost device held is gone.
+
+**What is kept in GPU memory, and when it moves.** As in `nv2a_gl.c`: one image
+per colour surface address, seeded from guest memory, read back on demand, with
+the guest CPU's writes merged into it, at the internal resolution. `nv2a_rt.h`
+has the conversions, so both back ends write the same bytes. Images hold guest
+row y in row y.
+
+**Passes.** A render pass opens at the first command that draws and closes when
+something needs its result: a copy, another target, the flip. A clear of a whole
+image outside its pass is kept back and becomes the next pass's load operation
+(`Rt.cleared`, `Depth.cleared`), so the tiles start from a colour instead of a
+load. A clear of part of it is `vkCmdClearAttachments`; one that leaves some
+channels alone needs a pipeline with a write mask, the only shaders so far.
+
+**Commands.** Four command buffers in turn, each with its own upload memory and
+the objects freed while it was open; both are reused or destroyed when its fence
+is signalled. Nothing waits for the GPU but a read-back somebody needs now and a
+CPU four submits ahead.
+
+**Present.** The window gets the pixels of the previous flip's frame
+(`Nv2aPresentSurface.host_px`); without a window they go to guest memory. The
+zero-copy path of OpenGL has no Vulkan counterpart yet.
+
+**Checking it.** `RECOMP_GPU_VK_VALIDATE=1` turns on the Khronos validation layer
+where it is installed, synchronisation checks included, and logs what it says.
+`tests/nv2a_vk_backend` runs with it on Mesa's CPU driver, in CI too.
+
+**Still to come**, in this order: triangles and textures; combiners and vertex
+programs, with the pipelines cached on disk and compiled off the drawing thread;
+the remaining effects; then speed, measured against OpenGL on a phone.
 
 ## Android
 

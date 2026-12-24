@@ -2,6 +2,8 @@
 # core on desktop POSIX, OpenGL ES 3.0 on Android. Selected at run time by
 # RECOMP_GPU (nv2a_gl_install_from_env): on by default on Android, where
 # RECOMP_GPU=0 picks the CPU rasteriser; elsewhere RECOMP_GPU=1 turns it on.
+# RECOMP_GPU=vulkan (nv2a_gpu.c) picks the Vulkan one, experimental, or OpenGL
+# where Vulkan cannot be used.
 #
 #   macOS    system OpenGL framework, headless CGL context
 #   Android  GLESv3 + EGL from the NDK
@@ -26,6 +28,10 @@ add_library(xbox_gpu STATIC
     nv2a_gl_scale.c
     nv2a_gl_shader.c
     nv2a_gl_vsh.c
+    nv2a_gpu.c
+    nv2a_vk.c
+    nv2a_vk_dev.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../consoles/n64/runtime/n64_vk_driver.c
 )
 get_filename_component(XBOXRECOMP_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 target_include_directories(xbox_gpu PUBLIC
@@ -34,6 +40,10 @@ target_include_directories(xbox_gpu PUBLIC
     ${XBOXRECOMP_SRC_DIR}/kernel
 )
 target_link_libraries(xbox_gpu PUBLIC xbox_kernel)
+# Vulkan (nv2a_vk.c, RECOMP_GPU=vulkan): the vendored headers only; libvulkan is opened at run time, and a player's own
+# driver the way the N64's Vulkan RDP does (n64_vk_driver.c).
+target_include_directories(xbox_gpu PRIVATE ${XBOXRECOMP_SRC_DIR}/../third_party/parallel-rdp/vulkan-headers/include)
+target_link_libraries(xbox_gpu PUBLIC ${CMAKE_DL_LIBS})
 # The shader badge's counter (XBA-314): the warm-up and the programs compiled report into it.
 include(${XBOXRECOMP_SRC_DIR}/platform/host_shader_progress.cmake)
 include(${XBOXRECOMP_SRC_DIR}/platform/host_measure.cmake)

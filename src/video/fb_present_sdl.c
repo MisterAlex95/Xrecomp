@@ -107,7 +107,7 @@
 #include "keyboard_sdl.h"     /* src/input: keys into the pad stand-in */
 #include "xinput_xbox.h"
 #if defined(XBOXRECOMP_HAVE_GPU)
-#include "nv2a_gl.h"          /* src/gpu: RECOMP_GPU=1 */
+#include "nv2a_gpu.h"         /* src/gpu: RECOMP_GPU */
 #endif
 #if defined(XBOXRECOMP_LSFG)
 #include "framegen_pacer.h"   /* src/framegen: RECOMP_LSFG=1 */
@@ -1994,7 +1994,7 @@ static int gpu_draw(SDL_Renderer *ren, struct fb_slot *s, int linear, uint64_t a
 }
 
 /* After the renderer (its context current), before the guest: whether this window can draw zero-copy frames, told
- * to the GL back end (nv2a_gl_present_share), which logs the mode once its context exists. Needs SDL's opengl or
+ * to the render back end (nv2a_gpu_present_share), which logs the mode once its context exists. Needs SDL's opengl or
  * opengles2 renderer on EGL, a context with sync objects (GL 3.2, GLES 3.0) and the calls above. */
 static void gpu_window_init(void)
 {
@@ -2032,7 +2032,7 @@ static void gpu_window_init(void)
             refuse = why;
         }
     }
-    s_gpu_ready = nv2a_gl_present_share(refuse ? NULL : gpu_frames_wanted, refuse);
+    s_gpu_ready = nv2a_gpu_present_share(refuse ? NULL : gpu_frames_wanted, refuse);
 #endif
 }
 
@@ -2113,7 +2113,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
      * Before the guest starts, windowed or not; its context lives on the
      * executor thread, frames still reach this window through guest
      * memory (src/gpu/nv2a_gl.c). */
-    gpu_installed = nv2a_gl_install_from_env();
+    gpu_installed = nv2a_gpu_install_from_env();
 #endif
     (void)gpu_installed;
     if (!env_on("RECOMP_FB_WINDOW") || env_on("RECOMP_HEADLESS")) {
@@ -2187,7 +2187,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
          * frames. */
         int ow = 0, oh = 0;
         if (SDL_GetRendererOutputSize(ren, &ow, &oh) == 0 && ow > 0 && oh > 0)
-            nv2a_gl_set_display_size((uint32_t)ow, (uint32_t)oh);
+            nv2a_gpu_set_display_size((uint32_t)ow, (uint32_t)oh);
     }
 #endif
     if (gpu_installed)
@@ -2318,7 +2318,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                          * (its texture cannot be drawn again; black until then). */
                         __atomic_store_n(&s_gpu_off, 1, __ATOMIC_RELEASE);
 #if defined(XBOXRECOMP_HAVE_GPU)
-                        nv2a_gl_present_window_lost();
+                        nv2a_gpu_present_window_lost();
 #endif
                         fprintf(stderr, "  [FBWIN] GL context lost: zero-copy frames off\n");
                     }

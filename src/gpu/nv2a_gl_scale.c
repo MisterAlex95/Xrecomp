@@ -2,6 +2,7 @@
  * (nv2a_gl_scale.h). No GL. */
 #include "nv2a_gl_scale.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -140,4 +141,47 @@ void nv2a_gl_aa_factors(const Nv2aPresentSurface *s, uint32_t *fx, uint32_t *fy)
 
     *fx = aa && s->x + s->w == 2 * NV2A_GL_FRAME_W ? 2u : 1u;
     *fy = aa && s->y + s->h == 2 * NV2A_GL_FRAME_H ? 2u : 1u;
+}
+
+static int env_true(const char *name)
+{
+    const char *e = getenv(name);
+    return e && *e && strcmp(e, "0") != 0;
+}
+
+void nv2a_gl_scale_from_env(Nv2aGlScaleConfig *cfg, const char *tag, uint32_t display_w,
+                            uint32_t display_h, uint32_t max_tex)
+{
+    const char *key = NULL;
+    float sc = 1.0f;
+    char why[96];
+    int how = nv2a_gl_scale_choose(getenv("RECOMP_GPU_SCALE"), getenv("RECOMP_UPSCALE"), &sc, &key);
+
+    if (how != NV2A_GL_SCALE_UNSET) {
+        snprintf(why, sizeof why, "%s=%s", key, getenv(key));
+        if (how == NV2A_GL_SCALE_AUTO) {
+            if (display_h) {
+                sc = (float)display_h / 480.0f;
+                if (sc > 3.0f)
+                    sc = 3.0f;
+                snprintf(why, sizeof why, "RECOMP_GPU_SCALE=auto, window drawable %ux%u",
+                         display_w, display_h);
+            } else {
+                snprintf(why, sizeof why, "RECOMP_GPU_SCALE=auto, no window");
+            }
+        } else if (how == NV2A_GL_SCALE_BAD) {
+            fprintf(stderr, "  [%s] %s: expected %s; using 1\n", tag, why,
+                    strcmp(key, "RECOMP_UPSCALE") == 0 ? "1, 2, 4 or 8" : "1-4 or auto");
+        }
+        if (sc < 1.0f)
+            sc = 1.0f;
+        if (max_tex >= 640 && sc * 640.0f > (float)max_tex)
+            sc = (float)max_tex / 640.0f;
+        fprintf(stderr, "  [%s] internal scale %.2f (%s; max texture %u)\n", tag, (double)sc, why,
+                max_tex);
+    }
+    cfg->scale = sc;
+    cfg->shadow = env_true("RECOMP_GPU_SCALE_SHADOW");
+    nv2a_gl_scale_parse_targets(getenv("RECOMP_GPU_SCALE_TARGETS"), cfg);
+    cfg->no_sticky = getenv("RECOMP_GPU_SCALE_STICKY") && !env_true("RECOMP_GPU_SCALE_STICKY");
 }

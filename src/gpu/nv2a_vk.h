@@ -1,0 +1,16 @@
+/* The Vulkan render back end for the pushbuffer executor (nv2a_vk.c), chosen by RECOMP_GPU=vulkan (nv2a_gpu.c). */
+#ifndef XBOXRECOMP_NV2A_VK_H
+#define XBOXRECOMP_NV2A_VK_H
+
+#include <stdint.h>
+
+/* Opens Vulkan, tries it, and registers the back end: 1. 0: it cannot be used here (why is logged) and nothing is
+ * registered. on_lost is called on the executor thread, at the end of a frame, when the device fails later on: the back
+ * end is out of the way by then, the caller registers another one. */
+int nv2a_vk_install(void (*on_lost)(void));
+void nv2a_vk_uninstall(void);
+
+/* The window's drawable size, as nv2a_gl_set_display_size. */
+void nv2a_vk_set_display_size(uint32_t w, uint32_t h);
+
+#endif

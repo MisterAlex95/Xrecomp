@@ -64,6 +64,7 @@
 #include "nv2a_gl_scale.h"
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
+#include "nv2a_rt.h"           /* guest surface <-> RGBA pixels, shared with nv2a_vk.c */
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
 #include "host_measure.h"          /* what the Benchmark compares and counts */
 #include "video/gpu_ring.h"
@@ -177,7 +178,7 @@ static int s_present_host_env, s_readback_present;
  * headless. Set on the main thread before the guest (and so the executor)
  * starts. */
 static uint32_t s_display_w, s_display_h;
-/* Internal resolution, RECOMP_GPU_SCALE else RECOMP_UPSCALE (scale_from_env, at ensure_init):
+/* Internal resolution, RECOMP_GPU_SCALE else RECOMP_UPSCALE (nv2a_gl_scale_from_env, at ensure_init):
  * 1 to 4, what the frame-buffer class of targets is drawn at (WP-S1). */
 static float s_scale = 1.0f;
 
@@ -207,14 +208,6 @@ static struct {
 static uint8_t *guest(uint32_t va)
 {
     return (uint8_t *)xbox_GetMemoryOffset() + va;
-}
-
-static void argb_to_rgba(uint32_t c, uint8_t *o)
-{
-    o[0] = (uint8_t)(c >> 16);
-    o[1] = (uint8_t)(c >> 8);
-    o[2] = (uint8_t)c;
-    o[3] = (uint8_t)(c >> 24);
 }
 
 /* n texels, a whole register at a time where the compiler can. */
@@ -549,46 +542,6 @@ static void job_init(void);
 static void pc_init(void);
 static void sig_init(void);
 
-/* RECOMP_GPU_SCALE: 1 (default), 2, 3, a decimal 1-4, or "auto" -- the
- * window's drawable height / 480 (1080 -> 2.25, 1440x1080 shown 1:1),
- * at most 3; 1 headless. Unset, the setting every console shares,
- * RECOMP_UPSCALE (Settings > Graphics > Internal resolution: 1, 2, 4; 8 draws
- * at 4; XBA-237, nv2a_gl_scale_choose). Never more than
- * GL_MAX_TEXTURE_SIZE / 640. Needs the context (called from ensure_init). */
-static float scale_from_env(void)
-{
-    const char *key;
-    GLint max_tex = 0;
-    float sc = 1.0f;
-    char why[96];
-    int how = nv2a_gl_scale_choose(getenv("RECOMP_GPU_SCALE"), getenv("RECOMP_UPSCALE"), &sc, &key);
-
-    if (how == NV2A_GL_SCALE_UNSET)
-        return 1.0f;
-    snprintf(why, sizeof why, "%s=%s", key, getenv(key));
-    if (how == NV2A_GL_SCALE_AUTO) {
-        if (s_display_h) {
-            sc = (float)s_display_h / 480.0f;
-            if (sc > 3.0f)
-                sc = 3.0f;
-            snprintf(why, sizeof why, "RECOMP_GPU_SCALE=auto, window drawable %ux%u",
-                     s_display_w, s_display_h);
-        } else {
-            snprintf(why, sizeof why, "RECOMP_GPU_SCALE=auto, no window");
-        }
-    } else if (how == NV2A_GL_SCALE_BAD) {
-        fprintf(stderr, "  [GPUGL] %s: expected %s; using 1\n", why,
-                strcmp(key, "RECOMP_UPSCALE") == 0 ? "1, 2, 4 or 8" : "1-4 or auto");
-    }
-    if (sc < 1.0f)
-        sc = 1.0f;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
-    if (max_tex >= 640 && sc * 640.0f > (float)max_tex)
-        sc = (float)max_tex / 640.0f;
-    fprintf(stderr, "  [GPUGL] internal scale %.2f (%s; max texture %d)\n", sc, why, (int)max_tex);
-    return sc;
-}
-
 static void zc_mode(void);
 static int ensure_init(void)
 {
@@ -672,11 +625,12 @@ static int ensure_init(void)
         s_readback_all = a && strcmp(a, "all") == 0;
         s_readback_present = a && strcmp(a, "present") == 0;
     }
-    s_scale = scale_from_env();
-    s_scale_cfg.scale = s_scale;
-    s_scale_cfg.shadow = env_on("RECOMP_GPU_SCALE_SHADOW");
-    nv2a_gl_scale_parse_targets(getenv("RECOMP_GPU_SCALE_TARGETS"), &s_scale_cfg);
-    s_scale_cfg.no_sticky = getenv("RECOMP_GPU_SCALE_STICKY") && !env_on("RECOMP_GPU_SCALE_STICKY");
+    {
+        GLint max_tex = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        nv2a_gl_scale_from_env(&s_scale_cfg, "GPUGL", s_display_w, s_display_h, (uint32_t)max_tex);
+        s_scale = s_scale_cfg.scale;
+    }
     s_scale_resolve = !(getenv("RECOMP_GPU_SCALE_RESOLVE") && !env_on("RECOMP_GPU_SCALE_RESOLVE"));
     s_scale_dump = env_on("RECOMP_GPU_SCALE_DUMP");
     if (s_scale > 1.0f)
@@ -1149,12 +1103,19 @@ static uint8_t *scratch(size_t n)
     return s_scratch;
 }
 
-/* Byte offset of pixel (x, y) in the guest surface; mx, my: the swizzle
- * masks of a swizzled target (xbox_swizzle_masks, once per surface). */
-static size_t rt_px_off(const GlRT *r, uint32_t x, uint32_t y, uint32_t mx, uint32_t my)
+/* Target r's guest surface, for the conversions of nv2a_rt.h. */
+static Nv2aRtLayout rt_layout(const GlRT *r)
 {
-    return r->swz ? (size_t)(swizzle_deposit(x, mx) | swizzle_deposit(y, my)) * r->bpp
-                  : (size_t)y * r->pitch + (size_t)x * r->bpp;
+    Nv2aRtLayout l;
+
+    l.va = r->va;
+    l.pitch = r->pitch;
+    l.bpp = r->bpp;
+    l.w = r->w;
+    l.h = r->h;
+    l.swz = r->swz;
+    l.cfmt = r->cfmt;
+    return l;
 }
 
 /* Real (GL) size of a logical length on target r. */
@@ -1209,34 +1170,11 @@ static GLuint rt_resolve(GlRT *r)
     return r->rfbo;
 }
 
-/* One guest pixel of target r (its own format) as RGBA bytes. */
-static void rt_guest_rgba(const GlRT *r, const uint8_t *p, uint8_t *o)
-{
-    if (r->bpp == 4) {
-        uint32_t c;
-        memcpy(&c, p, 4);
-        argb_to_rgba(c, o);
-    } else if (r->cfmt == 0x1 || r->cfmt == 0x2) {   /* X1R5G5B5 */
-        uint32_t t = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
-        o[0] = (uint8_t)((((t >> 10) & 0x1F) * 255u + 15u) / 31u);
-        o[1] = (uint8_t)((((t >> 5) & 0x1F) * 255u + 15u) / 31u);
-        o[2] = (uint8_t)(((t & 0x1F) * 255u + 15u) / 31u);
-        o[3] = 0xFF;
-    } else {
-        uint32_t t = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
-        o[0] = (uint8_t)(((t >> 11) & 0x1F) << 3);
-        o[1] = (uint8_t)(((t >> 5) & 0x3F) << 2);
-        o[2] = (uint8_t)((t & 0x1F) << 3);
-        o[3] = 0xFF;
-    }
-}
-
 /* Bytes of guest memory target r's surface spans in its current layout. */
 static uint32_t rt_guest_len(const GlRT *r)
 {
-    if (r->swz)
-        return r->w * r->h * r->bpp;
-    return r->h ? r->pitch * (r->h - 1) + r->w * r->bpp : 0;
+    Nv2aRtLayout l = rt_layout(r);
+    return nv2a_rt_len(&l);
 }
 
 static void rt_snap_take(GlRT *r);
@@ -1248,17 +1186,12 @@ static void rt_snap_take(GlRT *r);
  * guest picture for read-back). */
 static void rt_upload(GlRT *r)
 {
-    uint8_t *buf = scratch((size_t)r->w * r->h * 4), *mem = guest(r->va);
-    uint32_t x, y, mx = 0, my = 0;
+    uint8_t *buf = scratch((size_t)r->w * r->h * 4);
+    Nv2aRtLayout l = rt_layout(r);
 
     if (!buf)
         return;
-    if (r->swz)
-        xbox_swizzle_masks(r->w, r->h, &mx, &my);
-    for (y = 0; y < r->h; y++)
-        for (x = 0; x < r->w; x++)
-            rt_guest_rgba(r, mem + rt_px_off(r, x, y, mx, my),
-                          buf + ((size_t)y * r->w + x) * 4);
+    nv2a_rt_load(&l, guest(r->va), buf);
     rt_snap_take(r);
     if (r->sc != 1.0f) {
         rt_resolve_alloc(r);
@@ -1289,62 +1222,11 @@ static void rt_upload(GlRT *r)
 #define NV_GL_READ_ARGB   1
 #endif
 
-static inline uint32_t read_px(const uint8_t *p)
-{
-#if NV_GL_READ_ARGB
-    uint32_t c;
-    memcpy(&c, p, 4);
-    return c;
-#else
-    return ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
-#endif
-}
-
-/* w x h read-back pixels (read_px layout) -> guest bytes of target r, in
- * the surface's own format and layout (8888, 565 or 1555, swizzled when
- * the surface is). */
+/* w x h read-back pixels -> guest bytes of target r. */
 static void rt_store(const GlRT *r, const uint8_t *buf)
 {
-    uint8_t *mem = guest(r->va);
-    uint32_t x, y, mx = 0, my = 0;
-    /* 16-bit surfaces in their own format: X1R5G5B5 (colour formats 1 and
-     * 2, the X bit 0 and 1: Z1R5G5B5 / O1R5G5B5) or R5G6B5. Fable's back
-     * buffer is X1R5G5B5 (0x121), which it samples as LU_X1R5G5B5. */
-    int x555 = r->cfmt == 0x1 || r->cfmt == 0x2;
-    uint32_t x_bit = r->cfmt == 0x2 ? 0x8000u : 0;
-
-    if (r->swz)
-        xbox_swizzle_masks(r->w, r->h, &mx, &my);
-    for (y = 0; y < r->h; y++) {
-        const uint8_t *row = buf + (size_t)y * r->w * 4;
-        if (r->bpp == 4 && !r->swz) {
-            uint32_t *o = (uint32_t *)(mem + (size_t)y * r->pitch);
-#if NV_GL_READ_ARGB
-            memcpy(o, row, (size_t)r->w * 4);
-#else
-            for (x = 0; x < r->w; x++, row += 4)
-                o[x] = read_px(row);
-#endif
-            continue;
-        }
-        for (x = 0; x < r->w; x++, row += 4) {
-            uint32_t c = read_px(row);
-            uint8_t *p = mem + (r->swz ? (size_t)(swizzle_deposit(x, mx)
-                                                  | swizzle_deposit(y, my)) * r->bpp
-                                       : (size_t)y * r->pitch + (size_t)x * r->bpp);
-            if (r->bpp == 4) {
-                memcpy(p, &c, 4);
-            } else if (x555) {
-                uint16_t v = (uint16_t)(x_bit | (((c >> 19) & 0x1F) << 10)
-                                        | (((c >> 11) & 0x1F) << 5) | ((c >> 3) & 0x1F));
-                memcpy(p, &v, 2);
-            } else {
-                uint16_t v = (uint16_t)((((c >> 19) & 0x1F) << 11) | (((c >> 10) & 0x3F) << 5)
-                                        | ((c >> 3) & 0x1F));
-                memcpy(p, &v, 2);
-            }
-        }
-    }
+    Nv2aRtLayout l = rt_layout(r);
+    nv2a_rt_store(&l, buf, NV_GL_READ_ARGB, guest(r->va));
 }
 
 /* A present read-back in flight (gl_present): glReadPixels into a pixel
@@ -1515,35 +1397,21 @@ static void rt_cpu_merge(GlRT *r)
 {
     const uint8_t *mem = guest(r->va);
     uint8_t *buf = scratch((size_t)r->w * r->h * 5), *mask;
-    uint32_t x, y, mx = 0, my = 0, x0 = r->w, y0 = r->h, x1 = 0, y1 = 0, runs = 0, px = 0;
+    Nv2aRtLayout l = rt_layout(r);
+    Nv2aRtDiff d;
+    uint32_t x, y, x0, y0, x1, y1;
     GLuint dst;
 
     if (!buf)
         return;
     mask = buf + (size_t)r->w * r->h * 4;   /* the scratch buffer's tail */
-    if (r->swz)
-        xbox_swizzle_masks(r->w, r->h, &mx, &my);
-    for (y = 0; y < r->h; y++) {
-        int prev = 0;
-        for (x = 0; x < r->w; x++) {
-            size_t off = rt_px_off(r, x, y, mx, my);
-            int ch = memcmp(mem + off, r->snap + off, r->bpp) != 0;
-            mask[(size_t)y * r->w + x] = (uint8_t)ch;
-            if (ch) {
-                rt_guest_rgba(r, mem + off, buf + ((size_t)y * r->w + x) * 4);
-                if (!prev)
-                    runs++;
-                px++;
-                if (x < x0) x0 = x;
-                if (x >= x1) x1 = x + 1;
-                if (y < y0) y0 = y;
-                if (y >= y1) y1 = y + 1;
-            }
-            prev = ch;
-        }
-    }
-    if (!px)
+    nv2a_rt_diff(&l, mem, r->snap, buf, mask, &d);
+    if (!d.px)
         return;
+    x0 = d.x0;
+    y0 = d.y0;
+    x1 = d.x1;
+    y1 = d.y1;
     if (r->sc != 1.0f) {
         rt_resolve(r);
         dst = r->rtex;
@@ -1552,12 +1420,8 @@ static void rt_cpu_merge(GlRT *r)
     }
     sh_tex_scratch(GL_TEXTURE_2D, dst);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)r->w);
-    if (runs > NV_GL_CPU_MAX_RUNS || px == (x1 - x0) * (y1 - y0)) {
-        for (y = y0; y < y1; y++)
-            for (x = x0; x < x1; x++)
-                if (!mask[(size_t)y * r->w + x])
-                    rt_guest_rgba(r, mem + rt_px_off(r, x, y, mx, my),
-                                  buf + ((size_t)y * r->w + x) * 4);
+    if (d.runs > NV_GL_CPU_MAX_RUNS || d.px == (x1 - x0) * (y1 - y0)) {
+        nv2a_rt_fill_box(&l, mem, buf, mask, &d);
         glTexSubImage2D(GL_TEXTURE_2D, 0, (GLint)x0, (GLint)y0, (GLsizei)(x1 - x0),
                         (GLsizei)(y1 - y0), GL_RGBA, GL_UNSIGNED_BYTE,
                         buf + ((size_t)y0 * r->w + x0) * 4);
@@ -1603,10 +1467,10 @@ static void rt_cpu_merge(GlRT *r)
         r->rserial = r->serial;
     }
     s_st.cpu_merges++;
-    s_st.cpu_kpx += (px + 999) / 1000;
+    s_st.cpu_kpx += (d.px + 999) / 1000;
     if (s_verbose)
         fprintf(stderr, "  [GPUGL] guest CPU wrote target 0x%08X: %u pixels in %u runs,"
-                        " box %u,%u-%u,%u%s\n", r->va, px, runs, x0, y0, x1, y1,
+                        " box %u,%u-%u,%u%s\n", r->va, d.px, d.runs, x0, y0, x1, y1,
                 r->dirty ? " (merged over GPU pixels)" : "");
 }
 
@@ -1646,6 +1510,55 @@ static void rt_seed(GlRT *r)
     r->seed = 0;
     rt_upload(r);
     s_st.seeds++;
+}
+
+/* Target r's texture grew from w0 x h0 (rt_grow): what guest memory holds in
+ * the part it did not have -- a surface first drawn through a smaller clip,
+ * whose rows below are still the title's own. Left as they came, undefined,
+ * the next read-back put them over the title's. */
+static void rt_seed_grown(GlRT *r, uint32_t w0, uint32_t h0)
+{
+    Nv2aRtLayout l = rt_layout(r);
+    uint32_t part[2][4], n = 0, i;
+    uint8_t *buf;
+
+    if (r->seed || (r->w <= w0 && r->h <= h0) || !(buf = scratch((size_t)r->w * r->h * 4)))
+        return;
+    nv2a_rt_load_outside(&l, guest(r->va), w0, h0, buf);
+    if (r->sc != 1.0f)
+        rt_resolve(r);
+    sh_tex_scratch(GL_TEXTURE_2D, r->sc != 1.0f ? r->rtex : r->tex);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)r->w);
+    if (r->w > w0) {
+        part[n][0] = w0;
+        part[n][1] = 0;
+        part[n][2] = r->w;
+        part[n++][3] = r->h < h0 ? r->h : h0;
+    }
+    if (r->h > h0) {
+        part[n][0] = 0;
+        part[n][1] = h0;
+        part[n][2] = r->w;
+        part[n++][3] = r->h;
+    }
+    for (i = 0; i < n; i++) {
+        const uint32_t *p = part[i];
+        glTexSubImage2D(GL_TEXTURE_2D, 0, (GLint)p[0], (GLint)p[1], (GLsizei)(p[2] - p[0]),
+                        (GLsizei)(p[3] - p[1]), GL_RGBA, GL_UNSIGNED_BYTE,
+                        buf + ((size_t)p[1] * r->w + p[0]) * 4);
+    }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    r->serial = ++s_rt_serial;
+    if (r->sc != 1.0f) {
+        for (i = 0; i < n; i++) {
+            const uint32_t *p = part[i];
+            const GLint sr[4] = { (GLint)p[0], (GLint)p[1], (GLint)p[2], (GLint)p[3] };
+            const GLint dr[4] = { (GLint)rt_real_px(r, p[0]), (GLint)rt_real_px(r, p[1]),
+                                  (GLint)rt_real_px(r, p[2]), (GLint)rt_real_px(r, p[3]) };
+            sh_blit_rect(r->rfbo, sr, r->fbo, dr, GL_NEAREST);
+        }
+        r->rserial = r->serial;
+    }
 }
 
 /* The render target -> guest bytes (synchronous). */
@@ -1746,26 +1659,16 @@ static float surface_scale(const Nv2aSurface *s)
 static GlRT *rt_get(const Nv2aSurface *s)
 {
     float sc = surface_scale(s);
-    uint32_t bpp = s->bytes_per_pixel, w, h, swz = 0, i;
+    uint32_t bpp, w, h, swz, i;
     GlRT *r, *free_slot = NULL, *lru = NULL;
+    Nv2aRtLayout l;
 
-    if (bpp != 2 && bpp != 4)
+    if (!nv2a_rt_layout(s, &l))
         return NULL;
-    if (((s->format >> 8) & 0xF) == 2) {
-        uint32_t lw = (s->format >> 16) & 0xF, lh = (s->format >> 24) & 0xF;
-        w = 1u << lw;
-        h = 1u << lh;
-        swz = 1u | lw << 8 | lh << 16;
-    } else {
-        if (!s->pitch)
-            return NULL;
-        w = s->pitch / bpp;
-        h = s->clip_y + s->height;
-        if (w < s->clip_x + s->width)
-            w = s->clip_x + s->width;
-    }
-    if (!w || !h || w > 4096 || h > 4096)
-        return NULL;
+    bpp = l.bpp;
+    w = l.w;
+    h = l.h;
+    swz = l.swz;
     for (i = 0; i < NV_GL_MAX_RT; i++) {
         r = &s_rt[i];
         if (!r->tex) {
@@ -1804,6 +1707,7 @@ static GlRT *rt_get(const Nv2aSurface *s)
                 continue;
             }
             if (r->bpp == bpp) {
+                uint32_t w0 = r->gw, h0 = r->gh;
                 if (w > r->gw || h > r->gh)
                     rt_grow(r, w > r->gw ? w : r->gw, h > r->gh ? h : r->gh);
                 if (r->swz != swz || r->pitch != s->pitch || (swz && (r->w != w || r->h != h))) {
@@ -1821,6 +1725,7 @@ static GlRT *rt_get(const Nv2aSurface *s)
                     if (h > r->h) r->h = h;
                 }
                 r->cfmt = s->format & 0xF;
+                rt_seed_grown(r, w0, h0);
                 return r;
             }
             /* Same memory, another pixel size: the bytes mean something

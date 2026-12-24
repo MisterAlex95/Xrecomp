@@ -20,6 +20,10 @@ static struct {
     int open; /* n64_vk_driver_open wrote the marker and waits for n64_vk_driver_done */
 } vkd;
 
+static const char *s_who = "n64: Vulkan RDP"; /* who opens the driver, in front of every log line */
+
+void n64_vk_driver_set_log(const char *who) { s_who = who; }
+
 static const char *env(const char *k)
 {
     const char *v = getenv(k);
@@ -48,7 +52,7 @@ static void write_file(const char *name, const char *text)
     snprintf(path, sizeof path, "%s/%s", vkd.state, name);
     FILE *f = fopen(path, "w");
     if (!f) {
-        fprintf(stderr, "n64: Vulkan RDP: cannot write %s\n", path);
+        fprintf(stderr, "%s: cannot write %s\n", s_who, path);
         return;
     }
     fputs(text, f);
@@ -139,26 +143,26 @@ void *n64_vk_driver_open(void)
     const char *parent = strrchr(vkd.state, '/');
     vkd.has_state = !strcmp(parent ? parent + 1 : vkd.state, "vk_drivers");
     if (!vkd.has_state)
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s is not in a vk_drivers directory: no trial marker\n",
+        fprintf(stderr, "%s: custom driver %s is not in a vk_drivers directory: no trial marker\n", s_who,
                 vkd.id);
 
     if (vkd.dir[0] != '/' || !lib || strchr(lib, '/')) {
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s: RECOMP_VK_DRIVER_DIR must be absolute and "
-                        "RECOMP_VK_DRIVER_LIB a file name (%s, %s); system driver\n",
+        fprintf(stderr, "%s: custom driver %s: RECOMP_VK_DRIVER_DIR must be absolute and "
+                        "RECOMP_VK_DRIVER_LIB a file name (%s, %s); system driver\n", s_who,
                 vkd.id, vkd.dir, lib ? lib : "unset");
         last_start("open_failed");
         return NULL;
     }
     if (marker_is_ours()) {
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s did not survive the last start (marker %s/trying); "
-                        "skipped until it is picked again, system driver\n", vkd.id, vkd.state);
+        fprintf(stderr, "%s: custom driver %s did not survive the last start (marker %s/trying); "
+                        "skipped until it is picked again, system driver\n", s_who, vkd.id, vkd.state);
         last_start("crashed");
         return NULL;
     }
     char path[VKD_PATH_MAX + 256];
     snprintf(path, sizeof path, "%s%s", vkd.dir, lib);
     if (access(path, R_OK) != 0) {
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s: no file %s; system driver\n", vkd.id, path);
+        fprintf(stderr, "%s: custom driver %s: no file %s; system driver\n", s_who, vkd.id, path);
         last_start("open_failed");
         return NULL;
     }
@@ -176,7 +180,7 @@ void *n64_vk_driver_open(void)
     void *wrapper = dlopen("libxba_vkdriver.so", RTLD_NOW | RTLD_LOCAL);
     if (!wrapper) {
         const char *e = dlerror();
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s: cannot load libxba_vkdriver.so (%s); system driver\n",
+        fprintf(stderr, "%s: custom driver %s: cannot load libxba_vkdriver.so (%s); system driver\n", s_who,
                 vkd.id, e ? e : "?");
         n64_vk_driver_done("open_failed");
         return NULL;
@@ -187,18 +191,18 @@ void *n64_vk_driver_open(void)
     error_fn xerror = (error_fn)dlsym(wrapper, "xba_vkdriver_last_error");
     void *handle = xopen ? xopen(hooks, vkd.dir, lib) : NULL;
     if (!handle) {
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s (%s%s, hooks in %s): %s; system driver\n", vkd.id, vkd.dir,
+        fprintf(stderr, "%s: custom driver %s (%s%s, hooks in %s): %s; system driver\n", s_who, vkd.id, vkd.dir,
                 lib, hooks[0] ? hooks : "?", xerror && xerror()[0] ? xerror() : "cannot be opened");
         n64_vk_driver_done("open_failed");
         return NULL;
     }
     void *gipa = dlsym(handle, "vkGetInstanceProcAddr");
     if (!gipa) {
-        fprintf(stderr, "n64: Vulkan RDP: custom driver %s: no vkGetInstanceProcAddr; system driver\n", vkd.id);
+        fprintf(stderr, "%s: custom driver %s: no vkGetInstanceProcAddr; system driver\n", s_who, vkd.id);
         n64_vk_driver_done("open_failed");
         return NULL;
     }
-    fprintf(stderr, "n64: Vulkan RDP: custom driver %s opened (%s%s)\n", vkd.id, vkd.dir, lib);
+    fprintf(stderr, "%s: custom driver %s opened (%s%s)\n", s_who, vkd.id, vkd.dir, lib);
     return gipa;
 }
 
