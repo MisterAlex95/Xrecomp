@@ -157,13 +157,14 @@ final class LibraryIndex {
 
     /**
      * The games: ok items grouped by title ID (a title's versions, regions and discs are its variants), sorted by
-     * title; each title's variants most recently modified first (the default active source).
+     * title; each title's variants most recently modified first (the default active source). Not the hidden consoles'
+     * (XboxOnly): their items stay in the index.
      */
     Map<String, List<Item>> games() {
         Map<String, List<Item>> m = new LinkedHashMap<>();
         List<Item> ok = new ArrayList<>();
         for (Item i : items) {
-            if (i.ok())
+            if (i.ok() && !XboxOnly.hides(i.console))
                 ok.add(i);
         }
         ok.sort((a, b) -> {
@@ -181,7 +182,7 @@ final class LibraryIndex {
     java.util.Set<Console> consoles() {
         java.util.Set<Console> s = java.util.EnumSet.noneOf(Console.class);
         for (Item i : items) {
-            if (i.ok())
+            if (i.ok() && !XboxOnly.hides(i.console))
                 s.add(i.console);
         }
         return s;
@@ -199,7 +200,8 @@ final class LibraryIndex {
     List<Item> others() {
         List<Item> l = new ArrayList<>();
         for (Item i : items) {
-            if (!i.ok() && !IGNORED.equals(i.status) && !PS2.equals(i.status))
+            if (!i.ok() && !IGNORED.equals(i.status) && !PS2.equals(i.status)
+                && !XboxOnly.hides(i.console) && !XboxOnly.hides(Console.byName(i.name)))
                 l.add(i);
         }
         return l;
@@ -209,7 +211,7 @@ final class LibraryIndex {
     List<Item> ps2Discs() {
         List<Item> l = new ArrayList<>();
         for (Item i : items) {
-            if (PS2.equals(i.status))
+            if (PS2.equals(i.status) && !XboxOnly.on)
                 l.add(i);
         }
         return l;

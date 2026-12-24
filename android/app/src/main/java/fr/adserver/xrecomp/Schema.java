@@ -21,6 +21,11 @@ final class Schema {
     enum Kind { PIPE, STEPS, STAGES, LOOP, HEAL, SAVES, AT_ONCE, NET }
 
     /** The drawing that goes with each Help question (LauncherActivity.HELP order). */
+    /** Without the consoles whose games play at once (XboxOnly), their drawing is Prepare's. */
+    private static Kind shown(Kind k) {
+        return k == Kind.AT_ONCE && XboxOnly.on ? Kind.PIPE : k;
+    }
+
     static final Kind[] FOR_HELP = { Kind.PIPE, Kind.STEPS, Kind.LOOP, Kind.HEAL, Kind.SAVES, Kind.AT_ONCE, Kind.NET };
 
     /**
@@ -31,7 +36,7 @@ final class Schema {
         float h = Math.min(r.height(), height(kind, r.width()));
         RectF b = new RectF(r.left, r.centerY() - h / 2, r.right, r.centerY() + h / 2);
         Pen p = new Pen(r.width());
-        switch (kind) {
+        switch (shown(kind)) {
         case PIPE:
             pipe(c, cv, b, p, R.string.SCH_GAME, R.string.SCH_GAME_SUB, R.string.SCH_PREPARE, R.string.SCH_PREPARE_SUB,
                  R.string.SCH_NATIVE, R.string.SCH_NATIVE_SUB, b.centerY());
@@ -71,7 +76,7 @@ final class Schema {
 
     /** The height kind wants at width w (its text stays at the launcher's sizes; the gaps follow the width). */
     static float height(Kind kind, float w) {
-        switch (kind) {
+        switch (shown(kind)) {
         case STEPS:
             return 200;
         case STAGES:

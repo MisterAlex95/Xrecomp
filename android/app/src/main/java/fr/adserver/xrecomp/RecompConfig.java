@@ -251,7 +251,7 @@ final class RecompConfig {
 
     /** The tab shows « All consoles » and « Xbox only » labels: Graphics or Audio with options of both kinds. */
     static boolean grouped(List<Option> tab, Section section) {
-        if (section != Section.GRAPHICS && section != Section.AUDIO)
+        if (XboxOnly.on || section != Section.GRAPHICS && section != Section.AUDIO)
             return false;
         boolean any = false, xbox = false;
         for (Option o : tab) {
