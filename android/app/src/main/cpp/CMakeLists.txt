@@ -65,6 +65,9 @@ set(XBA_CONSOLE_FAST_LIBS console_pack gba_core gba_runtime gba_pack   # the int
                           gc_core gc_pad_map gc_runtime
                           x360_core x360_pad_map x360_runtime)
 
+# The Xbox's renderers and what they stand on: they come in through xbox_kernel's users, not by the lists above.
+set(XBA_RENDER_FAST_LIBS xbox_gpu host_vk host_shader_progress host_measure)
+
 # Release flags for the runtime (the software GPU, the kernel, audio): what a frame on the device spends its time in.
 # Every toolkit library pins -O2 in its own CMakeLists, after the NDK's per-configuration flags, so the NDK's -O3 for
 # Release never reached them; and the NDK adds -fstack-protector-strong and -D_FORTIFY_SOURCE=2 to everything. In a
@@ -80,7 +83,7 @@ if(CMAKE_BUILD_TYPE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     else()
         set(_xba_cpu "-mtune=cortex-a715")
     endif()
-    foreach(_lib IN LISTS XBA_TOOLKIT_LIBS XBA_CONSOLE_FAST_LIBS)
+    foreach(_lib IN LISTS XBA_TOOLKIT_LIBS XBA_CONSOLE_FAST_LIBS XBA_RENDER_FAST_LIBS)
         get_target_property(_type ${_lib} TYPE)
         if(_type STREQUAL "INTERFACE_LIBRARY")
             continue()
@@ -92,9 +95,21 @@ if(CMAKE_BUILD_TYPE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         endif()
         target_compile_options(${_lib} PRIVATE -O3 ${_xba_cpu} -fno-stack-protector -U_FORTIFY_SOURCE)
     endforeach()
+    # The executor and the renderers know which way their branches usually go (tools/bench/nv2a/profile.sh). A function
+    # changed since, or that the bench never ran, is compiled as without a profile. An older clang cannot read it.
+    set(_xba_profile "${XBOXRECOMP_ROOT}/src/gpu/nv2a.profdata")
+    if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 19)
+        foreach(_lib xbox_kernel xbox_gpu host_vk)
+            target_compile_options(${_lib} PRIVATE
+                $<$<COMPILE_LANGUAGE:C>:-fprofile-instr-use=${_xba_profile}>
+                $<$<COMPILE_LANGUAGE:C>:-Wno-profile-instr-unprofiled>)
+        endforeach()
+    endif()
     message(STATUS "libmain.so: runtime libraries -O3 ${_xba_cpu}, no stack protector or fortify (${CMAKE_BUILD_TYPE})")
 endif()
-target_link_options(main PRIVATE -Wl,--no-undefined)
+# libmain.so exports everything for the packs, so by default its own calls go through the PLT too (4 instructions and a
+# load, in case another library replaces the function; none does). Bound here at the link; the exports stay.
+target_link_options(main PRIVATE -Wl,--no-undefined -Wl,-Bsymbolic-functions)
 
 # libxba_import.so (XBA-40, XBA-54): the game picker's ISO import, JNI around src/xiso. A library of its own: the
 # picker runs in its own process before SDL, and must not load libSDL2.so and the whole runtime that libmain.so

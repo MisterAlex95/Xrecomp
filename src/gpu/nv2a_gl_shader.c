@@ -606,7 +606,67 @@ static void emit_alpha_test(Sb *b, uint32_t func)
     sb(b, "  if (!(int(o.a * 255.0 + 0.5) %s int(u_aref))) discard;\n", op);
 }
 
-size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap)
+static const char *sampler_type(uint32_t kind)
+{
+    switch (kind) {
+    case NV2A_GL_TEX_CUBE:     return "samplerCube";
+    case NV2A_GL_TEX_3D:       return "sampler3D";
+    case NV2A_GL_TEX_SHADOW16:
+    case NV2A_GL_TEX_SHADOW24: return "sampler2DShadow";
+    default:                   return "sampler2D";
+    }
+}
+
+/* What the shader reads and writes, for GL and for Vulkan. */
+static void emit_io_gl(Sb *b, const Nv2aGlShaderKey *k)
+{
+    uint32_t st;
+
+    sb(b, "in vec4 v_d0;\nin vec4 v_d1;\nin float v_fog;\n"
+          "in vec4 v_t0;\nin vec4 v_t1;\nin vec4 v_t2;\nin vec4 v_t3;\n");
+    for (st = 0; st < 4; st++)
+        sb(b, "uniform %s u_t%u;\n", sampler_type(k->tex_kind[st]), st);
+    sb(b, "uniform vec2 u_tscale[4];\nuniform vec4 u_c0[8];\nuniform vec4 u_c1[8];\n"
+          "uniform vec4 u_fc0;\nuniform vec4 u_fc1;\nuniform vec4 u_fogc;\n"
+          "uniform float u_aref;\n"
+          "uniform vec4 u_bm[4];\nuniform vec2 u_bso[4];\n"
+          "uniform vec4 u_lodb;\nuniform vec3 u_eye;\n"
+          "layout(location = 0) out vec4 o_color;\n");
+    /* Point sprites: every stage's coordinates are the position inside the
+     * point, (0,0) at its top left -- gl_PointCoord's t runs from the top in
+     * window space, and guest row 0 is GL row 0 (no flip), so t is turned
+     * over -- divided by the stage's scale, which the fetch multiplies by. */
+    if (k->point_sprite)
+        for (st = 0; st < 4; st++)
+            sb(b, "#define v_t%u vec4(vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)"
+                  " / u_tscale[%u], 0.0, 1.0)\n", st, st);
+}
+
+/* The same names over Vulkan's interface (nv2a_vk_draw.c): locations 0-6, the four textures in set 0, every constant
+ * in one block, set 1 (Nv2aVkUniforms). gl_PointCoord's t runs down the image there, as the guest's. */
+static void emit_io_vk(Sb *b, const Nv2aGlShaderKey *k)
+{
+    uint32_t st;
+
+    sb(b, "#version 450\n"
+          "layout(location = 0) in vec4 v_d0;\nlayout(location = 1) in vec4 v_d1;\n"
+          "layout(location = 2) in float v_fog;\n");
+    for (st = 0; st < 4; st++)
+        sb(b, "layout(location = %u) in vec4 v_t%u;\n", 3 + st, st);
+    for (st = 0; st < 4; st++)
+        sb(b, "layout(set = 0, binding = %u) uniform %s u_t%u;\n", st, sampler_type(k->tex_kind[st]), st);
+    sb(b, "layout(set = 1, binding = 0, std140) uniform U {\n"
+          "  vec4 u_c0[8];\n  vec4 u_c1[8];\n  vec4 u_fc0;\n  vec4 u_fc1;\n  vec4 u_fogc;\n  vec4 u_bm[4];\n"
+          /* a column each, a vec4 apart: u_tscale[i] is stage i's pair */
+          "  mat4x2 u_bso;\n  mat4x2 u_tscale;\n"
+          "  vec4 u_lodb;\n  vec3 u_eye;\n  float u_aref;\n};\n"
+          "layout(location = 0) out vec4 o_color;\n");
+    if (k->point_sprite)
+        for (st = 0; st < 4; st++)
+            sb(b, "#define v_t%u vec4(gl_PointCoord / u_tscale[%u], 0.0, 1.0)\n", st, st);
+}
+
+static size_t fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap, void (*io)(Sb *, const Nv2aGlShaderKey *))
 {
     Sb b;
     uint32_t st, s;
@@ -615,28 +675,7 @@ size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap)
     if (!cap)
         return 0;
     buf[0] = 0;
-    sb(&b, "in vec4 v_d0;\nin vec4 v_d1;\nin float v_fog;\n"
-           "in vec4 v_t0;\nin vec4 v_t1;\nin vec4 v_t2;\nin vec4 v_t3;\n");
-    for (st = 0; st < 4; st++)
-        sb(&b, "uniform %s u_t%u;\n",
-           k->tex_kind[st] == NV2A_GL_TEX_CUBE ? "samplerCube"
-           : k->tex_kind[st] == NV2A_GL_TEX_3D ? "sampler3D"
-           : k->tex_kind[st] == NV2A_GL_TEX_SHADOW16 || k->tex_kind[st] == NV2A_GL_TEX_SHADOW24
-           ? "sampler2DShadow" : "sampler2D", st);
-    sb(&b, "uniform vec2 u_tscale[4];\nuniform vec4 u_c0[8];\nuniform vec4 u_c1[8];\n"
-           "uniform vec4 u_fc0;\nuniform vec4 u_fc1;\nuniform vec4 u_fogc;\n"
-           "uniform float u_aref;\n"
-           "uniform vec4 u_bm[4];\nuniform vec2 u_bso[4];\n"
-           "uniform vec4 u_lodb;\nuniform vec3 u_eye;\n"
-           "layout(location = 0) out vec4 o_color;\n");
-    /* Point sprites: every stage's coordinates are the position inside the
-     * point, (0,0) at its top left -- gl_PointCoord's t runs from the top in
-     * window space, and guest row 0 is GL row 0 (no flip), so t is turned
-     * over -- divided by the stage's scale, which the fetch multiplies by. */
-    if (k->point_sprite)
-        for (st = 0; st < 4; st++)
-            sb(&b, "#define v_t%u vec4(vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)"
-                   " / u_tscale[%u], 0.0, 1.0)\n", st, st);
+    io(&b, k);
     if (k->shade == NV2A_SHADE_COMBINERS
         && (k->bump_src[1] | k->bump_src[2] | k->bump_src[3]
             | k->tex_signed[0] | k->tex_signed[1] | k->tex_signed[2] | k->tex_signed[3]))
@@ -708,4 +747,14 @@ size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap)
         emit_alpha_test(&b, k->alpha_func);
     sb(&b, "  o_color = o;\n}\n");
     return b.overflow ? 0 : b.len;
+}
+
+size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap)
+{
+    return fragment_body(k, buf, cap, emit_io_gl);
+}
+
+size_t nv2a_vk_fragment_text(const Nv2aGlShaderKey *k, char *buf, size_t cap)
+{
+    return fragment_body(k, buf, cap, emit_io_vk);
 }

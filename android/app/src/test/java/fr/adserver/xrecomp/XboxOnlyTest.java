@@ -162,6 +162,74 @@ public class XboxOnlyTest {
         assertEquals(LibraryView.Sort.NAME, LibraryView.Sort.parse("console"));
     }
 
+    /** The driver of the Vulkan renderer: under Renderer, in Settings and in the game's own, and no other console. */
+    @Test
+    public void theVulkanDriverIsUnderTheRenderer() throws Exception {
+        library();
+        VkDrivers vk = VkDrivers.of(app);
+        VkDrivers.Driver d = vk.install(new java.io.ByteArrayInputStream(VkDriversTest.zip(VkDriversTest.good())),
+                                        VkDrivers.Origin.manual());
+        TestSupport.write(new File(vk.root(), d.id + VkDrivers.STATUS_SUFFIX), "unsupported\n".getBytes("UTF-8"));
+        for (String loc : new String[] { "en", "fr" }) {
+            RuntimeEnvironment.setQualifiers(loc + "-w1920dp-h1080dp-land-mdpi");
+            vk.setGameChoice("58420001", null);
+            GameStore.remember(app, new File(tmp.getRoot(), "games/Night Drive").getPath(), "Night Drive");
+            LauncherActivity a = launch();
+            a.goForTest(LauncherActivity.Screen.SETTINGS);
+            idle(400);
+            key(a, KeyEvent.KEYCODE_BUTTON_R1);
+            Widgets.MenuRow r = under(a, app.getString(R.string.OPT_GPU));
+            assertEquals(app.getString(R.string.OPT_VK_DRIVER), r.title);
+            assertEquals(app.getString(R.string.OPT_VK_DRIVER_DETAIL_XBOX_ONLY), r.description);
+            r.requestFocusFromTouch();
+            idle(300);
+            TestSupport.screenshot(a.getWindow().getDecorView(), "xbox-only-" + loc + "-vulkan-driver");
+            clean(a, loc + " settings, driver");
+            a.goForTest(LauncherActivity.Screen.DRIVERS);
+            idle(400);
+            clean(a, loc + " drivers");
+
+            a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
+            idle(400);
+            assertTrue(a.showGameTabForTest(LauncherActivity.TAB_GRAPHICS));
+            idle(400);
+            r = under(a, app.getString(R.string.OPT_GPU));
+            assertEquals(app.getString(R.string.OPT_VK_DRIVER), r.title);
+            r.requestFocusFromTouch();
+            r.cycler.step(1);
+            assertEquals(VkDrivers.SYSTEM, vk.gameChoice("58420001"));
+            r.cycler.step(1);
+            assertEquals("the driver this game starts with", d.id, vk.resolve("58420001").id);
+            idle(300);
+            assertTrue(a.descriptionForTest().contains(app.getString(R.string.VKD_LAST_UNSUPPORTED_XBOX_ONLY)));
+            clean(a, loc + " the game's driver");
+        }
+    }
+
+    private static void rows(View v, List<Widgets.MenuRow> out) {
+        if (v instanceof Widgets.MenuRow)
+            out.add((Widgets.MenuRow)v);
+        if (v instanceof ViewGroup)
+            for (int i = 0; i < ((ViewGroup)v).getChildCount(); i++)
+                rows(((ViewGroup)v).getChildAt(i), out);
+    }
+
+    private static Widgets.MenuRow row(LauncherActivity a, String title) {
+        List<Widgets.MenuRow> all = new ArrayList<>();
+        rows(a.getWindow().getDecorView(), all);
+        for (Widgets.MenuRow r : all)
+            if (title.equals(r.title))
+                return r;
+        return null;
+    }
+
+    /** The row that follows the one titled title. */
+    private static Widgets.MenuRow under(LauncherActivity a, String title) {
+        List<Widgets.MenuRow> all = new ArrayList<>();
+        rows(a.getWindow().getDecorView(), all);
+        return all.get(all.indexOf(row(a, title)) + 1);
+    }
+
     @Test
     public void noScreenNamesAnotherConsole() throws Exception {
         library();

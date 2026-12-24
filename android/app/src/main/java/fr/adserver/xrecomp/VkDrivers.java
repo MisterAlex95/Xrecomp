@@ -31,8 +31,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Custom Vulkan drivers for the N64 Vulkan RDP (an adrenotools package such as Mesa Turnip): validation, storage, the
- * active choice, and what ShellActivity hands to the native runtime. Drivers come from third parties and are never
+ * Custom Vulkan drivers for the N64's and the Xbox's Vulkan renderers (an adrenotools package such as Mesa Turnip):
+ * validation, storage, the active choice, and what ShellActivity hands to the native runtime. Drivers come from third parties and are never
  * part of the APK; they run as native code inside the game process.
  *
  * Layout (files/ of this app; a game's own app has its own):
@@ -706,11 +706,17 @@ final class VkDrivers {
         }
     }
 
+    /** The consoles whose Vulkan renderer opens the player's driver: the N64 (its RDP) and the Xbox (src/vk). */
+    static boolean usedBy(Console c) {
+        return c == Console.N64 || c == Console.XBOX;
+    }
+
     // ---- To the native runtime -------------------------------------------------------------------------------------
 
     /**
      * The variables for the game process, as ConsoleControls.runEnv: {name, value}, value null = unset. With a driver,
-     * all four set; without (system driver, or not an N64 game), all four unset. RECOMP_VK_DRIVER is left alone.
+     * all four set; without (system driver, or a console that uses none), all four unset. RECOMP_VK_DRIVER
+     * is left alone.
      */
     static List<String[]> runEnv(Driver d, String hookDir) {
         boolean on = d != null && hookDir != null;

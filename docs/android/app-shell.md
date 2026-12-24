@@ -40,7 +40,7 @@ with the plain shell, use `fr.adserver.xrecomp.dev` in their `adb` paths and `ru
 
 The launcher shows the original Xbox only for now (Alex, 2026-12-24). `XboxOnly.DEFAULT = false` brings every console back.
 - Hidden: the other consoles' games (library, network sources, first start), their saved files in Storage, the settings
-  and touch layouts only they read, the Vulkan driver row (the N64's), the N64 shader warm-up. Texts that name them have an
+  and touch layouts only they read, the N64 shader warm-up. Texts that name them have an
   Xbox wording (`strings_xbox_only.xml`, `XboxOnly.text`).
 - Kept: their runtimes in the APK, their games in the index, their saves, packs and records; Saves › Export and the cloud
   sync still take them. A console game's own app keeps working.
@@ -1472,20 +1472,21 @@ Device check: [framegen.md](../technical/framegen.md) and the Device checklist o
 
 ### Vulkan drivers
 
-The N64 Vulkan RDP can run on a Mesa Turnip driver instead of the system one (only the N64 Vulkan renderer, for
-now). **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
+The N64 Vulkan RDP and the Xbox's Vulkan renderer (`RECOMP_GPU=vulkan`, through `src/vk/host_vk_dev.c`) can run on a
+Mesa Turnip driver instead of the system one; OpenGL ES always uses the system's. **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
 zip), and it is downloaded into the app's own storage. `VkDriverIndex` makes the list and the download, `VkDrivers`
 keeps the drivers and the choice, `VkDriverStore` joins them (the `VkDriverIndex.Store` adapter, the readable
 texts), `LauncherActivity` draws the screen, `VkDriverShare` / `VkDriverProvider` hand the choice to a game's own
 app.
 
-**Settings › Graphics › Vulkan driver** (the last row of « All consoles »). The value is the default driver, the one
+**Settings › Graphics › Vulkan driver** (the last row of « All consoles »; under Renderer while the
+app shows the Xbox only). The value is the default driver, the one
 every game uses unless it has its own: **System** (the default), or its name and version (« Turnip … (Mesa 26.3.0) »);
-the description says it applies to the N64 Vulkan renderer for now, that a game can override it in its Options, and
-that a driver that does not work falls back to the device's driver, then the software renderer; when the default
+the description says which renderers use it, that a game can override it in its Options, and that a driver that does
+not work falls back to the device's driver, then the other renderer (Xbox: OpenGL ES; N64: software); when the default
 driver's last start went wrong, the description says how (below). A opens the Drivers screen.
 
-**A game's own driver** (per game, N64 games only for now): its Home › Options › **Vulkan driver** and the in-game
+**A game's own driver** (per game, N64 and Xbox games; an Xbox game has the row under Renderer): its Home › Options › **Vulkan driver** and the in-game
 menu › Settings › **Vulkan driver** cycle through « As in Settings (<the default's name>) » (the
 default), **System** (the device's driver whatever Settings says), and each installed driver. Saved at once in
 `files/settings/vk_driver_<KEY>` (the library key upper case, as `n64_pak_<KEY>`: a driver id, `system`, or
@@ -1515,7 +1516,7 @@ made while a game runs applies at its next start (the note says so). When the sc
 older than 24 h (or missing), the list is asked once by itself; nothing else is fetched.
 
 Last start (the native runtime's `vk_drivers/trying`, `vk_drivers/<id>.status` and `vk_drivers/last_start`,
-[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp)). Per driver: the runtime
+[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp-xbox-vulkan-renderer)). Per driver: the runtime
 writes each start's status both to `last_start` (`<id> <status>`, the last start with any driver) and to
 `<id>.status` (that driver's own); the app reads `<id>.status` first, else `last_start` when its line names the driver
 (a file from an older runtime). With per-game choices two games can use two drivers, and `last_start` alone would
@@ -3450,6 +3451,7 @@ seconds are: the slow parts of the run.
 | Xbox 360: `gpu_ms`, `gpu_cpu_ms`, `gpu_wait_ms`, `resolve_ms`, `resolve_read_ms`, `resolve_write_ms`, `guest_cpu_ms`, `turns`, `gpu_time_ms` | ms (turns: none) | per guest frame: the perf line's gpu field (its thread CPU time and the rest, waiting), resolves, perf2's guest CPU and scheduler turns, the GPU timer when the driver has one |
 | Xbox: `guest_cpu_ms`, `exec_cpu_ms`, `apu_cpu_ms`, `other_cpu_ms` | millisecond | per frame: the CPU time (work, no waiting) of the title's threads together, of the thread that runs the GPU commands, of the sound, and of the rest of the process (the driver's threads, the window, the app). `guest_ms` is a wall time and mixes work and waiting: compare these |
 | Xbox: `draws`, `arrays_made`, `sent_kb`, `hashed_kb` | none | per frame: draw calls, vertex arrays created, bytes sent to the GL driver (textures, vertices, indices) and bytes hashed to find what changed, in KB |
+| Xbox, Vulkan: `gpu_time_ms` | millisecond | per frame: the time the GPU worked (Vulkan timestamps, idle time left out). Near the frame's time: the GPU is what limits. Not there with OpenGL |
 | Xbox: `rss_mb` | none | the process's memory in RAM at the window's end, in MB (the GPU's own allocations are not all in it) |
 | Benchmark: `battery_c`, `thermal` | none | the battery's temperature (°C) and Android's thermal status (0 none … 6) as the window ended |
 | N64: `rsp_ms`, `rsp_share_pct` | ms, percent | the RSP's time per N64 frame and its share of the wall time, over the run (not in a Benchmark) |
@@ -3478,7 +3480,7 @@ player is asked to leave the controls alone (the library check's pad script is n
 **Compare the optimisations** (the Benchmark page; only for a game whose runtime offers some, the Xbox today, and with a
 save state). It answers « does this optimisation help on this device? » in one APK, on one scene. The newest state is
 loaded before each pass with everything on (`none`) or one optimisation off, there and back: `none, geom, words, words, geom,
-none` with two optimisations, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
+none` with these two, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
 10 s that do not count (caches and shaders after the load), then the Benchmark's 60 s. The result shows both passes of
 each setting; **Send the result** posts every pass as its own `game` transaction (`compare`, `pass`, `opt_off`). Two
 passes of the same setting that differ as much as the two settings do mean no conclusion.
@@ -3487,15 +3489,20 @@ passes of the same setting that differ as much as the two settings do mean no co
   when the state is saved over, or from the menu (Benchmark › Stop the benchmark).
 - The optimisations: `src/platform/host_measure.h` (`HOST_OPT_*`). `geom`: the Xbox renderer's geometry caches
   ([gpu-backend.md](../technical/gpu-backend.md), `RECOMP_GPU_GEOM_CACHE=0`). `words`: the pushbuffer's data words taken by runs
-  ([pushbuffer-executor.md](../technical/pushbuffer-executor.md#data-words-by-runs), `RECOMP_PB_RUNS=0`). A new one adds its bit, its name, a
+  ([pushbuffer-executor.md](../technical/pushbuffer-executor.md#data-words-by-runs), `RECOMP_PB_RUNS=0`). `vulkan`, or `opengl`
+  when the player chose Vulkan: not an optimisation but the other renderer ([gpu-backend.md](../technical/gpu-backend.md#vulkan-experimental)),
+  shown « With Vulkan »; when it cannot start or is lost, its passes are left out and the comparison goes on. A new one adds its bit, its name, a
   `host_opt_offer`, and reads `host_opt_on` where it acts; it must be safe to switch at any moment.
 
 Check on the device (Alex), Compare:
 1. An Xbox game, in a busy scene: menu › save a state, then menu › **Benchmark** › **Compare the optimisations**
-   (« 6 passes, about 7 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 6 … » and the same
+   (« 8 passes, about 10 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 8 … » and the same
    scene.
-2. At the end the menu shows « Everything on: … » « Without geom: … » and « Without words: … », two figures each. **Send the result**.
+2. At the end the menu shows « Everything on: … » « Without geom: … », « Without words: … » and « With Vulkan: … », two figures each
+   (no « With Vulkan » line: this device could not run it, say so with the log). **Send the result**.
 3. Start it again, open the menu, Benchmark › **Stop the benchmark**: the game goes on, no pass follows.
+4. Game settings › Graphics › **Renderer** › **Vulkan (experimental)**, start the game: the picture is the same as with GPU.
+   Note anything wrong with a screenshot, then set the renderer back to Auto.
 
 Check on the device (Alex):
 1. Settings › Advanced › Privacy › Send reports automatically **on**, Wi-Fi. Play a game 2 minutes, menu › Quit.

@@ -28,6 +28,7 @@
  *               Under opengles2 the desktop GL back end cannot share: the frame comes as pixels, the same picture
  *   gpuoverlay  the perf overlay (RECOMP_OVERLAY=1) drawn over a zero-copy frame
  *   gpuscan     scanlines drawn from a zero-copy frame
+ *   gpuvk       the grey frame as an image of Vulkan's (src/vk/host_vk_share.h), when C++ and a device are there
  *   gpuoff      RECOMP_GPU_ZERO_COPY=0: no sharing, the frame comes as pixels, the same picture
  *   keys        XBA-278, the window's own keys: F12 writes the frame shown (grey) to RECOMP_SCREENSHOT_DIR, F11 and
  *               Alt+Enter toggle fullscreen
@@ -48,6 +49,10 @@
 #define ZC_CASES 1
 #else
 #define ZC_CASES 0
+#endif
+
+#if ZC_VULKAN
+#include "vk/host_vk_share.h"
 #endif
 
 #include <dirent.h>
@@ -289,7 +294,45 @@ static const void *zc_pixels(const XboxFbGpuFrame *f, uint32_t *pitch, uint32_t 
 
 static void zc_drop(void *fence) { glDeleteSync((GLsync)fence); }
 
-static const XboxFbGpuFrame k_zc_frame = { FW, FH, zc_render, zc_pixels, zc_drop };
+static const XboxFbGpuFrame k_zc_frame = { .w = FW, .h = FH, .render = zc_render, .pixels = zc_pixels,
+                                           .drop = zc_drop };
+static const XboxFbGpuFrame *s_zc_frame = &k_zc_frame;
+
+#if ZC_VULKAN
+/* gpuvk: the producer is Vulkan's (src/vk), the grey frame in an image of its own. */
+static HostVkImg s_vk_src;
+static int vk_put(const XboxFbGpuFrame *f, int slot)
+{
+    int ok = host_vk_share_put(slot, &s_vk_src, f->w, f->h, f->w, f->h);
+    s_zc_renders += ok;
+    return ok;
+}
+static const XboxFbGpuFrame k_vk_frame = { .w = FW, .h = FH, .pixels = zc_pixels, .put = vk_put,
+                                           .texture = host_vk_share_texture, .drawn = host_vk_share_drawn };
+
+/* 1, or 0 without a Vulkan device. */
+static int vk_producer(void)
+{
+    VkBufferImageCopy at = { 0, 0, 0, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { FW, FH, 1 } };
+    char why[256] = "";
+    VkBuffer buf;
+    void *p;
+
+    if (!host_vk_open("test", why, sizeof why)) {
+        printf("  %s: no Vulkan: %s\n", s_case, why);
+        return 0;
+    }
+    CHECK(host_vk_img_make(&s_vk_src, FW, FH, VK_FORMAT_R8G8B8A8_UNORM,
+                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
+    p = host_vk_staging((size_t)FW * FH * 4, &buf, &at.bufferOffset);
+    CHECK(p != NULL);
+    memcpy(p, s_zc_rgbx, (size_t)FW * FH * 4);
+    host_vk_img_to(&s_vk_src, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vk.CmdCopyBufferToImage(host_vk_cmd(), buf, s_vk_src.img, s_vk_src.layout, 1, &at);
+    s_zc_frame = &k_vk_frame;
+    return 1;
+}
+#endif
 
 /* Presents the zero-copy frame until the window has drawn it and written the capture. */
 static int zc_shot(Ppm *out)
@@ -300,7 +343,7 @@ static int zc_shot(Ppm *out)
     unlink(path);
     xbox_FramebufferWindowCapture(path);
     for (int i = 0; i < 200; i++) {
-        xbox_FramebufferWindowPresentHost(&k_zc_frame, FW, FH, 0, XBOX_FB_HOST_GPU);
+        xbox_FramebufferWindowPresentHost(s_zc_frame, FW, FH, 0, XBOX_FB_HOST_GPU);
         sleep_ms(25);
         if (access(path, R_OK) == 0)
             break;
@@ -339,10 +382,22 @@ static int gpu_case(void)
     GLuint src;
 
     s_zc_rgbx = grey_frame(1);
+#if ZC_VULKAN
+    if (!strcmp(s_case, "gpuvk")) {
+        const char *why = NULL;
+        if (!vk_producer())
+            return 0;
+        want_shared = host_vk_share_ok(&why);
+        printf("  %s: %s\n", s_case, want_shared ? "the window draws Vulkan's images" : why);
+        /* The one device here is Mesa's, for both. */
+        CHECK(want_shared || strncmp(vk.props.deviceName, "llvmpipe", 8));
+    } else
+#endif
     if (!nv2a_gl_context_create()) {
         fprintf(stderr, "  FAIL %s: no GL context for the producer\n", s_case);
         return 1;
     }
+    if (s_zc_frame == &k_zc_frame) {
     shared = nv2a_gl_context_shared();
     glGenTextures(1, &src);
     glBindTexture(GL_TEXTURE_2D, src);
@@ -353,6 +408,7 @@ static int gpu_case(void)
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src, 0);
     printf("  %s: producer context %s the window's\n", s_case, shared ? "shares" : "does not share");
     CHECK(shared == want_shared);
+    }
 
     if (!strcmp(s_case, "gpuscan")) {
         /* The picture shader's pass over a zero-copy frame. */
@@ -594,6 +650,9 @@ static const Case k_cases[] = {
     { "gpuoverlay", NULL, NULL, "RECOMP_OVERLAY", "1" },
     { "gpuscan", "scanlines", NULL, NULL, NULL },
     { "gpuoff", NULL, NULL, "RECOMP_GPU_ZERO_COPY", "0" },
+#if ZC_VULKAN
+    { "gpuvk", NULL, NULL, NULL, NULL },
+#endif
 #endif
 };
 
@@ -631,7 +690,9 @@ static int case_child(const void *arg)
     unsetenv("RECOMP_HEADLESS");
     unsetenv("RECOMP_LSFG");
     unsetenv("RECOMP_OVERLAY");
-    if (!strncmp(c->name, "gpu", 3))
+    if (!strcmp(c->name, "gpuvk"))
+        setenv("RECOMP_GPU", "vulkan", 1);
+    else if (!strncmp(c->name, "gpu", 3))
         setenv("RECOMP_GPU", "1", 1);   /* the window shares its context with the GL back end's */
     else
         setenv("RECOMP_GPU", "0", 1);

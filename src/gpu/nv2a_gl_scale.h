@@ -88,6 +88,13 @@ enum { NV2A_GL_SCALE_UNSET, NV2A_GL_SCALE_FIXED, NV2A_GL_SCALE_AUTO, NV2A_GL_SCA
 int nv2a_gl_scale_choose(const char *gpu_scale, const char *upscale, float *scale,
                          const char **key);
 
+/* The whole configuration from the environment: the scale (above; "auto" is the
+ * window's drawable height / 480, at most 3, 1 without a window; never more than
+ * max_tex / 640), RECOMP_GPU_SCALE_SHADOW, _TARGETS and _STICKY. Logged as
+ * [tag]. */
+void nv2a_gl_scale_from_env(Nv2aGlScaleConfig *cfg, const char *tag, uint32_t display_w,
+                            uint32_t display_h, uint32_t max_tex);
+
 /* round(v * sc). */
 uint32_t nv2a_gl_scale_px(uint32_t v, float sc);
 

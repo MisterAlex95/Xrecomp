@@ -12,6 +12,13 @@
  * the CPU rasteriser draws. Returns 1 if the back end was registered. */
 int nv2a_gl_install_from_env(void);
 
+/* Another back end draws from here on, for a while (nv2a_gpu.c): what only the GPU holds goes to guest memory and the
+ * caches with it; the context and the registration's settings stay for the next nv2a_gl_install_from_env. Executor
+ * thread. */
+void nv2a_gl_rest(void);
+/* Called at the end of every flip, on the executor thread. */
+void nv2a_gl_set_after_flip(void (*f)(void));
+
 /* The window's drawable size in real (HiDPI) pixels. The SDL presenter
  * calls it once its renderer exists, before the guest starts; a headless
  * run never does. With it the back end may hand frames to the window at

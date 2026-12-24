@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char *const nv2a_gl_vsh_capture_names[8] = {
@@ -70,9 +71,21 @@ static uint32_t reads_of(uint32_t mac, uint32_t ilu)
     return r;
 }
 
+/* c[i] is read: the range grows. */
+static void c_read(Nv2aGlVshInfo *info, uint32_t i)
+{
+    uint32_t end = info->c_lo + info->c_n;
+
+    if (!info->c_n || i < info->c_lo)
+        info->c_lo = i;
+    if (!info->c_n || i >= end)
+        end = i + 1;
+    info->c_n = end - info->c_lo;
+}
+
 /* Source `which` (0 A, 1 B, 2 C) as a GLSL expression (dec_src/dec_read). */
 static void src_expr(char *o, size_t n, const uint32_t *ins, int which,
-                     Nv2aGlVshInfo *info)
+                     uint32_t flags, Nv2aGlVshInfo *info)
 {
     static const char sw[] = "xyzw";
     uint32_t neg, swz, mux, reg;
@@ -103,7 +116,9 @@ static void src_expr(char *o, size_t n, const uint32_t *ins, int which,
             snprintf(base, sizeof base, "c[vsh_ci(a0 + %u)]", ci);
             info->relative = 1;
         } else {
-            snprintf(base, sizeof base, "c[%u]", ci < 192 ? ci : 0u);
+            ci = ci < 192 ? ci : 0u;
+            snprintf(base, sizeof base, flags & NV2A_GL_VSH_VULKAN ? "c[%u - C0]" : "c[%u]", ci);
+            c_read(info, ci);
         }
     }
     if (swz == 0x1B)
@@ -167,7 +182,6 @@ static const char k_helpers[] =
 
 /* fog_factor() in nv2a_pb_exec.c. */
 static const char k_fog[] =
-    "uniform vec4 u_fog;\n"
     "float vsh_fog(float d) {\n"
     "  if (u_fog.w == 0.0) return 1.0;\n"
     "  float f;\n"
@@ -265,6 +279,20 @@ int nv2a_gl_vsh_attr(uint32_t type, uint32_t size, Nv2aGlVshAttr *out)
     }
 }
 
+int nv2a_vk_vsh_attr(uint32_t type, uint32_t size, Nv2aGlVshAttr *out)
+{
+    if (!nv2a_gl_vsh_attr(type, size, out))
+        return 0;
+    if (type == 5)
+        out->fmt = NV2A_GL_VSH_IN_SHORT;
+    if (size == 3 && (type == 1 || type == 4 || type == 5)) {
+        out->comps = 4;
+        if (type != 1)                      /* IN_SNORM already knows how many are the title's */
+            out->fmt |= NV2A_GL_VSH_IN_W1;
+    }
+    return 1;
+}
+
 size_t nv2a_gl_vsh_body(const uint32_t (*ins)[4], uint32_t count, uint32_t flags,
                         char *buf, size_t cap, Nv2aGlVshInfo *info_out)
 {
@@ -282,7 +310,7 @@ size_t nv2a_gl_vsh_body_fmt(const uint32_t (*ins)[4], uint32_t count, uint32_t f
     Sb body;
     Nv2aGlVshInfo info;
     static char prog[65536];        /* the program, written before the inputs are known */
-    uint32_t n, k, final = 0;
+    uint32_t n, final = 0;
 
     memset(&info, 0, sizeof info);
     if (!cap)
@@ -301,9 +329,9 @@ size_t nv2a_gl_vsh_body_fmt(const uint32_t (*ins)[4], uint32_t count, uint32_t f
 
         sb(&body, "  // %u\n", n);
         /* Every source before any write (both units read first). */
-        if (reads & 1) { src_expr(s, sizeof s, w, 0, &info); sb(&body, "  A = %s;\n", s); }
-        if (reads & 2) { src_expr(s, sizeof s, w, 1, &info); sb(&body, "  B = %s;\n", s); }
-        if (reads & 4) { src_expr(s, sizeof s, w, 2, &info); sb(&body, "  C = %s;\n", s); }
+        if (reads & 1) { src_expr(s, sizeof s, w, 0, flags, &info); sb(&body, "  A = %s;\n", s); }
+        if (reads & 2) { src_expr(s, sizeof s, w, 1, flags, &info); sb(&body, "  B = %s;\n", s); }
+        if (reads & 4) { src_expr(s, sizeof s, w, 2, flags, &info); sb(&body, "  C = %s;\n", s); }
         emit_mac(&body, mac);
         emit_ilu(&body, ilu);
         /* MAC temp write (ARL writes only a0), then the ILU's: R1 when paired
@@ -344,7 +372,7 @@ static uint32_t ffp_mv_row(uint32_t k, uint32_t r)
 }
 
 size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t formats,
-                            char *buf, size_t cap)
+                            char *buf, size_t cap, Nv2aGlVshInfo *info_out)
 {
     static char prog[32768];
     Sb b = { buf, cap, 0, 0 }, body = { prog, sizeof prog, 0, 0 };
@@ -557,7 +585,36 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
     }
     if (body.overflow)
         return 0;
-    return vsh_emit(b, prog, info, flags, formats, NULL);
+    {
+        const char *t = prog;
+        c_read(&info, 0);
+        while ((t = strstr(t, "c[")) != NULL)
+            c_read(&info, (uint32_t)strtoul(t += 2, NULL, 10));
+    }
+    return vsh_emit(b, prog, info, flags, formats, info_out);
+}
+
+/* The declarations of a Vulkan shader: those of a GL one, given their places. */
+static void emit_io_vk(Sb *b, const Nv2aGlVshInfo *info, uint64_t formats)
+{
+    uint32_t k;
+
+    sb(b, "#version 450\n#define C0 %u\n"
+          "layout(std140, set = 2, binding = 0) uniform C { vec4 c[%u]; };\n"
+          "layout(push_constant) uniform P { vec4 u_vp; float u_psize; vec4 u_xf; vec4 u_fog; };\n%s",
+       info->c_lo, info->c_n, k_fog);
+    for (k = 0; k < 16; k++) {
+        uint32_t f = (uint32_t)(formats >> (4 * k)) & 0xFu;
+        if (info->inputs & (1u << k))
+            sb(b, "layout(location = %u) in %s %c%u;\n", k,
+               (f & 3u) == NV2A_GL_VSH_IN_PACKED ? "int"
+               : (f & 3u) == NV2A_GL_VSH_IN_SNORM || (!(f & 3u) && (f & NV2A_GL_VSH_IN_SHORT)) ? "ivec4" : "vec4",
+               f ? 'i' : 'v', k);
+    }
+    sb(b, "layout(location = 0) out vec4 v_d0;\nlayout(location = 1) out vec4 v_d1;\n"
+          "layout(location = 2) out float v_fog;\n");
+    for (k = 0; k < 4; k++)
+        sb(b, "layout(location = %u) out vec4 v_t%u;\n", 3 + k, k);
 }
 
 /* The shader around a body (`prog`, which reads v0..v15 and writes R12, o_d0,
@@ -566,10 +623,18 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
 static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flags,
                        uint64_t formats, Nv2aGlVshInfo *info_out)
 {
+    const int vk = (flags & NV2A_GL_VSH_VULKAN) != 0;
     uint32_t k;
 
-    sb(&b, "uniform vec4 c[192];\n");
-    for (k = 0; k < 16; k++) {
+    if (info.relative || !info.c_n) {
+        info.c_lo = 0;
+        info.c_n = info.relative ? 192 : 1;
+    }
+    if (vk)
+        emit_io_vk(&b, &info, formats);
+    else
+        sb(&b, "uniform vec4 c[192];\n");
+    for (k = 0; k < 16 && !vk; k++) {
         uint32_t f = (uint32_t)(formats >> (4 * k)) & 3u;
         if (!(info.inputs & (1u << k)))
             continue;
@@ -583,8 +648,9 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
     if (flags & NV2A_GL_VSH_CAPTURE) {
         for (k = 0; k < 8; k++)
             sb(&b, "out vec4 %s;\n", nv2a_gl_vsh_capture_names[k]);
-    } else {
-        sb(&b, "uniform vec4 u_vp;\nuniform vec4 u_xf;\nuniform float u_psize;\n%s", k_fog);
+    } else if (!vk) {
+        sb(&b, "uniform vec4 u_vp;\nuniform vec4 u_xf;\nuniform float u_psize;\n"
+               "uniform vec4 u_fog;\n%s", k_fog);
         sb(&b, "out vec4 v_d0;\nout vec4 v_d1;\nout float v_fog;\n"
                "out vec4 v_t0;\nout vec4 v_t1;\nout vec4 v_t2;\nout vec4 v_t3;\n");
     }
@@ -606,9 +672,12 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
     /* Raw inputs as fetch_attr reads them. */
     for (k = 0; k < 16; k++) {
         uint32_t f = (uint32_t)(formats >> (4 * k)) & 0xFu;
-        if (!(info.inputs & (1u << k)) || !(f & 3u))
+        if (!(info.inputs & (1u << k)) || !(vk ? f : f & 3u))
             continue;
         switch (f & 3u) {
+        case NV2A_GL_VSH_IN_AS_IS:          /* Vulkan: a short, or no fourth component */
+            sb(&b, "  vec4 v%u = vec4(i%u%s;\n", k, k, f & NV2A_GL_VSH_IN_W1 ? ".xyz, 1.0)" : ")");
+            break;
         case NV2A_GL_VSH_IN_BGRA:
             sb(&b, "  vec4 v%u = i%u.zyxw;\n", k, k);
             break;
@@ -617,7 +686,13 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
                 { "x", "yzw" }, { "xy", "zw" }, { "xyz", "w" }, { "xyzw", NULL }
             };
             uint32_t n = f >> 2;
-            if (sw[n][1])
+            if (vk && n == 2)
+                sb(&b, "  vec4 v%u = vec4(vec3(i%u.xyz) / 32767.0, 1.0);\n", k, k);
+            else if (vk && n < 2)
+                sb(&b, "  vec4 v%u = vec4(vec2(i%u.xy) / 32767.0, 0.0, 1.0);\n", k, k);
+            else if (vk)
+                sb(&b, "  vec4 v%u = vec4(i%u) / 32767.0;\n", k, k);
+            else if (sw[n][1])
                 sb(&b, "  vec4 v%u = vec4(i%u.%s / 32767.0, i%u.%s);\n", k, k, sw[n][0],
                    k, sw[n][1]);
             else
@@ -646,7 +721,8 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
                "  p.xy *= u_xf.xy;\n"
                "  gl_Position = vec4((p.x * u_vp.x - 1.0) * p.w,\n"
                "                     (p.y * u_vp.y - 1.0) * p.w,\n"
-               "                     ((p.z - u_xf.z) * u_vp.z - 1.0) * p.w, p.w);\n");
+               "                     (%s) * p.w, p.w);\n",
+           vk ? "(p.z - u_xf.z) * u_vp.z" : "(p.z - u_xf.z) * u_vp.z - 1.0");
         if (flags & NV2A_GL_VSH_CLIP_DISTANCE)
             sb(&b, "  gl_ClipDistance[0] = (p.z - u_xf.z) * p.w;\n");
         sb(&b, "  v_d0 = vsh_sat(o_d0); v_d1 = vsh_sat(o_d1); v_fog = vsh_fog(o_fog.x);\n"

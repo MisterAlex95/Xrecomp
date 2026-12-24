@@ -107,7 +107,7 @@
 #include "keyboard_sdl.h"     /* src/input: keys into the pad stand-in */
 #include "xinput_xbox.h"
 #if defined(XBOXRECOMP_HAVE_GPU)
-#include "nv2a_gl.h"          /* src/gpu: RECOMP_GPU=1 */
+#include "nv2a_gpu.h"         /* src/gpu: RECOMP_GPU */
 #endif
 #if defined(XBOXRECOMP_LSFG)
 #include "framegen_pacer.h"   /* src/framegen: RECOMP_LSFG=1 */
@@ -148,9 +148,12 @@ struct fb_slot {
      * gl_tex (w x h, RGBA: format XBGR8888 when read back). acquire: the
      * back end's fence, waited for before the first draw (main thread, then
      * NULL); release: the window's fence after its last draw from it, handed
-     * back with the slot. Both GLsync. */
+     * back with the slot. Both GLsync.
+     * from: instead of all these, the back end's own way to the texture
+     * (XboxFbGpuFrame.put: Vulkan), which gpu_acquire asks for gl_tex. */
     int      gpu;
     unsigned gl_tex;
+    const XboxFbGpuFrame *from;
     void    *acquire, *release;
 };
 
@@ -256,9 +259,14 @@ static void perf_summary(void *ctx, int which, const struct host_perf_figures *f
     host_perf_kv_num(kv, "arrays_made", D(HOST_COUNT_ARRAYS));
     host_perf_kv_num(kv, "sent_kb", D(HOST_COUNT_SENT_BYTES) / 1024.0);
     host_perf_kv_num(kv, "hashed_kb", D(HOST_COUNT_HASHED_BYTES) / 1024.0);
+    if (D(HOST_COUNT_GPU_FRAMES) > 0)
+        host_perf_kv_num(kv, "gpu_time_ms", D(HOST_COUNT_GPU_NS) / D(HOST_COUNT_GPU_FRAMES) / 1e6);
 #undef D
     host_perf_kv_num(kv, "rss_mb", host_rss_mb());
     host_perf_kv_word(kv, "opt_off", host_opt_off_name());
+#if defined(XBOXRECOMP_HAVE_GPU)
+    host_perf_kv_word(kv, "renderer", nv2a_gpu_name());
+#endif
 }
 
 /* At a flip (the executor's thread). */
@@ -1003,7 +1011,7 @@ static struct {
 #define FGL_ALREADY_SIGNALED      0x911Au
 #define FGL_CONDITION_SATISFIED   0x911Cu
 
-static int s_gpu_ready;                  /* set before the guest starts: the window draws zero-copy frames */
+static int s_gpu_ready;                  /* set before the guest starts: the zero-copy frames the window draws, XBOX_FB_GPU_* */
 static volatile int s_gpu_off;           /* SDL's context was lost (SDL_RENDER_DEVICE_RESET): no more */
 static const char *s_gpu_no;             /* executor thread: why the window last refused (logged on change) */
 
@@ -1049,21 +1057,30 @@ static int gpu_take_locked(const XboxFbGpuFrame *f)
     unsigned tex;
     int taken = 0;
 
-    if (!f->render || !f->w || !f->h || f->w > 8192 || f->h > 8192 || !gpu_frames_wanted())
+    if (!(s_gpu_ready & (f->put ? XBOX_FB_GPU_PUT : f->render ? XBOX_FB_GPU_RENDER : 0)) || !f->w || !f->h || f->w > 8192 || f->h > 8192 || !gpu_frames_wanted())
         return 0;
     __atomic_add_fetch(&s_in_present, 1, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&s_running, __ATOMIC_SEQ_CST)) {
         s = &s_slot[s_back];
-        rel = s->release;
-        s->release = NULL;
-        if (s->acquire && f->drop)
-            f->drop(s->acquire);       /* published, never shown */
-        s->acquire = NULL;
-        tex = f->render(f, s_back, rel, &acq);
+        if (f->put) {
+            /* No GL context on this thread: fences OpenGL's back end left here (another renderer until now) stay for
+             * it, or for the main thread. */
+            tex = f->put(f, s_back) != 0;
+        } else {
+            rel = s->release;
+            s->release = NULL;
+            if (s->acquire && f->drop)
+                f->drop(s->acquire);   /* published, never shown */
+            s->acquire = NULL;
+            tex = f->render(f, s_back, rel, &acq);
+        }
         if (tex) {
             uint32_t fmt = SDL_PIXELFORMAT_XBGR8888;
-            s->gl_tex = tex;
-            s->acquire = acq;
+            s->from = f->put ? f : NULL;
+            if (!f->put) {
+                s->gl_tex = tex;
+                s->acquire = acq;
+            }
             s->w = f->w;
             s->h = f->h;
             s->pitch = f->w * 4u;
@@ -1089,12 +1106,10 @@ static int gpu_take_locked(const XboxFbGpuFrame *f)
     return taken;
 }
 
-/* A fence of the back end's, waited for on the main thread (bounded) and deleted. */
-static void gpu_acquire(struct fb_slot *s)
+/* The slot's texture, the back end's fence waited for on the main thread (bounded) and deleted. */
+static unsigned gpu_acquire(struct fb_slot *s)
 {
-    if (!s->acquire)
-        return;
-    if (s_gl.ClientWaitSync) {
+    if (s->acquire && s_gl.ClientWaitSync) {
         unsigned r = s_gl.ClientWaitSync((GpuSync)s->acquire, 0, 100000000ull);   /* 100 ms */
         if (r != FGL_ALREADY_SIGNALED && r != FGL_CONDITION_SATISFIED) {
             static int said;
@@ -1104,11 +1119,16 @@ static void gpu_acquire(struct fb_slot *s)
         s_gl.DeleteSync((GpuSync)s->acquire);
     }
     s->acquire = NULL;
+    return s->from ? s->from->texture((int)(s - s_slot)) : s->gl_tex;
 }
 
 /* After a draw from slot s's texture: the fence the back end waits for before writing it again. */
 static void gpu_release(struct fb_slot *s)
 {
+    if (s->from) {
+        s->from->drawn((int)(s - s_slot));
+        return;
+    }
     if (s->release)
         s_gl.DeleteSync((GpuSync)s->release);
     s->release = s_gl.FenceSync(FGL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1119,17 +1139,16 @@ static void gpu_release(struct fb_slot *s)
 static int gpu_read(struct fb_slot *s, uint8_t *px)
 {
     int fb_was = 0, pack = 4;
-    unsigned fb = 0;
+    unsigned fb = 0, tex;
     int ok;
 
-    if (!s->gpu || !s->gl_tex || !s_gpu_ready)
+    if (!s->gpu || !s_gpu_ready || !(tex = gpu_acquire(s)))
         return 0;
-    gpu_acquire(s);
     s_gl.GetIntegerv(FGL_FRAMEBUFFER_BINDING, &fb_was);
     s_gl.GetIntegerv(FGL_PACK_ALIGNMENT, &pack);
     s_gl.GenFramebuffers(1, &fb);
     s_gl.BindFramebuffer(FGL_FRAMEBUFFER, fb);
-    s_gl.FramebufferTexture2D(FGL_FRAMEBUFFER, FGL_COLOR_ATTACHMENT0, FGL_TEXTURE_2D, s->gl_tex, 0);
+    s_gl.FramebufferTexture2D(FGL_FRAMEBUFFER, FGL_COLOR_ATTACHMENT0, FGL_TEXTURE_2D, tex, 0);
     ok = s_gl.CheckFramebufferStatus(FGL_FRAMEBUFFER) == FGL_FRAMEBUFFER_COMPLETE;
     if (ok) {
         s_gl.PixelStorei(FGL_PACK_ALIGNMENT, 4);
@@ -1161,7 +1180,7 @@ static int gpu_copy_front(uint8_t **dst, uint32_t *w, uint32_t *h, uint64_t *asp
     struct fb_slot *s = &s_slot[s_front];
     uint8_t *p;
 
-    if (!s->gpu || !s->gl_tex || !s->w || !s->h)
+    if (!s->gpu || !s->w || !s->h)
         return 0;
     p = (uint8_t *)realloc(*dst, (size_t)s->w * s->h * 4);
     if (!p)
@@ -1941,12 +1960,14 @@ static int gpu_draw(SDL_Renderer *ren, struct fb_slot *s, int linear, uint64_t a
     int p = xshader_preset(), active = 0, bound = 0, preset;
     uint32_t th = s->h, y0 = 0, rows = th;
     PresentShaderProg *sp;
-    unsigned err;
+    unsigned err, tex;
 
-    if (!s_gpu_ready || !s->gpu || !s->gl_tex || !rw || !rh)
+    if (!s_gpu_ready || !s->gpu || !rw || !rh)
         return 0;
     SDL_RenderFlush(ren);   /* the clear first; SDL's context is current from here */
-    gpu_acquire(s);
+    tex = gpu_acquire(s);
+    if (!tex)
+        return 0;
     preset = p != HOST_SHADER_NONE;
     sp = preset ? &s_xsprog[p] : &s_gpu_prog;
     if (!present_shader_build(sp, (PresentGlsl)s_xshader_glsl, preset ? p : PRESENT_SHADER_AREA, "[FBWIN]")) {
@@ -1964,7 +1985,7 @@ static int gpu_draw(SDL_Renderer *ren, struct fb_slot *s, int linear, uint64_t a
     s_gl.GetIntegerv(FGL_ACTIVE_TEXTURE, &active);
     s_gl.ActiveTexture(FGL_TEXTURE0);
     s_gl.GetIntegerv(FGL_TEXTURE_BINDING_2D, &bound);
-    s_gl.BindTexture(FGL_TEXTURE_2D, s->gl_tex);
+    s_gl.BindTexture(FGL_TEXTURE_2D, tex);
     linear = linear || p == HOST_SHADER_SHARP || p == HOST_SHADER_FXAA || p == HOST_SHADER_CAS;
     s_gl.TexParameteri(FGL_TEXTURE_2D, FGL_TEXTURE_MIN_FILTER, linear ? FGL_LINEAR : FGL_NEAREST);
     s_gl.TexParameteri(FGL_TEXTURE_2D, FGL_TEXTURE_MAG_FILTER, linear ? FGL_LINEAR : FGL_NEAREST);
@@ -1994,7 +2015,7 @@ static int gpu_draw(SDL_Renderer *ren, struct fb_slot *s, int linear, uint64_t a
 }
 
 /* After the renderer (its context current), before the guest: whether this window can draw zero-copy frames, told
- * to the GL back end (nv2a_gl_present_share), which logs the mode once its context exists. Needs SDL's opengl or
+ * to the render back end (nv2a_gpu_present_share), which logs the mode once its context exists. Needs SDL's opengl or
  * opengles2 renderer on EGL, a context with sync objects (GL 3.2, GLES 3.0) and the calls above. */
 static void gpu_window_init(void)
 {
@@ -2032,7 +2053,7 @@ static void gpu_window_init(void)
             refuse = why;
         }
     }
-    s_gpu_ready = nv2a_gl_present_share(refuse ? NULL : gpu_frames_wanted, refuse);
+    s_gpu_ready = nv2a_gpu_present_share(refuse ? NULL : gpu_frames_wanted, refuse);
 #endif
 }
 
@@ -2113,7 +2134,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
      * Before the guest starts, windowed or not; its context lives on the
      * executor thread, frames still reach this window through guest
      * memory (src/gpu/nv2a_gl.c). */
-    gpu_installed = nv2a_gl_install_from_env();
+    gpu_installed = nv2a_gpu_install_from_env();
 #endif
     (void)gpu_installed;
     if (!env_on("RECOMP_FB_WINDOW") || env_on("RECOMP_HEADLESS")) {
@@ -2187,7 +2208,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
          * frames. */
         int ow = 0, oh = 0;
         if (SDL_GetRendererOutputSize(ren, &ow, &oh) == 0 && ow > 0 && oh > 0)
-            nv2a_gl_set_display_size((uint32_t)ow, (uint32_t)oh);
+            nv2a_gpu_set_display_size((uint32_t)ow, (uint32_t)oh);
     }
 #endif
     if (gpu_installed)
@@ -2318,7 +2339,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                          * (its texture cannot be drawn again; black until then). */
                         __atomic_store_n(&s_gpu_off, 1, __ATOMIC_RELEASE);
 #if defined(XBOXRECOMP_HAVE_GPU)
-                        nv2a_gl_present_window_lost();
+                        nv2a_gpu_present_window_lost();
 #endif
                         fprintf(stderr, "  [FBWIN] GL context lost: zero-copy frames off\n");
                     }
