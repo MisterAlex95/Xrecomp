@@ -1004,7 +1004,8 @@ public class PrepareService extends Service {
             b.setContentText(getString(R.string.PREPARE_STARTING)).setProgress(0, 0, true);
         } else {
             String step = stepName(this, s.id);
-            String text = s.step > 0 ? getString(R.string.PREPARE_NOTIF_STEP, s.step, s.n, step) : step;
+            int stage = PrepareProtocol.stage(s.id);
+            String text = stage > 0 ? getString(R.string.PREPARE_NOTIF_STEP, stage, PrepareProtocol.STAGES, step) : step;
             if (s.eta >= 0)
                 text += " · " + getString(R.string.PREPARE_ETA, PrepareProtocol.formatEta(s.eta));
             b.setContentText(text);

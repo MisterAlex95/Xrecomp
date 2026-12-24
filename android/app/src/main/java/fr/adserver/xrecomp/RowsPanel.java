@@ -97,7 +97,7 @@ final class RowsPanel extends PanelView {
         if (dimmed) {   // the row's name alone, faint: pure black elsewhere (burn-in)
             if (current < names.size()) {
                 text.setTextSize(40);
-                text.setColor(Theme.alpha(Theme.TEXT, 0.28f));
+                text.setColor(Theme.alpha(dimInk(Theme.TEXT), 0.28f));
                 c.drawText(Widgets.fit(names.get(current), text, 700), 60, 360, text);
             }
             return;

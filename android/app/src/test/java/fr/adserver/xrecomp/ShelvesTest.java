@@ -345,7 +345,7 @@ public class ShelvesTest {
         TestSupport.screenshot(p, "shelves-second");
         a.goForTest(LauncherActivity.Screen.SETTINGS);
         idle(300);
-        assertTrue(a.companionForTest().screen().content() instanceof LauncherPanel);
+        assertTrue(a.companionForTest().screen().content() instanceof ExplainPanel);
         a.goForTest(LauncherActivity.Screen.LIBRARY);
         idle(400);
         assertTrue(a.companionForTest().screen().content() instanceof RowsPanel);

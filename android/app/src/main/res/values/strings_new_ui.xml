@@ -113,4 +113,23 @@
         <item quantity="one">%d game</item>
         <item quantity="other">%d games</item>
     </plurals>
+    <!-- The second screen -->
+    <string name="PANEL_KEEP_BROWSING">Keep browsing</string>
+    <string name="PANEL_PREPARE_GOES_ON">It goes on while you browse or use another app.</string>
+    <string name="PANEL_SAVE">Save</string>
+    <string name="PANEL_LOAD">Load</string>
+    <string name="PANEL_FAST">Fast</string>
+    <string name="PANEL_LOG">Log</string>
+    <string name="PANEL_SOUND">Sound</string>
+    <string name="PANEL_MUTE">Mute</string>
+    <string name="PANEL_UNMUTE">Sound on</string>
+    <string name="PANEL_NOT_HERE">Not available</string>
+    <string name="PANEL_SAVE_IN">Save in which slot?</string>
+    <string name="PANEL_LOAD_FROM">Load which slot?</string>
+    <string name="PANEL_HOLD_REPLACE">Hold to replace</string>
+    <string name="PANEL_HOLD_LOAD">Hold to load</string>
+    <string name="PANEL_SLOT">Slot %1$d</string>
+    <string name="PANEL_CLOSE">Close</string>
+    <string name="PANEL_DRAWS">%1$s · %2$d draws</string>
+    <string name="PANEL_PAUSED">Game paused</string>
 </resources>

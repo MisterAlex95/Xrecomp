@@ -113,4 +113,23 @@
         <item quantity="one">%d jeu</item>
         <item quantity="other">%d jeux</item>
     </plurals>
+    <!-- The second screen -->
+    <string name="PANEL_KEEP_BROWSING">Continuer à naviguer</string>
+    <string name="PANEL_PREPARE_GOES_ON">Elle continue pendant que vous naviguez ou utilisez une autre app.</string>
+    <string name="PANEL_SAVE">Sauver</string>
+    <string name="PANEL_LOAD">Charger</string>
+    <string name="PANEL_FAST">Accélérer</string>
+    <string name="PANEL_LOG">Journal</string>
+    <string name="PANEL_SOUND">Son</string>
+    <string name="PANEL_MUTE">Couper</string>
+    <string name="PANEL_UNMUTE">Remettre</string>
+    <string name="PANEL_NOT_HERE">Indisponible</string>
+    <string name="PANEL_SAVE_IN">Sauver dans quel emplacement ?</string>
+    <string name="PANEL_LOAD_FROM">Charger quel emplacement ?</string>
+    <string name="PANEL_HOLD_REPLACE">Maintenir : remplacer</string>
+    <string name="PANEL_HOLD_LOAD">Maintenir : charger</string>
+    <string name="PANEL_SLOT">Emplacement %1$d</string>
+    <string name="PANEL_CLOSE">Fermer</string>
+    <string name="PANEL_DRAWS">%1$s · %2$d dessins</string>
+    <string name="PANEL_PAUSED">Jeu en pause</string>
 </resources>

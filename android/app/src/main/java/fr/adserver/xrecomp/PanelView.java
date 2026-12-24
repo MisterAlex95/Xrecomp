@@ -52,6 +52,9 @@ abstract class PanelView extends View {
         /** PAD: the wButtons bits and the analog-button mask (bit i = bAnalogButtons[i] at 255) it holds. */
         int padButtons, padAnalog;
         boolean on, enabled = true, accent;
+        /** The new interface's tiles (BoardPanel): the icon, and a held action that cannot be taken back. */
+        Widgets.Icon glyph;
+        boolean danger;
 
         Button(int id, Kind kind, float l, float t, float r, float b, PanelIcons.Icon icon, String label, String hint) {
             this.id = id;
@@ -109,7 +112,7 @@ abstract class PanelView extends View {
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        setBackgroundColor(0xFF000000);
+        setBackgroundColor(back());
         lastTouch = attachedAt = clock.now();
     }
 
@@ -331,7 +334,7 @@ abstract class PanelView extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        c.drawColor(0xFF000000);
+        c.drawColor(dimmed ? 0xFF000000 : back());
         c.save();
         c.translate(ox, oy);
         c.scale(scale, scale);
@@ -340,6 +343,21 @@ abstract class PanelView extends View {
         c.restore();
         if (holding != null)
             postInvalidateOnAnimation();   // the hold ring, for HOLD_MS at most
+    }
+
+    /** The launcher is drawn in the light look (never in a game). */
+    static boolean light() {
+        return GamePalette.luminance(Theme.BG_BOTTOM) > 0.5;
+    }
+
+    /** Behind a panel: pure black (AMOLED), the launcher's own colour in its light look. */
+    static int back() {
+        return light() ? Theme.BG_BOTTOM : 0xFF000000;
+    }
+
+    /** A dimmed panel is always on black: the light look's dark ink would not show. */
+    static int dimInk(int token) {
+        return light() ? 0xFFEDEAE2 : token;
     }
 
     /** How far the held HOLD button is, 0..1 (0 when b is not held). */
@@ -360,7 +378,7 @@ abstract class PanelView extends View {
         float rad = pill ? r.height() / 2 : 40;
         if (dimmed) {
             stroke.setStrokeWidth(2);
-            stroke.setColor(Theme.alpha(Theme.TEXT_FAINT, 0.32f));
+            stroke.setColor(Theme.alpha(dimInk(Theme.TEXT_FAINT), 0.32f));
             c.drawRoundRect(r, rad, rad, stroke);
             return;
         }
@@ -505,10 +523,16 @@ abstract class PanelView extends View {
     protected void drawBattery(Canvas c, String bat) {
         if (bat.isEmpty())
             return;
+        Paint.Align was = text.getTextAlign();   // the panel goes on with its own texts
+        float size = text.getTextSize();
+        android.graphics.Typeface face = text.getTypeface();
         text.setTypeface(Theme.REGULAR);
         text.setTextSize(Theme.T_SMALL);
         text.setTextAlign(Paint.Align.RIGHT);
         text.setColor(Theme.TEXT_DIM);
         c.drawText(bat, W - 48, 76, text);
+        text.setTextAlign(was);
+        text.setTextSize(size);
+        text.setTypeface(face);
     }
 }
