@@ -297,6 +297,20 @@ public class GamePageTest {
         }
         Bitmap b = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
         root.draw(new Canvas(b));
+        if (a.screenForTest() == LauncherActivity.Screen.LIBRARY) {   // « row 1 of 2 », drawn by the rows themselves
+            View v = a.shelvesForTest();
+            int[] p = new int[2];
+            v.getLocationInWindow(p);
+            for (int x = v.getWidth() - 500; x < v.getWidth() - 220; x += 20)
+                for (int y = 8; y < ShelvesView.HEAD - 8; y += 6) {
+                    double k = GamePalette.contrast(Theme.TEXT_DIM, b.getPixel(p[0] + x, p[1] + y));
+                    if (k < 4.5) {
+                        bad.append(at).append(String.format(java.util.Locale.ROOT, " row count %.1f\n", k));
+                        x = v.getWidth();
+                        break;
+                    }
+                }
+        }
         for (int i = 0; i < hidden.size(); i++) {
             View v = hidden.get(i);
             v.setAlpha(alphas.get(i));

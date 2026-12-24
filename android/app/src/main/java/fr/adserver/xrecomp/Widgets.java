@@ -312,8 +312,8 @@ final class Widgets {
             coverSide = Theme.portrait ? null
                     : new android.graphics.ComposeShader(   // the ground itself, so that the picture has no edge
                             bg, new LinearGradient(coverR.left, 0, coverR.left + coverR.width() * 0.58f, 0,
-                                                   new int[] { 0xFF000000, 0xD0000000, 0 },
-                                                   new float[] { 0, 0.42f, 1 }, Shader.TileMode.CLAMP),
+                                                   new int[] { 0xFF000000, 0xE0000000, 0xB0000000, 0 },   // the words end about there
+                                                   new float[] { 0, 0.42f, 0.74f, 1 }, Shader.TileMode.CLAMP),
                             android.graphics.PorterDuff.Mode.DST_IN);
             coverTop = !Theme.portrait ? null   // the system's clock is over the picture there
                        : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 1.2f, Theme.alpha(ground, 0.55f), none,
@@ -321,9 +321,11 @@ final class Widgets {
             int foot = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h);
             coverFoot = Theme.portrait   // the title and the quiet lines under it are over the picture there
                         ? new LinearGradient(0, coverR.height() * 0.42f, 0, coverR.bottom,
-                                             new int[] { none, Theme.alpha(foot, 0.84f), foot }, new float[] { 0, 0.55f, 1 },
+                                             new int[] { none, Theme.alpha(foot, 0.91f), foot }, new float[] { 0, 0.55f, 1 },
                                              Shader.TileMode.CLAMP)
-                        : new LinearGradient(0, coverR.height() * 0.5f, 0, coverR.bottom, none, foot, Shader.TileMode.CLAMP);
+                        : new LinearGradient(0, coverR.height() * 0.45f, 0, coverR.bottom,   // the first row's count is over its end
+                                             new int[] { none, Theme.alpha(foot, 0.9f), foot }, new float[] { 0, 0.58f, 1 },
+                                             Shader.TileMode.CLAMP);
             shaderW = (int)w;
             shaderH = (int)h;
         }
