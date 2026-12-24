@@ -454,6 +454,10 @@ The Android app (XRecomp) — what the APK ships
     LICENSES/MIT-Khronos-SPIRV-Headers.txt. Lossless.dll is never shipped:
     the player picks their own copy (Choose Lossless.dll).
 
+  glslang 16.7.0 (libmain.so: the Xbox Vulkan renderer's shaders, GLSL to
+    SPIR-V), BSD 3-Clause and the licences listed under « glslang » above.
+    Full text: LICENSES/BSD-3-Clause-glslang.txt.
+
   The packs the app builds on the device (libtitle.so) are made from the
   player's own disc and never leave the device; no game code or data is in
   this repository, an APK or a CI artefact.
