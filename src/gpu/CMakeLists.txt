@@ -36,9 +36,10 @@ target_include_directories(xbox_gpu PUBLIC
 target_link_libraries(xbox_gpu PUBLIC xbox_kernel)
 # The shader badge's counter (XBA-314): the warm-up and the programs compiled report into it.
 include(${XBOXRECOMP_SRC_DIR}/platform/host_shader_progress.cmake)
+include(${XBOXRECOMP_SRC_DIR}/platform/host_measure.cmake)
 # Threads: the shader worker (XBA-310), which compiles programs off the draw path in a shared context.
 find_package(Threads REQUIRED)
-target_link_libraries(xbox_gpu PUBLIC host_shader_progress Threads::Threads)
+target_link_libraries(xbox_gpu PUBLIC host_shader_progress host_measure Threads::Threads)
 if(APPLE)
     target_link_libraries(xbox_gpu PUBLIC "-framework OpenGL")
 elseif(ANDROID)

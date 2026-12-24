@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.20)
+project(host_measure_test C)
+set(CMAKE_C_STANDARD 11)
+if(WIN32)
+    message(FATAL_ERROR "the test uses pthreads")
+endif()
+# host_measure.c: the optimisations the Benchmark turns off, CPU time by thread role, the renderer's totals.
+include(../../src/platform/host_measure.cmake)
+add_executable(host_measure_test test_main.c)
+target_compile_options(host_measure_test PRIVATE -Wall -Wextra)
+target_link_libraries(host_measure_test PRIVATE host_measure)
+enable_testing()
+add_test(NAME host_measure COMMAND host_measure_test)

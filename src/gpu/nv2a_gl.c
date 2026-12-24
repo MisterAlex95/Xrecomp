@@ -65,6 +65,7 @@
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
+#include "host_measure.h"          /* what the Benchmark compares and counts */
 #include "video/gpu_ring.h"
 #include "video/fb_gpu_frame.h"   /* zero-copy present (XBA-308) */
 #ifdef XBOXRECOMP_LSFG
@@ -240,6 +241,7 @@ static uint64_t hash_bytes(const uint8_t *p, size_t n)
         h = (h ^ p[i]) * 0x100000001B3ull;
     s_st.hashes_kb += (uint32_t)(n >> 10);
     s_st.hash_other_b += n;
+    host_tally(HOST_COUNT_HASHED_BYTES, n);
     return h;
 }
 
@@ -2286,6 +2288,7 @@ static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
     uint64_t h = hash4_bytes(guest(t->offset), bytes);
     s_st.hashes_kb += bytes >> 10;
     s_st.hash_tex_b += bytes;
+    host_tally(HOST_COUNT_HASHED_BYTES, bytes);
     if (t->color == 0x0B && t->palette) {        /* the palette is content too */
         h ^= hash4_bytes(guest(t->palette), 1024) * 31u;
         s_st.hashes_kb += 1;
@@ -2310,6 +2313,7 @@ static int tex_upload_image(GLenum target, GLint level, const Nv2aTexture *t)
         glCompressedTexImage2D(target, level, f, (GLsizei)t->width, (GLsizei)t->height,
                                0, (GLsizei)size, guest(t->offset));
         s_st.upload_kb += size >> 10;
+        host_tally(HOST_COUNT_SENT_BYTES, size);
         return 1;
     }
     n = t->width * t->height;
@@ -2326,6 +2330,7 @@ static int tex_upload_image(GLenum target, GLint level, const Nv2aTexture *t)
     glTexImage2D(target, level, GL_RGBA8, (GLsizei)t->width, (GLsizei)t->height, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, buf);
     s_st.upload_kb += n >> 8;
+    host_tally(HOST_COUNT_SENT_BYTES, (uint64_t)n * 4);
     free(buf);
     return 1;
 }
@@ -2380,6 +2385,7 @@ static uint32_t tex_upload_volume(const Nv2aTexture *t)
         glTexImage3D(GL_TEXTURE_3D, (GLint)lv, GL_RGBA8, (GLsizei)one.width,
                      (GLsizei)one.height, (GLsizei)one.depth, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf);
         s_st.upload_kb += texels >> 8;
+        host_tally(HOST_COUNT_SENT_BYTES, (uint64_t)texels * 4);
         free(buf);
         if (one.width == 1 && one.height == 1 && one.depth == 1)
             return lv + 1;
@@ -4930,6 +4936,7 @@ static size_t strm_put(int k, GLenum target, const void *data, size_t n, size_t 
 
     if (s_strm_mode < 0)
         strm_config();
+    host_tally(HOST_COUNT_SENT_BYTES, n);
     if (s_strm_mode == NV_GL_STREAM_OFF || n == 0) {
         glBufferData(target, (GLsizeiptr)n, data, GL_STREAM_DRAW);
         gpu_ring_release(&st->r, &s_strm_ops, NULL);
@@ -5054,6 +5061,7 @@ static void gl_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         t.rt->serial = ++s_rt_serial;
     }
     s_st.draws++;
+    host_tally(HOST_COUNT_DRAWS, 1);
     if (b->prim == NV2A_PRIM_TRIANGLES)
         s_st.tris += b->count / 3;
 }
@@ -5189,9 +5197,10 @@ static GlVb s_vb[NV_GL_MAX_VB];
 static uint32_t s_nvb;
 static size_t s_vb_bytes;
 static uint32_t s_vb_gen;           /* vb_drop_all calls */
+/* HOST_OPT_GEOM off (RECOMP_GPU_GEOM_CACHE=0, or the Benchmark's Compare at
+ * any moment of a run): as before, 768 vertex arrays, every table dropped
+ * whole when full. */
 static uint32_t s_geom_evictions;   /* geom_evict calls */
-static int s_geom_keep = 1;         /* RECOMP_GPU_GEOM_CACHE; 0: as before, for an A/B run:
-                                     * 768 vertex arrays, every table dropped whole when full */
 static GlVao *s_vao_cache;          /* NV_GL_MAX_VAO, allocated at first use */
 static uint32_t s_nvao;
 static int s_vbo_on;                /* RECOMP_GPU_VBO, default on */
@@ -5201,6 +5210,7 @@ static uint64_t vb_hash(const uint8_t *p, size_t n)
 {
     s_st.vbo_hash_kb += (uint32_t)(n >> 10);
     s_st.hash_vtx_b += n;
+    host_tally(HOST_COUNT_HASHED_BYTES, n);
     return hash4_bytes(p, n);
 }
 
@@ -5342,7 +5352,7 @@ static int geom_under(uint32_t num)
  * table, the caller drops it whole. */
 static int geom_make_room(void)
 {
-    if (!s_geom_keep)
+    if (!host_opt_on(HOST_OPT_GEOM))
         return 0;
     geom_evict(60);
     if (geom_under(4))
@@ -5393,6 +5403,7 @@ static GLuint ib_get(const uint16_t *idx, uint32_t n)
     s_ib_bytes += len;
     s_st.ib_new++;
     s_st.ib_kb += len >> 10;
+    host_tally(HOST_COUNT_SENT_BYTES, len);
     return e->buf;
 }
 
@@ -5438,6 +5449,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
                     c->uploaded = s_frame + 1;
                     s_st.vbo_changed++;
                     s_st.vbo_kb += len >> 10;
+                    host_tally(HOST_COUNT_SENT_BYTES, len);
                 }
                 c->checked = s_frame + 1;
             }
@@ -5468,6 +5480,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
     s_vb_bytes += len;
     s_st.vbo_new++;
     s_st.vbo_kb += len >> 10;
+    host_tally(HOST_COUNT_SENT_BYTES, len);
     return e->buf;
 }
 
@@ -5496,7 +5509,7 @@ static GlVao *vao_get(const GlVaoKey *k)
             return c;
         }
     }
-    if (!e || s_nvao >= (s_geom_keep ? NV_GL_MAX_VAO : 1024) * 3 / 4) {
+    if (!e || s_nvao >= (host_opt_on(HOST_OPT_GEOM) ? NV_GL_MAX_VAO : 1024) * 3 / 4) {
         if (geom_make_room())
             return vao_get(k);
         vao_drop_all();
@@ -5524,6 +5537,7 @@ static GlVao *vao_get(const GlVaoKey *k)
     e->ebo = s_pebo;
     s_nvao++;
     s_st.vao_new++;
+    host_tally(HOST_COUNT_ARRAYS, 1);
     return e;
 }
 
@@ -5767,6 +5781,7 @@ bound:
         t.rt->serial = ++s_rt_serial;
     }
     s_st.draws++;
+    host_tally(HOST_COUNT_DRAWS, 1);
     s_st.vsh_draws++;
     if (!pb->raw)
         s_st.vsh_kb += (uint32_t)(((size_t)pb->vertex_count * nstream * 16
@@ -6717,7 +6732,8 @@ int nv2a_gl_install_from_env(void)
     e = getenv("RECOMP_GPU_VBO");
     s_vbo_on = !(e && strcmp(e, "0") == 0);
     e = getenv("RECOMP_GPU_GEOM_CACHE");
-    s_geom_keep = !(e && strcmp(e, "0") == 0);
+    host_opt_set(HOST_OPT_GEOM, !(e && strcmp(e, "0") == 0));
+    host_opt_offer(HOST_OPT_GEOM);
     if (s_vbo_on)
         s_backend.caps |= NV2A_BACKEND_CAP_RAW_VERTEX;
     e = getenv("RECOMP_GPU");
