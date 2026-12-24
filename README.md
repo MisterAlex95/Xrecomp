@@ -48,9 +48,9 @@ which prepares in under a minute; a real game takes much longer. The other title
 
 </details>
 
-> **These pictures show the new interface, still on trial.** It is off until you turn it on: **Settings › General ›
-> New interface (trial)**. It is in the [test build](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest);
-> release 0.19.11 and older do not have it.
+> **These pictures show the new interface.** The [test
+> build](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) opens with it; release 0.19.11 and older do
+> not have it. To go back to the old one: **Settings › General › New interface**.
 
 ## Install and play
 

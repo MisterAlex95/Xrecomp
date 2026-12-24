@@ -69,9 +69,12 @@ final class GameStore {
 
     static final String KEY_NEW_UI = "new_ui";
 
-    /** « New interface (trial) » (docs/android/app-shell.md « The new interface »): off until it is finished. */
+    /**
+     * « New interface » (docs/android/app-shell.md « The new interface »): on unless the player turned it off. Only the
+     * Settings row writes the key, so a stored « off » is always the player's own choice, an update's too.
+     */
     static boolean newUi(Context c) {
-        return prefs(c).getBoolean(KEY_NEW_UI, false);
+        return prefs(c).getBoolean(KEY_NEW_UI, true);
     }
 
     static boolean setNewUi(Context c, boolean on) {

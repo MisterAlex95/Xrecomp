@@ -103,6 +103,55 @@ public class NewUiTest {
                        v.getHeight() * scale / dp >= 47.9f);
     }
 
+    private void stored(String key, boolean on) {
+        GameStore.prefs(app).edit().clear().putBoolean(key, on).commit();
+    }
+
+    /** On for a new player, and after an update over an app whose settings never named it. */
+    @Test
+    public void onByDefault() {
+        GameStore.prefs(app).edit().clear().commit();
+        launch();
+        assertTrue("fresh install", Theme.newUi);
+        stored(GameStore.KEY_AUTO_START, false);
+        LauncherActivity a = launch();
+        assertTrue("updated, never chosen", Theme.newUi);
+        a.goForTest(LauncherActivity.Screen.SETTINGS);
+        idle(300);
+        assertFalse("looking at the settings chooses nothing", GameStore.prefs(app).contains(GameStore.KEY_NEW_UI));
+    }
+
+    /** A player's own « No » stays through an update, and the setting brings the new interface back. */
+    @Test
+    public void ownNoStays() {
+        stored(GameStore.KEY_NEW_UI, false);
+        LauncherActivity a = launch();
+        assertFalse(Theme.newUi);
+        a.goForTest(LauncherActivity.Screen.SETTINGS);
+        idle(300);
+        step(a, R.string.NEW_UI);
+        assertTrue(Theme.newUi);
+        step(a, R.string.NEW_UI);
+        assertFalse(Theme.newUi);
+        launch();
+        assertFalse("kept at the next start", Theme.newUi);
+    }
+
+    /** No game and no folder chosen yet: the first start opens, in both languages and both ways up. */
+    @Test
+    public void firstStartWithNothing() throws Exception {
+        GameStore.prefs(app).edit().clear().commit();
+        assertTrue(new File(GameStore.defaultGameDir(app), "default.xbe").delete());
+        for (String q : new String[] { "en-w1920dp-h1080dp-land-mdpi", "fr-w411dp-h914dp-port-420dpi" }) {
+            RuntimeEnvironment.setQualifiers(q);
+            LauncherActivity a = launch();
+            assertTrue(q, Theme.newUi);
+            assertFalse(q, all(a.getWindow().getDecorView(), Widgets.Selectable.class, new ArrayList<>()).isEmpty());
+            TestSupport.screenshot(a.getWindow().getDecorView(), "new-first-start-" + q.substring(0, 2));
+            targets(a, "first start " + q);
+        }
+    }
+
     @Test
     public void offNothingChanges() {
         GameStore.setNewUi(app, false);

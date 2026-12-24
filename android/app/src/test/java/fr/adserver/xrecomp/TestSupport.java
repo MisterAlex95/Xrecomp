@@ -33,6 +33,15 @@ final class TestSupport {
         org.robolectric.RuntimeEnvironment.setQualifiers(qualifiers);
     }
 
+    /** The new interface with the library as a grid: the cards the older tests look for. */
+    static void newUiGrid() {
+        android.content.Context c = org.robolectric.RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(c, true);
+        LibraryView.State s = LibraryView.load(c.getFilesDir());
+        s.grid = true;
+        LibraryView.save(c.getFilesDir(), s);
+    }
+
     static void write(File f, String text) throws IOException {
         write(f, text.getBytes(StandardCharsets.UTF_8));
     }

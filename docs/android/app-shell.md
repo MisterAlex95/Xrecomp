@@ -774,7 +774,7 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 | General › Start in the game | Off (default), On | none: a launcher preference (`game` SharedPreferences, `auto_start`) |
 | General › Sounds | On (default), Off | none: `ui_sound` |
 | General › Appearance (new interface only) | Dark (default), Light, Same as Android | none: `look` |
-| General › New interface (trial) | Off (default), On | none: `new_ui` ([The new interface](#the-new-interface)) |
+| General › New interface | On (default), Off | none: `new_ui` ([The new interface](#the-new-interface)) |
 | General › Vibration | On (default), Off | none: `ui_haptics` |
 | General › Bottom screen (only with a second display) | Panel (default), Black, Off | none: [Dual screen](#dual-screen-ayn-thor), `GameStore.bottomScreen` |
 | General › Updates (not in a game's own app) | the last check as the value; A opens the Updates screen | none: [Updates](#updates), `app_update` SharedPreferences |
@@ -1903,8 +1903,8 @@ Use the Thor's gamepad for everything unless a step says touch.
 
 ## The new interface
 
-Settings › General › **New interface (trial)** (`GameStore.newUi`, `new_ui` in the `game` preferences), off by default
-until the redesign (« A1, Rayons ») is finished. It changes how the launcher looks and is arranged, never the player's
+Settings › General › **New interface** (`GameStore.newUi`, `new_ui` in the `game` preferences), on by default, after an
+update too: only a player who turned it off keeps the old interface (nothing else writes the key). It changes how the launcher looks and is arranged, never the player's
 data: games, `recomp.cfg`, saves and packs are the same files with it on or off. The setting acts at once.
 
 With it on:

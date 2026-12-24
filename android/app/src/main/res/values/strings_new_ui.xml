@@ -8,10 +8,10 @@
     <string name="PLAY_BOOTS_ONLY">Only starts</string>
     <string name="PLAY_BROKEN">Does not work</string>
     <string name="PLAY_FILES_MISSING">Files not found</string>
-    <string name="NEW_UI">New interface (trial)</string>
-    <string name="NEW_UI_DETAIL">XRecomp\'s new look, being built. The library says how each game really plays, and more screens change with each update. Your games, settings and saves stay as they are: turn it off at any time.</string>
+    <string name="NEW_UI">New interface</string>
+    <string name="NEW_UI_DETAIL">Turn it off to go back to the old interface. Your games, settings and saves stay the same with both, and you can change at any time.</string>
     <string name="NEW_UI_ON">New interface on. Go back to the library to see it.</string>
-    <string name="NEW_UI_OFF">New interface off.</string>
+    <string name="NEW_UI_OFF">Old interface on. Turn « New interface » on again at any time.</string>
     <string name="LOOK">Appearance</string>
     <string name="LOOK_DETAIL">Dark, light, or the same as Android. A game\'s own colours follow. Games themselves do not change.</string>
     <string name="LOOK_DARK">Dark</string>

@@ -33,9 +33,9 @@ sont pas encore.
 test](tools/demo_title/README.md), préparé en moins d'une minute ; un vrai jeu demande bien plus longtemps. Les autres titres
 et jaquettes sont inventés. L'application existe aussi en français.</sub>
 
-> **Ces images montrent la nouvelle interface, encore à l'essai.** Elle est éteinte tant que vous ne l'activez pas :
-> **Réglages › Général › Nouvelle interface (essai)**. Elle est dans la
-> [version de test](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest), pas dans la 0.19.11 ni avant.
+> **Ces images montrent la nouvelle interface.** La [version de
+> test](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) s'ouvre avec elle ; la 0.19.11 et les versions
+> d'avant ne l'ont pas. Pour revenir à l'ancienne : **Réglages › Général › Nouvelle interface**.
 
 ## Installer et jouer
 

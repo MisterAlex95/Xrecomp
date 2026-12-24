@@ -134,6 +134,7 @@ public class XboxOnlyTest {
 
     @Test
     public void theOtherConsolesGamesAreKeptAndNotShown() throws Exception {
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         library();
         LauncherActivity a = launch();
         assertEquals(1, a.libraryCardsForTest().size());
@@ -171,6 +172,7 @@ public class XboxOnlyTest {
     /** The driver of the Vulkan renderer: under Renderer, in Settings and in the game's own, and no other console. */
     @Test
     public void theVulkanDriverIsUnderTheRenderer() throws Exception {
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         library();
         VkDrivers vk = VkDrivers.of(app);
         VkDrivers.Driver d = vk.install(new java.io.ByteArrayInputStream(VkDriversTest.zip(VkDriversTest.good())),

@@ -283,6 +283,7 @@ public class LauncherPackHandoverTest {
 
     @Test
     public void aFailedPrepareOffersPrepareAgainAndTheLog() throws Exception {
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         asGameApp();
         LauncherActivity a = launch();
         assertEquals(LauncherActivity.Direct.PREPARING, a.directStateForTest());
