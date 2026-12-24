@@ -9747,6 +9747,8 @@ public class LauncherActivity extends Activity {
                     r.setDescription(getString(SIMPLE_TEXT[simpleAt(o)]));
                 if (first == null)
                     first = r;
+                if (con == Console.XBOX && o.title == R.string.OPT_GPU && !vkdInherits())
+                    romVkDriverRow(list, key);   // its Vulkan renderer's, under the choice of the renderer
             }
             if (tabId == TAB_EXPERT && con == Console.N64 && !vkdInherits())
                 romVkDriverRow(list, key);
