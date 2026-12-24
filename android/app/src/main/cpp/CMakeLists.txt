@@ -95,6 +95,16 @@ if(CMAKE_BUILD_TYPE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         endif()
         target_compile_options(${_lib} PRIVATE -O3 ${_xba_cpu} -fno-stack-protector -U_FORTIFY_SOURCE)
     endforeach()
+    # The executor and the renderers know which way their branches usually go (tools/bench/nv2a/profile.sh). A function
+    # changed since, or that the bench never ran, is compiled as without a profile. An older clang cannot read it.
+    set(_xba_profile "${XBOXRECOMP_ROOT}/src/gpu/nv2a.profdata")
+    if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 19)
+        foreach(_lib xbox_kernel xbox_gpu host_vk)
+            target_compile_options(${_lib} PRIVATE
+                $<$<COMPILE_LANGUAGE:C>:-fprofile-instr-use=${_xba_profile}>
+                $<$<COMPILE_LANGUAGE:C>:-Wno-profile-instr-unprofiled>)
+        endforeach()
+    endif()
     message(STATUS "libmain.so: runtime libraries -O3 ${_xba_cpu}, no stack protector or fortify (${CMAKE_BUILD_TYPE})")
 endif()
 # libmain.so exports everything for the packs, so by default its own calls go through the PLT too (4 instructions and a
