@@ -79,7 +79,7 @@ if(NOT APPLE AND NOT ANDROID)
     target_link_libraries(player_driver PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(nv2a-vk-backend-test player_driver)
     function(driver_test name id status)
-        set(dir ${CMAKE_CURRENT_BINARY_DIR}/vk_drivers/${id})
+        set(dir ${CMAKE_CURRENT_BINARY_DIR}/${name}/vk_drivers/${id})  # its own: they run at the same time
         file(WRITE ${dir}/vulkan.test.so "")
         vk_test(${name} TEST_SCENE=0-3 RECOMP_VK_DRIVER_DIR=${dir} TEST_DRIVER=${id} TEST_DRIVER_STATUS=${status}
                 LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/player_driver ${ARGN})
