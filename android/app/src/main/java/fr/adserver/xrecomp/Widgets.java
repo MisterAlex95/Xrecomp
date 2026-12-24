@@ -112,7 +112,7 @@ final class Widgets {
          * screen, down to Theme.DESIGN_MIN_W on a narrower one.
          */
         static int designWidth(int w, int h) {
-            float sc = Math.min(Math.max(1, w) / (float)Theme.DESIGN_MIN_W, Math.max(1, h) / (float)Theme.DESIGN_H);
+            float sc = Math.min(Math.max(1, w) / (float)Theme.minW(w, h), Math.max(1, h) / (float)Theme.DESIGN_H);
             return Math.round(Math.max(1, w) / sc);
         }
 
@@ -128,7 +128,7 @@ final class Widgets {
         protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec), h = MeasureSpec.getSize(hSpec);
             int aw = Math.max(1, w - cut.left - cut.right), ah = Math.max(1, h - cut.top - cut.bottom);
-            scale = Math.min(aw / (float)Theme.DESIGN_MIN_W, ah / (float)Theme.DESIGN_H);
+            scale = Math.min(aw / (float)Theme.minW(aw, ah), ah / (float)Theme.DESIGN_H);
             ArtCache.setScale(scale);   // art is decoded at the size it is drawn
             dw = Math.round(aw / scale);
             dh = Math.round(ah / scale);
@@ -1095,6 +1095,8 @@ final class Widgets {
      */
     static final class ListSplit extends LinearLayout {
         private final int listW, descMin;
+        /** The description's room under the list on an upright stage. */
+        static final int DESC_UPRIGHT = 420;
 
         ListSplit(Context c, int listW, int descMin) {
             super(c);
@@ -1105,7 +1107,20 @@ final class Widgets {
 
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
-            if (getChildCount() == 2 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
+            if (getChildCount() == 2 && Theme.portrait) {
+                // Upright: the list over the whole width, the focused row's description under it.
+                setOrientation(VERTICAL);
+                LayoutParams list = (LayoutParams)getChildAt(0).getLayoutParams();
+                LayoutParams desc = (LayoutParams)getChildAt(1).getLayoutParams();
+                list.width = LayoutParams.MATCH_PARENT;
+                list.height = 0;
+                list.weight = 1;
+                list.rightMargin = list.leftMargin;
+                desc.width = LayoutParams.MATCH_PARENT;
+                desc.height = DESC_UPRIGHT;
+                desc.weight = 0;
+                desc.leftMargin = 0;
+            } else if (getChildCount() == 2 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
                 int w = MeasureSpec.getSize(wSpec);
                 LayoutParams list = (LayoutParams)getChildAt(0).getLayoutParams();
                 LayoutParams desc = (LayoutParams)getChildAt(1).getLayoutParams();
@@ -1292,6 +1307,7 @@ final class Widgets {
         static final float SCRIM = 0.55f;
         final android.widget.LinearLayout rows, hints;
         private final android.widget.LinearLayout panel;
+        private int textAt;
 
         Sheet(Context c, String title, Runnable onClose) {
             super(c);
@@ -1315,7 +1331,15 @@ final class Widgets {
             android.widget.LinearLayout.LayoutParams rl =
                     new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1);
             rl.leftMargin = rl.rightMargin = Theme.S3 - Theme.S5;   // the plates 24 px from the sheet's edges
-            panel.addView(rows, rl);
+            if (Theme.newUi) {   // taller rows: a long sheet scrolls
+                android.widget.ScrollView s = new android.widget.ScrollView(c);
+                s.setVerticalScrollBarEnabled(false);
+                s.addView(rows, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                panel.addView(s, rl);
+            } else {
+                panel.addView(rows, rl);
+            }
+            textAt = panel.getChildCount() - 1;
             hints = new android.widget.LinearLayout(c);
             hints.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             hints.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1336,7 +1360,7 @@ final class Widgets {
             android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(
                     LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             p.bottomMargin = Theme.S4;
-            panel.addView(t, panel.indexOfChild(rows), p);
+            panel.addView(t, textAt++, p);
             return t;
         }
 
@@ -1532,7 +1556,7 @@ final class Widgets {
         private final Paint bgP = fill(0xFF000000), lineP = stroke(Theme.alpha(Theme.TEXT, 0.10f), 2);
         private final Paint ringP = stroke(Theme.alpha(Theme.TEXT, 0.06f), 2);
         private final Paint iconP = stroke(Theme.TEXT_FAINT, 5);
-        private final TextPaint monoP = textPaint(150, Theme.MEDIUM, Theme.alpha(Theme.TEXT_BRIGHT, 0.94f));
+        private final TextPaint monoP = textPaint(150, Theme.MEDIUM, Theme.alpha(Theme.ON_ART, 0.94f));
         private final RectF r = new RectF();
         private final Path clip = new Path();
 
@@ -1634,6 +1658,9 @@ final class Widgets {
         private final TextPaint labP = textPaint(Theme.T_SMALL, Theme.MEDIUM, Theme.ACCENT);
         private final TextPaint scrP = textPaint(Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_FAINT);
         private final RectF r = new RectF();
+        /** What the callouts take above and below the body. */
+        private static final int ABOVE = 146, BELOW = 76;
+        private float drawnW;
 
         PadDiagram(Context c) {
             super(c);
@@ -1649,6 +1676,7 @@ final class Widgets {
             c.drawCircle(tx, ty, 5, dotP);
             float w = labP.measureText(s);
             float lx = align == 0 ? x + 12 : align == 1 ? x - w / 2 : x - w - 12;
+            lx = Math.max(0, Math.min(lx, drawnW - w));
             float ly = align == 1 ? y - 14 : y + 9;
             c.drawText(s, lx, ly, labP);
         }
@@ -1662,9 +1690,21 @@ final class Widgets {
 
         @Override
         protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            float bw = Math.min(w * bodyFrac, 640), bh = bw * 0.48f;
-            float bx = (w - bw) / 2, by = h * 0.30f;
+            // the labels beside the body decide its width; a view too narrow or too low for them draws it all smaller
+            float beside = 0;
+            for (int i : new int[] { 1, 3, 6, 7, 8, 9 })
+                beside = Math.max(beside, labP.measureText(lab(i)));
+            beside += 44;
+            float w = getWidth(), h = getHeight(), least = 2 * beside + 300;
+            float k = Math.min(1, w / least);
+            float bw = Math.min(Math.min(w / k * bodyFrac, w / k - 2 * beside), 640), bh = bw * 0.48f;
+            k = Math.min(k, h / (ABOVE + bh + BELOW));
+            c.save();
+            c.scale(k, k);
+            w /= k;
+            h /= k;
+            drawnW = w;
+            float bx = (w - bw) / 2, by = Math.max(ABOVE, Math.min(h * 0.30f, h - bh - BELOW));
             // shoulders
             float sw = bw * 0.2f;
             r.set(bx + bw * 0.04f, by - 34, bx + bw * 0.04f + sw, by + 20);
@@ -1694,7 +1734,8 @@ final class Widgets {
             c.drawRoundRect(r, 6, 6, ctlP);
             r.set(lcx - arm, dpy - d, lcx + arm, dpy + d);
             c.drawRoundRect(r, 6, 6, ctlP);
-            float fy = by + bh * 0.30f, fo = side * 0.17f, fr = side * 0.085f;
+            float fy = by + bh * 0.30f, fo = side * 0.2f, fr = side * 0.12f;
+            keyP.setTextSize(Math.min(24, fr * 1.6f));
             key(c, rcx, fy - fo, fr, "Y");
             key(c, rcx - fo, fy, fr, "X");
             key(c, rcx + fo, fy, fr, "B");
@@ -1716,9 +1757,9 @@ final class Widgets {
 
             // callouts: shoulders above, the rest on the sides and below
             float top = by - 34;
-            callout(c, lab(0), bx + bw * 0.04f + sw * 0.5f, top - 70, 1, bx + bw * 0.04f + sw * 0.5f, top + 10);
+            callout(c, lab(0), bx + bw * 0.04f + sw * 0.5f, top - 70, bw < 400 ? 2 : 1, bx + bw * 0.04f + sw * 0.5f, top + 10);
             callout(c, lab(1), bx - 30, top - 18, 2, bx + bw * 0.04f + 10, top + 6);
-            callout(c, lab(2), bx + bw * 0.96f - sw * 0.5f, top - 70, 1, bx + bw * 0.96f - sw * 0.5f, top + 10);
+            callout(c, lab(2), bx + bw * 0.96f - sw * 0.5f, top - 70, bw < 400 ? 0 : 1, bx + bw * 0.96f - sw * 0.5f, top + 10);
             callout(c, lab(3), bx + bw + 30, top - 18, 0, bx + bw * 0.96f - 10, top + 6);
             callout(c, lab(4), selX - 40, by + bh + 60, 2, selX, ssy);
             callout(c, lab(5), staX + 40, by + bh + 60, 0, staX, ssy);
@@ -1726,6 +1767,7 @@ final class Widgets {
             callout(c, lab(7), bx - 30, lsy, 2, lcx - stickR, lsy);
             callout(c, lab(8), bx + bw + 30, rsy, 0, rcx + stickR, rsy);
             callout(c, lab(9), bx + bw + 30, fy, 0, rcx + fo + fr, fy);
+            c.restore();
         }
     }
     // ---- Chip: a status (a dot and its label) ------------------------------------------------------------------------

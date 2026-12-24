@@ -12,4 +12,9 @@
     <string name="NEW_UI_DETAIL">Le nouveau visage de XRecomp, en construction. La bibliothèque dit comment chaque jeu marche vraiment, et d\'autres écrans changent à chaque mise à jour. Vos jeux, réglages et sauvegardes restent tels quels : vous pouvez la couper à tout moment.</string>
     <string name="NEW_UI_ON">Nouvelle interface activée. Revenez à la bibliothèque pour la voir.</string>
     <string name="NEW_UI_OFF">Nouvelle interface désactivée.</string>
+    <string name="LOOK">Apparence</string>
+    <string name="LOOK_DETAIL">Sombre, claire, ou comme Android. Les couleurs propres à un jeu suivent. Les jeux eux-mêmes ne changent pas.</string>
+    <string name="LOOK_DARK">Sombre</string>
+    <string name="LOOK_LIGHT">Claire</string>
+    <string name="LOOK_SYSTEM">Comme Android</string>
 </resources>

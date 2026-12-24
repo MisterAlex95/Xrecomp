@@ -12,4 +12,9 @@
     <string name="NEW_UI_DETAIL">XRecomp\'s new look, being built. The library says how each game really plays, and more screens change with each update. Your games, settings and saves stay as they are: turn it off at any time.</string>
     <string name="NEW_UI_ON">New interface on. Go back to the library to see it.</string>
     <string name="NEW_UI_OFF">New interface off.</string>
+    <string name="LOOK">Appearance</string>
+    <string name="LOOK_DETAIL">Dark, light, or the same as Android. A game\'s own colours follow. Games themselves do not change.</string>
+    <string name="LOOK_DARK">Dark</string>
+    <string name="LOOK_LIGHT">Light</string>
+    <string name="LOOK_SYSTEM">Same as Android</string>
 </resources>

@@ -402,6 +402,44 @@ final class GamePalette {
         return t;
     }
 
+    // ---- Light ---------------------------------------------------------------------------------------------------------
+
+    /** The light look's neutrals and semantic colours, stock hue (the new interface's « Light »). */
+    static final int[] LIGHT = { 0xFFF2F6F1, 0xFFE9EEE8, 0xF2FFFFFF, 0xFFDFE7DF, 0xFFBECABF, 0x66BECABF, 0xFF1B251E,
+                                 0xFF000000, 0xFF4A554C, 0xFF717C73, 0xFF08703F, 0xFF4F9E74, 0xFFCDE6D6, 0xFFD3DCD4,
+                                 0xFF08703F, 0xFF7E4A00, 0xFFAE2A20, 0xFF1B251E, 0xFFFFFFFF, 0xFF4FE38C, 0xFF4FE38C };
+
+    /**
+     * The light look of a dark set (STOCK or a game's tokens()): LIGHT, with the game's hues at LIGHT's lightness. The
+     * status colours are LIGHT's own; the accent darkens until it reads as text on the darkest light surface.
+     */
+    static int[] light(int[] dark) {
+        int[] t = LIGHT.clone();
+        if (Arrays.equals(dark, STOCK))
+            return t;
+        double hb = oklch(dark[BG_TOP])[2], ha = oklch(dark[ACCENT])[2];
+        for (int k : NEUTRALS) {
+            double[] s = oklch(LIGHT[k]);
+            t[k] = fromOklch(s[0], Math.min(s[1] * 1.6, 0.03), hb);
+        }
+        t[PANEL] = (t[PANEL] & 0x00FFFFFF) | (LIGHT[PANEL] & 0xFF000000);
+        t[LINE_SOFT] = (t[LINE] & 0x00FFFFFF) | (LIGHT[LINE_SOFT] & 0xFF000000);
+        double[] a = oklch(LIGHT[ACCENT]);
+        double lL = a[0];
+        int acc = fromOklch(lL, a[1], ha);
+        while (contrast(acc, t[PANEL_HI]) < 4.6 && lL > 0.2) {
+            lL -= 0.01;
+            acc = fromOklch(lL, a[1], ha);
+        }
+        t[ACCENT] = acc;
+        double[] d = oklch(LIGHT[ACCENT_DEEP]), f = oklch(LIGHT[ACCENT_FACE]);
+        t[ACCENT_DEEP] = fromOklch(d[0], d[1], ha);
+        t[ACCENT_FACE] = fromOklch(f[0], f[1], ha);
+        t[GLOW] = dark[GLOW];
+        t[GLOW2] = dark[GLOW2];
+        return t;
+    }
+
     /** A contrast pair the UI relies on: its ratio and the minimum it must reach. */
     static final class Check {
         final String name;

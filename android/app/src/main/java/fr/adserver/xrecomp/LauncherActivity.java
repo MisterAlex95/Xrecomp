@@ -568,6 +568,7 @@ public class LauncherActivity extends Activity {
             toPrepare = p == Prep.RUNNING || p == Prep.FAILED;
         }
 
+        setRequestedOrientation(orientation(GameStore.newUi(this)));
         setUpWindow();
         feedback = new UiFeedback(this);
         syncTheme(first);       // the game's colours before any view is built: no flash of the stock green
@@ -809,6 +810,34 @@ public class LauncherActivity extends Activity {
     // ---- Window and stage ----------------------------------------------------------------------------------------
 
     /** Fullscreen, immersive, drawn under the display cutout (the stage keeps its content out of it). */
+    /** The launcher stands upright too in the new interface (as the player holds the device); games stay landscape. */
+    static int orientation(boolean newUi) {
+        return newUi ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                     : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+    }
+
+    /** The screen turned, or Android went dark or light: the new interface is laid out again for it. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (GameStore.newUi(this))
+            restage();
+    }
+
+    /** The stage and the screen shown, made again in the current look and for the window's shape; the note stays. */
+    private void restage() {
+        if (host == null || screen == null)
+            return;
+        String keep = noteText;
+        int kind = noteKind;
+        if (!syncTheme(screen))
+            buildStage();
+        show(screen, 0);
+        noteText = keep;
+        noteKind = kind;
+        paintNote();
+    }
+
     private void setUpWindow() {
         Window w = getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Theme.BG_BOTTOM));
@@ -871,6 +900,8 @@ public class LauncherActivity extends Activity {
     private void buildStage() {
         if (screenAnim != null)
             screenAnim.cancel();
+        Theme.fit(this, GameStore.newUi(this));
+        getWindow().setBackgroundDrawable(new ColorDrawable(Theme.BG_BOTTOM));
         host = new FrameLayout(this);
         backdrop = new Widgets.Backdrop();
         backdrop.setHero(heroFor(screen));
@@ -890,6 +921,7 @@ public class LauncherActivity extends Activity {
         root.setClipChildren(false);
         root.setClipToPadding(false);   // a focused row grows (FOCUS_SCALE) into the margin: its first letter stays whole
 
+        boolean upright = Theme.portrait;
         topBar = rowLayout();
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         screenTitle = Theme.oneLine(Theme.text(this, Theme.T_TITLE, Theme.MEDIUM, Theme.TEXT));
@@ -900,18 +932,28 @@ public class LauncherActivity extends Activity {
         // A narrow stage (4:3, square) brings the tabs closer to the title, so French ones fit too.
         tl.leftMargin = Widgets.Stage.designWidth(this) < Widgets.HeroRow.STACK_BELOW + 2 * Theme.MARGIN_X
                         ? Theme.S5 : Theme.S6 + Theme.S5;
-        topBar.addView(topTabs, tl);
+        if (!upright)
+            topBar.addView(topTabs, tl);
+        else
+            topBar.addView(gap(this), lp(0, 1, 1));
         topRight = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
         topBar.addView(topRight, lp(WRAP, WRAP));
         LinearLayout.LayoutParams bl = lp(MATCH, Theme.TOP_BAR_H);
         bl.bottomMargin = Theme.S4;
+        if (upright) {   // the tabs under the title, over the whole width
+            LinearLayout top = column();
+            top.addView(topBar, lp(MATCH, Theme.TOP_BAR_H));
+            top.addView(topTabs, lp(MATCH, WRAP));
+            topBar = top;
+            bl.height = WRAP;
+        }
         root.addView(topBar, bl);
 
         body = new FrameLayout(this);
         body.setClipChildren(false);
         root.addView(body, lp(MATCH, 0, 1));
 
-        LinearLayout bottom = rowLayout();
+        LinearLayout bottom = upright ? column() : rowLayout();
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottomLeft = rowLayout();
         bottomLeft.setGravity(Gravity.CENTER_VERTICAL);
@@ -922,13 +964,13 @@ public class LauncherActivity extends Activity {
         note.setCompoundDrawables(noteDot, null, null, null);
         note.setCompoundDrawablePadding(Theme.S2);
         bottomLeft.addView(note, lp(WRAP, MATCH));
-        bottom.addView(bottomLeft, lp(0, MATCH, 1));
+        bottom.addView(bottomLeft, upright ? lp(MATCH, NOTE_UPRIGHT_H) : lp(0, MATCH, 1));
         hints = rowLayout();
         hints.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        LinearLayout.LayoutParams hl = lp(WRAP, MATCH);
-        hl.leftMargin = Theme.S5;
+        LinearLayout.LayoutParams hl = upright ? lp(MATCH, Theme.FOOTER_H) : lp(WRAP, MATCH);
+        hl.leftMargin = upright ? 0 : Theme.S5;
         bottom.addView(hints, hl);
-        LinearLayout.LayoutParams fl = lp(MATCH, Theme.FOOTER_H);
+        LinearLayout.LayoutParams fl = lp(MATCH, upright ? WRAP : Theme.FOOTER_H);
         fl.topMargin = Theme.S2;
         root.addView(bottom, fl);
 
@@ -936,8 +978,13 @@ public class LauncherActivity extends Activity {
         setNote(null, NOTE_INFO);
     }
 
+    /** The footer's note, on its own line above the hints, on an upright stage. */
+    private static final int NOTE_UPRIGHT_H = 56;
+
     /** The hero backdrop shows on Home and Preparing only; every other screen has the plain gradient and one glow. */
     private Bitmap heroFor(Screen s) {
+        if (GameStore.light(this))
+            return null;   // a dark picture: the light look keeps its plain gradient
         if (romEntry != null && (s == Screen.PREPARE || s == Screen.ROM_HOME))
             return null;   // a GBA game: no title image
         return s == Screen.HOME || s == Screen.PREPARE || s == Screen.DIRECT ? hero : null;
@@ -1277,6 +1324,8 @@ public class LauncherActivity extends Activity {
                 bakeTheme(gd != null ? gd : cachedXbeDir(), tid);
         }
         Theme.Colors want = g == null ? Theme.Colors.STOCK : g.colors;
+        if (GameStore.light(this))
+            want = want.light();
         File wantHero = g == null ? null : g.heroFile;
         String line = g != null ? g.logLine()
                                 : "launcher: theme " + (tid == null ? "none" : tid) + ": stock"
@@ -3029,8 +3078,7 @@ public class LauncherActivity extends Activity {
                            GameStore::setUiSound, R.string.UI_SOUND_ON, R.string.UI_SOUND_OFF);
             launcherToggle(list, R.string.UI_HAPTICS, R.string.UI_HAPTICS_DETAIL, GameStore::uiHaptics,
                            GameStore::setUiHaptics, R.string.UI_HAPTICS_ON, R.string.UI_HAPTICS_OFF);
-            launcherToggle(list, R.string.NEW_UI, R.string.NEW_UI_DETAIL, GameStore::newUi, GameStore::setNewUi,
-                           R.string.NEW_UI_ON, R.string.NEW_UI_OFF);
+            newUiRows(list);
             if (Toolchain.available(this))   // XBA-129: only where the app prepares games
                 launcherToggle(list, R.string.SELF_HEAL, R.string.SELF_HEAL_DETAIL, SelfHeal::auto, SelfHeal::setAuto,
                                R.string.SELF_HEAL_ON, R.string.SELF_HEAL_OFF);
@@ -3153,6 +3201,38 @@ public class LauncherActivity extends Activity {
             if (t == R.string.OPT_GPU_FPS_CAP || t == R.string.OPT_GPU_SCALE)
                 e.getValue().setDim(!gpu);
         }
+    }
+
+    /** « New interface (trial) », and with it on its « Appearance »: both change this screen at once. */
+    private void newUiRows(LinearLayout list) {
+        MenuRow r = settingRow(list, getString(R.string.NEW_UI), getString(R.string.NEW_UI_DETAIL));
+        r.setChoices(new String[] { getString(R.string.VAL_ON), getString(R.string.VAL_OFF) });
+        r.setValue(getString(GameStore.newUi(this) ? R.string.VAL_ON : R.string.VAL_OFF));
+        r.cycler = d -> {
+            boolean on = !GameStore.newUi(this);
+            GameStore.setNewUi(this, on);
+            Log.i(TAG, "launcher: new interface " + (on ? "on" : "off"));
+            feedback.play(UiFeedback.Cue.MOVE, r);
+            setRequestedOrientation(orientation(on));
+            restage();
+            setNote(getString(on ? R.string.NEW_UI_ON : R.string.NEW_UI_OFF), NOTE_OK);
+        };
+        r.setOnClickListener(v -> r.cycler.step(1));
+        if (!GameStore.newUi(this))
+            return;
+        GameStore.Look[] looks = GameStore.Look.values();
+        String[] names = { getString(R.string.LOOK_DARK), getString(R.string.LOOK_LIGHT), getString(R.string.LOOK_SYSTEM) };
+        MenuRow l = settingRow(list, getString(R.string.LOOK), getString(R.string.LOOK_DETAIL));
+        l.setChoices(names);
+        l.setValue(names[GameStore.look(this).ordinal()]);
+        l.cycler = d -> {
+            GameStore.Look next = looks[Math.floorMod(GameStore.look(this).ordinal() + d, looks.length)];
+            GameStore.setLook(this, next);
+            Log.i(TAG, "launcher: appearance " + next);
+            feedback.play(UiFeedback.Cue.MOVE, l);
+            restage();
+        };
+        l.setOnClickListener(v -> l.cycler.step(1));
     }
 
     /**
@@ -10065,7 +10145,8 @@ public class LauncherActivity extends Activity {
 
     private void buildAbout() {
         screenTitle.setText(R.string.ABOUT);
-        LinearLayout h = rowLayout();
+        boolean upright = Theme.portrait;   // one under the other
+        LinearLayout h = upright ? column() : rowLayout();
         LinearLayout left = column();
         left.setGravity(Gravity.CENTER_VERTICAL);
         Widgets.BrandMark mark = new Widgets.BrandMark(this);
@@ -10082,7 +10163,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams tl = lp(MATCH, WRAP);
         tl.topMargin = Theme.S5;
         left.addView(t, tl);
-        h.addView(left, lp(0, MATCH, 1));
+        h.addView(left, upright ? lp(MATCH, WRAP) : lp(0, MATCH, 1));
 
         LinearLayout right = column();
         right.setGravity(Gravity.CENTER_VERTICAL);
@@ -10097,8 +10178,9 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams ll = lp(MATCH, WRAP);
         ll.topMargin = Theme.S5;
         right.addView(legal, ll);
-        LinearLayout.LayoutParams rl = lp(Theme.DESC_W + Theme.S6, MATCH);
-        rl.leftMargin = Theme.S6;
+        LinearLayout.LayoutParams rl = upright ? lp(MATCH, WRAP) : lp(Theme.DESC_W + Theme.S6, MATCH);
+        rl.leftMargin = upright ? 0 : Theme.S6;
+        rl.topMargin = upright ? Theme.S6 : 0;
         h.addView(right, rl);
         body.addView(h, new FrameLayout.LayoutParams(MATCH, MATCH));
         xAction = () -> go(Screen.LICENCES);

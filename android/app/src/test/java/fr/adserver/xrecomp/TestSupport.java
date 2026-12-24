@@ -314,6 +314,7 @@ final class TestSupport {
         @Override
         protected void before() {
             Theme.reset();
+            Theme.fit(false, Theme.DESIGN_W, Theme.DESIGN_H, 1);
             LauncherActivity.themeExecutor = Runnable::run;
             LauncherActivity.libExecutor = Runnable::run;
             ArtCache.clear();   // art loads in place: a card has its cover when first drawn
@@ -323,6 +324,7 @@ final class TestSupport {
         @Override
         protected void after() {
             Theme.reset();
+            Theme.fit(false, Theme.DESIGN_W, Theme.DESIGN_H, 1);
             LauncherActivity.themeExecutor = LauncherActivity.THEME_THREAD;
             LauncherActivity.libExecutor = LauncherActivity.LIB_THREAD;
             ArtCache.setExecutorForTest(null);

@@ -762,6 +762,7 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 |---|---|---|
 | General › Start in the game | Off (default), On | none: a launcher preference (`game` SharedPreferences, `auto_start`) |
 | General › Sounds | On (default), Off | none: `ui_sound` |
+| General › Appearance (new interface only) | Dark (default), Light, Same as Android | none: `look` |
 | General › New interface (trial) | Off (default), On | none: `new_ui` ([The new interface](#the-new-interface)) |
 | General › Vibration | On (default), Off | none: `ui_haptics` |
 | General › Bottom screen (only with a second display) | Panel (default), Black, Off | none: [Dual screen](#dual-screen-ayn-thor), `GameStore.bottomScreen` |
@@ -1892,7 +1893,16 @@ Use the Thor's gamepad for everything unless a step says touch.
 
 Settings › General › **New interface (trial)** (`GameStore.newUi`, `new_ui` in the `game` preferences), off by default
 until the redesign (« A1, Rayons ») is finished. It changes how the launcher looks and is arranged, never the player's
-data: games, `recomp.cfg`, saves and packs are the same files with it on or off.
+data: games, `recomp.cfg`, saves and packs are the same files with it on or off. The setting acts at once.
+
+With it on:
+- **Appearance**: Dark (default), Light, or the same as Android (`GameStore.look`, `look`). `GamePalette.light` turns
+  any dark token set, stock or a game's own, into a legible light one (4.5:1 at least, `NewUiTest.lightIsLegible`).
+  The game process (in-game menu, second screen in a game) stays dark.
+- **Sizes for a finger**: `Theme.fit` raises rows, buttons and the footer so that they measure 48 dp on the real
+  screen (`TOUCH_DP`), whatever the stage's scale; text is never under 28 design pixels.
+- **Upright**: the launcher follows the device (`LauncherActivity.orientation`), on a stage 1080 wide
+  (`Theme.portrait`): tabs under the title, the description under the list. Games stay landscape.
 
 ## Game library
 

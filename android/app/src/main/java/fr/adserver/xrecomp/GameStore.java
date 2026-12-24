@@ -78,6 +78,32 @@ final class GameStore {
         return prefs(c).edit().putBoolean(KEY_NEW_UI, on).commit();
     }
 
+    /** « Appearance » (new interface): dark, light, or as Android is now. */
+    enum Look { DARK, LIGHT, SYSTEM }
+
+    static final String KEY_LOOK = "look";
+
+    static Look look(Context c) {
+        String s = prefs(c).getString(KEY_LOOK, "");
+        for (Look l : Look.values())
+            if (l.name().equalsIgnoreCase(s))
+                return l;
+        return Look.DARK;
+    }
+
+    static boolean setLook(Context c, Look l) {
+        return prefs(c).edit().putString(KEY_LOOK, l.name().toLowerCase(java.util.Locale.ROOT)).commit();
+    }
+
+    /** The launcher is drawn in the light look now: the new interface only. */
+    static boolean light(Context c) {
+        if (!newUi(c))
+            return false;
+        Look l = look(c);
+        int night = c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return l == Look.LIGHT || l == Look.SYSTEM && night == android.content.res.Configuration.UI_MODE_NIGHT_NO;
+    }
+
     /**
      * « Bottom screen » on a device with a second display (AYN Thor, docs/android/app-shell.md « Dual screen »):
      * the companion panel (default), a black screen, or nothing (the system's own content stays there).

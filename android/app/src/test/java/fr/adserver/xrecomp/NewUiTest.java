@@ -1,0 +1,201 @@
+package fr.adserver.xrecomp;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Application;
+import android.content.pm.ActivityInfo;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowEnvironment;
+
+import java.io.File;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * « New interface (trial) » (docs/android/app-shell.md): the light look, the sizes a finger needs on a real screen, and
+ * the upright stage; every screen drawn to build/screenshots/new-*.png for review.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, qualifiers = "w1920dp-h1080dp-land-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class NewUiTest {
+    @Rule
+    public final TestSupport.StockTheme stockTheme = new TestSupport.StockTheme();
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    private Application app;
+    /** 6 inches at 16:9 (the AYN Thor's), a 5-inch handheld, a 4:3 and a square one, a phone held upright. */
+    private static final String[][] SIZES = { { "thor", "w837dp-h471dp-land-367dpi" },
+                                              { "5in", "w697dp-h392dp-land-441dpi" },
+                                              { "4x3", "w640dp-h480dp-land-320dpi" },
+                                              { "1x1", "w480dp-h480dp-land-240dpi" },
+                                              { "phone", "w411dp-h914dp-port-420dpi" } };
+
+    @Before
+    public void setUp() throws Exception {
+        ShadowEnvironment.addExternalDir("sdcard");
+        ShadowEnvironment.setExternalStorageState("mounted");
+        app = RuntimeEnvironment.getApplication();
+        TestSupport.write(new File(GameStore.defaultGameDir(app), "default.xbe"),
+                          TestSupport.xbe(0x4D530004, "Sample Game"));
+        GameStore.setNewUi(app, true);
+    }
+
+    @After
+    public void tearDown() {
+        Toolchain.assetsOverride = null;
+        Toolchain.nativeDirOverride = null;
+        RuntimeEnvironment.setQualifiers("en-w1920dp-h1080dp-land-mdpi");
+    }
+
+    private static void idle(long ms) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms));
+    }
+
+    private LauncherActivity launch() {
+        LauncherActivity a = Robolectric.buildActivity(LauncherActivity.class).setup().get();
+        idle(300);
+        return a;
+    }
+
+    private static <T extends View> List<T> all(View v, Class<T> k, List<T> out) {
+        if (k.isInstance(v) && v.isShown())
+            out.add(k.cast(v));
+        if (v instanceof ViewGroup)
+            for (int i = 0; i < ((ViewGroup)v).getChildCount(); i++)
+                all(((ViewGroup)v).getChildAt(i), k, out);
+        return out;
+    }
+
+    /** Every row, button and hint is at least 48 dp tall for real, the stage's scale counted. */
+    private static void targets(LauncherActivity a, String where) {
+        View root = a.getWindow().getDecorView();
+        float dp = a.getResources().getDisplayMetrics().density;
+        List<View> l = new ArrayList<>();
+        l.addAll(all(root, Widgets.Selectable.class, new ArrayList<>()));
+        l.addAll(all(root, Widgets.Hint.class, new ArrayList<>()));
+        l.addAll(all(root, Widgets.Tabs.class, new ArrayList<>()));
+        float scale = all(root, Widgets.Stage.class, new ArrayList<>()).get(0).getChildAt(0).getScaleY();
+        assertFalse(where, l.isEmpty());
+        for (View v : l)
+            assertTrue(where + ": " + v.getClass().getSimpleName() + " " + v.getHeight() * scale / dp + " dp",
+                       v.getHeight() * scale / dp >= 47.9f);
+    }
+
+    @Test
+    public void offNothingChanges() {
+        GameStore.setNewUi(app, false);
+        GameStore.setLook(app, GameStore.Look.LIGHT);
+        RuntimeEnvironment.setQualifiers("w697dp-h392dp-land-441dpi");
+        LauncherActivity a = launch();
+        assertFalse(Theme.newUi);
+        assertEquals(88, Theme.ROW_H);
+        assertEquals(24, Theme.T_SMALL, 0);
+        assertFalse("the light look comes with the new interface", GameStore.light(app));
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, a.getRequestedOrientation());
+    }
+
+    @Test
+    public void screens() throws Exception {
+        LauncherActivity.Screen[] shown = { LauncherActivity.Screen.HOME, LauncherActivity.Screen.SETTINGS,
+                                            LauncherActivity.Screen.CONTROLS, LauncherActivity.Screen.GAME_DATA,
+                                            LauncherActivity.Screen.STORAGE, LauncherActivity.Screen.SOURCE,
+                                            LauncherActivity.Screen.ABOUT, LauncherActivity.Screen.HELP,
+                                            LauncherActivity.Screen.GAME_SETTINGS };
+        for (String[] size : SIZES) {
+            boolean light = !size[0].equals("thor") && !size[0].equals("1x1");
+            GameStore.setLook(app, light ? GameStore.Look.LIGHT : GameStore.Look.DARK);
+            RuntimeEnvironment.setQualifiers((light ? "en-" : "fr-") + size[1]);
+            LauncherActivity a = launch();
+            for (LauncherActivity.Screen s : shown) {
+                if (a.screenForTest() != s)
+                    a.goForTest(s);
+                idle(400);
+                a.forceFocusForTest();
+                idle(400);
+                TestSupport.screenshot(a.getWindow().getDecorView(),
+                                       "new-" + s.name().toLowerCase(java.util.Locale.ROOT) + "-" + size[0]);
+                targets(a, s + " " + size[0]);
+            }
+        }
+    }
+
+    /** The setting turns it on and off on the spot; the appearance too; turning the device lays it out upright. */
+    @Test
+    public void changesAtOnce() {
+        GameStore.setNewUi(app, false);
+        LauncherActivity a = launch();
+        a.goForTest(LauncherActivity.Screen.SETTINGS);
+        idle(300);
+        step(a, R.string.NEW_UI);
+        assertTrue(GameStore.newUi(app));
+        assertTrue(Theme.newUi);
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, a.getRequestedOrientation());
+        assertEquals(LauncherActivity.Screen.SETTINGS, a.screenForTest());
+        step(a, R.string.LOOK);
+        assertEquals(GameStore.Look.LIGHT, GameStore.look(app));
+        assertTrue("dark text on light", GamePalette.luminance(Theme.TEXT) < 0.1);
+        RuntimeEnvironment.setQualifiers("w411dp-h914dp-port-420dpi");
+        a.onConfigurationChanged(app.getResources().getConfiguration());
+        idle(300);
+        assertEquals(LauncherActivity.Screen.SETTINGS, a.screenForTest());
+        RuntimeEnvironment.setQualifiers("w1920dp-h1080dp-land-mdpi");
+        a.onConfigurationChanged(app.getResources().getConfiguration());
+        idle(300);
+        step(a, R.string.NEW_UI);
+        assertFalse(Theme.newUi);
+        assertEquals("the stock colours again", GamePalette.STOCK[GamePalette.OK], Theme.OK);
+    }
+
+    private void step(LauncherActivity a, int title) {
+        for (Widgets.MenuRow r : all(a.getWindow().getDecorView(), Widgets.MenuRow.class, new ArrayList<>()))
+            if (app.getString(title).equals(r.title)) {
+                r.requestFocusFromTouch();
+                a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+                a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
+                idle(400);
+                return;
+            }
+        assertNotNull("no row " + app.getString(title), null);
+    }
+
+    /** Every pair the interface reads is legible in the light look, stock and for any hue. */
+    @Test
+    public void lightIsLegible() {
+        List<int[]> sets = new ArrayList<>();
+        sets.add(GamePalette.STOCK);
+        for (int h = 0; h < 360; h += 20)
+            sets.add(GamePalette.tokens(h, (h + 90) % 360, Double.NaN));
+        for (int[] dark : sets) {
+            int[] t = GamePalette.light(dark);
+            for (int bg : new int[] { GamePalette.BG_TOP, GamePalette.BG_BOTTOM, GamePalette.PANEL_HI })
+                for (int fg : new int[] { GamePalette.TEXT, GamePalette.TEXT_DIM, GamePalette.ACCENT, GamePalette.OK,
+                                          GamePalette.WARN, GamePalette.ERROR })
+                    assertTrue(GamePalette.NAMES[fg] + " on " + GamePalette.NAMES[bg] + " "
+                               + GamePalette.contrast(t[fg], t[bg]), GamePalette.contrast(t[fg], t[bg]) >= 4.5);
+            assertTrue(GamePalette.contrast(t[GamePalette.GLYPH_INK], t[GamePalette.ACCENT]) >= 4.5);
+            assertTrue(GamePalette.contrast(t[GamePalette.ACCENT], t[GamePalette.ACCENT_FACE]) >= 4.5);
+        }
+    }
+}

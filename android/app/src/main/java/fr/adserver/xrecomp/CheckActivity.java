@@ -88,7 +88,10 @@ public class CheckActivity extends Activity {
         WindowManager.LayoutParams lp = w.getAttributes();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         w.setAttributes(lp);
-        Theme.apply(Theme.Colors.STOCK);
+        boolean newUi = GameStore.newUi(this);
+        setRequestedOrientation(LauncherActivity.orientation(newUi));
+        Theme.apply(GameStore.light(this) ? Theme.Colors.STOCK.light() : Theme.Colors.STOCK);
+        Theme.fit(this, newUi);
         build();
         refresh();
     }
