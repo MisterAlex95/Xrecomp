@@ -95,6 +95,9 @@ other), and every scale mode (aspect, integer, stretch, `host_window_set_aspect`
 | LCD grid | `lcd` | each console pixel sharp, its right and bottom output pixel darkened (strength), faded out below 2.5 output pixels per cell; `RECOMP_SHADER_GHOSTING` blends the previous picture in (present_rgba alternates two textures for it) |
 | Edge smoothing | `fxaa` | FXAA-class (our own): luma at the four diagonal half-steps gives an edge's direction, two and four taps along it are blended, the four-tap blend kept unless it leaves the neighbourhood's luma range; low-contrast areas untouched. The step is one output pixel, or one texel when the picture is enlarged. Samples linearly |
 | Sharpen | `cas` | contrast-adaptive sharpening (our own, after the published CAS idea): centre and four neighbours (same step as FXAA), the negative lobe up to -0.2 per neighbour at strength 100 (default 50), shrunk where the neighbourhood nears black or white (no halo or clipping); strength 0 draws as none. Samples linearly |
+| Old film | `film` | black and white. The three colour presets put the picture's colours through one matrix, in linear light, and mix the result with the picture by the strength (default 100); one fetch, the picture sampled as `RECOMP_FILTER` says |
+| Neon | `neon` | pinks and blues, much brighter (as Old film) |
+| Pocket console | `pocket` | a handheld's greens, black never quite black (as Old film) |
 
 « Console lines »: the picture's height divided by `round(height / 240)`, so an upscaled 960-line PS1 picture still
 gets 240 scanlines and a GBA 160. Strength, curvature and ghosting are 0..100 (strength unset: the preset's default,

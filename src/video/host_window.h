@@ -153,9 +153,11 @@ int host_window_env_vsync(void);
  *                          previous picture) when set, present_rgba only
  *   HOST_SHADER_FXAA       FXAA-class edge smoothing (luma edges blended along their direction; samples linearly)
  *   HOST_SHADER_CAS        contrast-adaptive sharpening (strength: how much, default 50; samples linearly)
+ *   HOST_SHADER_FILM, _NEON, _POCKET   the colours only: black and white, bright pinks and blues, a handheld's
+ *                          greens (strength: how much, default 100)
  * "Console lines": the picture's height divided by round(height / 240) (an upscaled 960-line PS1 picture has 240
  * lines, a GBA 160). strength / curvature / ghosting 0..100; strength -1: the preset's default (scanlines 50,
- * CRT 60, LCD 50, CAS 50; unused by sharp and FXAA). A preset whose shader does not compile or link falls back to
+ * CRT 60, LCD 50, CAS 50, film / neon / pocket 100; unused by sharp and FXAA). A preset whose shader does not compile or link falls back to
  * none (logged once). host_window_screenshot_bmp stays the raw picture; host_window_capture reads the drawable as
  * drawn (shader included). Set before or after open, from the presenting thread; kept across open / close. */
 /* HOST_SHADER_* and HostShader: present_shaders.h. */
@@ -171,7 +173,7 @@ int host_window_shader_active(void);
  *   host_window_downscale_drawn  1 when the last present averaged a minified picture */
 void host_window_set_downscale(int on);
 int host_window_downscale_drawn(void);
-/*   host_window_shader_parse  "none" / "sharp" / "scanlines" / "crt" / "lcd" / "fxaa" / "cas" -> HOST_SHADER_*
+/*   host_window_shader_parse  "none" / "sharp" / "scanlines" / "crt" / "lcd" / "fxaa" / "cas" / "film" / "neon" / "pocket" -> HOST_SHADER_*
  *                             (case ignored; -1 for NULL, "" or anything else); host_window_shader_name the other way ("none" for
  *                             an unknown preset)
  *   host_window_env_shader    preset: $console_var (e.g. "RECOMP_GBA_SHADER") when it parses, else $RECOMP_SHADER,

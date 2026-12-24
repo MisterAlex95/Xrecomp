@@ -1932,6 +1932,9 @@ public class GameMenuTest {
         assertEquals("linear", lastPicture().filter);
         Widgets.MenuRow sh = menu.row(GameMenu.Item.SHADER);
         sh.performClick();      // None, its own
+        sh.performClick();      // Old film
+        sh.performClick();      // Neon
+        sh.performClick();      // Pocket console
         sh.performClick();      // Sharp
         assertEquals("sharp", lastPicture().shader);
         assertEquals(-1, lastPicture().strength);
@@ -1991,6 +1994,9 @@ public class GameMenuTest {
         menu.row(GameMenu.Item.SETTINGS).performClick();
         Widgets.MenuRow sh = menu.row(GameMenu.Item.SHADER);
         sh.performClick();   // None
+        sh.performClick();   // Old film
+        sh.performClick();   // Neon
+        sh.performClick();   // Pocket console
         sh.performClick();   // Sharp
         sh.performClick();   // Scanlines
         assertEquals("scanlines", lastPicture().shader);
@@ -2136,6 +2142,9 @@ public class GameMenuTest {
         assertEquals(activity.getString(R.string.ROM_OPT_FOLLOW, activity.getString(R.string.VAL_CSHADER_NONE)),
                      sh.value);
         sh.performClick();   // None, its own
+        sh.performClick();   // Old film
+        sh.performClick();   // Neon
+        sh.performClick();   // Pocket console
         sh.performClick();   // Sharp
         sh.performClick();   // Scanlines
         sh.performClick();   // CRT
