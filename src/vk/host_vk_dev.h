@@ -114,6 +114,11 @@ void *host_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off);
 
 /* A descriptor set for the open command buffer, gone once it is done. NULL: out of memory. */
 VkDescriptorSet host_vk_set(VkDescriptorSetLayout layout);
+/* A set of n textures (bindings 0 to n - 1, combined image samplers, read in SHADER_READ_ONLY_OPTIMAL), for the open
+ * command buffer: the one written the last time these were asked for, while they live. NULL: out of memory. */
+#define HOST_VK_SET_TEXTURES 4
+VkDescriptorSet host_vk_texture_set(VkDescriptorSetLayout layout, const VkImageView *view, const VkSampler *samp,
+                                    uint32_t n);
 
 /* Device memory: a piece of a block shared with others (block >= 0), or an allocation of its own. */
 typedef struct {

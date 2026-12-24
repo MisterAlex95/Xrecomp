@@ -1,5 +1,6 @@
 /* The Vulkan device under the Vulkan render back end (vk/host_vk_dev.h). */
 #include "host_vk_dev.h"
+#include "host_vk_sets.h"
 #include "host_vk_share.h"
 #include "../../consoles/n64/runtime/n64_vk_driver.h"   /* a driver the player chose */
 
@@ -70,6 +71,9 @@ static void trash_run(Slot *s)
 
     for (i = 0; i < s->ntrash; i++) {
         Trash *t = &s->trash[i];
+        /* From here on the driver may give its name to another object. */
+        host_vk_sets_forget((uint64_t)(uintptr_t)t->view);
+        host_vk_sets_forget((uint64_t)(uintptr_t)t->sampler);
         if (t->fb) vk.DestroyFramebuffer(vk.device, t->fb, NULL);
         if (t->view) vk.DestroyImageView(vk.device, t->view, NULL);
         if (t->img) vk.DestroyImage(vk.device, t->img, NULL);
@@ -1056,6 +1060,7 @@ void host_vk_close(void)
         if (vk.DeviceWaitIdle)
             vk.DeviceWaitIdle(vk.device);
         host_vk_share_close();
+        host_vk_sets_close();
         for (i = 0; i < SLOTS; i++) {
             Slot *s = &s_slot[i];
             trash_run(s);

@@ -142,12 +142,13 @@ static struct {
     uint64_t con_serial;
     VkDescriptorSet con;
     VkBuffer con_buf;
-    uint32_t con_off, con_bound;
+    uint32_t con_off;
     /* The inputs without an array, last sent. */
     float imm[16][4];
     VkBuffer imm_buf;
     VkDeviceSize imm_off;
-    int uni_ok, sets_ok, push_ok, dyn_ok;
+    int uni_ok, push_ok, dyn_ok;
+    uint32_t sets;                      /* 1, 2, 4: tex, uni, con are still to be bound */
     Nv2aVkUniforms u;
     NvVkPush push;
     VkViewport view_port;
@@ -1440,13 +1441,11 @@ static void dynamic(VkCommandBuffer c, const Nv2aRenderState *rs, const VkViewpo
     s_on.dyn_ok = 1;
 }
 
-/* The textures and constants of the batch, bound. */
-static int bind_sets(VkCommandBuffer c, const Stage g[4], const Nv2aVkUniforms *u)
+/* The textures and constants of the batch, ready to be bound (bind_sets). */
+static int batch_sets(const Stage g[4], const Nv2aVkUniforms *u)
 {
-    VkDescriptorImageInfo ii[4];
     VkDescriptorBufferInfo bi = { VK_NULL_HANDLE, 0, sizeof *u };
-    VkWriteDescriptorSet w[4];
-    VkDescriptorSet sets[2];
+    VkWriteDescriptorSet w;
     VkDeviceSize off;
     VkBuffer buf;
     int i, same = s_on.tex != VK_NULL_HANDLE;
@@ -1454,22 +1453,13 @@ static int bind_sets(VkCommandBuffer c, const Stage g[4], const Nv2aVkUniforms *
     for (i = 0; i < 4; i++)
         same = same && s_on.view[i] == g[i].view && s_on.samp[i] == g[i].samp;
     if (!same) {
-        if (!(s_on.tex = host_vk_set(nv_vk_set_layout[0])))
-            return 0;
-        memset(w, 0, sizeof w);
         for (i = 0; i < 4; i++) {
-            ii[i].sampler = s_on.samp[i] = g[i].samp;
-            ii[i].imageView = s_on.view[i] = g[i].view;
-            ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w[i].dstSet = s_on.tex;
-            w[i].dstBinding = (uint32_t)i;
-            w[i].descriptorCount = 1;
-            w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            w[i].pImageInfo = &ii[i];
+            s_on.samp[i] = g[i].samp;
+            s_on.view[i] = g[i].view;
         }
-        vk.UpdateDescriptorSets(vk.device, 4, w, 0, NULL);
-        s_on.sets_ok = 0;
+        if (!(s_on.tex = host_vk_texture_set(nv_vk_set_layout[0], s_on.view, s_on.samp, 4)))
+            return 0;
+        s_on.sets |= 1;
     }
     if (!s_on.uni_ok || memcmp(&s_on.u, u, sizeof *u) != 0) {
         size_t align = (size_t)vk.props.limits.minUniformBufferOffsetAlignment;
@@ -1480,27 +1470,37 @@ static int bind_sets(VkCommandBuffer c, const Stage g[4], const Nv2aVkUniforms *
         s_on.u = *u;
         s_on.uni_ok = 1;
         s_on.uni_off = (uint32_t)off;
-        s_on.sets_ok = 0;
+        s_on.sets |= 2;
         if (buf != s_on.uni_buf || !s_on.uni) {
             if (!(s_on.uni = host_vk_set(nv_vk_set_layout[1])))
-                return 0;
+                return s_on.uni_ok = 0;
             bi.buffer = s_on.uni_buf = buf;
-            memset(w, 0, sizeof w[0]);
-            w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w[0].dstSet = s_on.uni;
-            w[0].descriptorCount = 1;
-            w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-            w[0].pBufferInfo = &bi;
-            vk.UpdateDescriptorSets(vk.device, 1, w, 0, NULL);
+            memset(&w, 0, sizeof w);
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = s_on.uni;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+            w.pBufferInfo = &bi;
+            vk.UpdateDescriptorSets(vk.device, 1, &w, 0, NULL);
         }
     }
-    if (!s_on.sets_ok) {
-        sets[0] = s_on.tex;
-        sets[1] = s_on.uni;
-        vk.CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, nv_vk_layout, 0, 2, sets, 1, &s_on.uni_off);
-        s_on.sets_ok = 1;
-    }
     return 1;
+}
+
+/* What changed of the three sets, in one call: from the first that did to the last. */
+static void bind_sets(VkCommandBuffer c)
+{
+    const VkDescriptorSet set[3] = { s_on.tex, s_on.uni, s_on.con };
+    const uint32_t off[2] = { s_on.uni_off, s_on.con_off };
+    uint32_t lo, hi;
+
+    if (!s_on.sets)
+        return;
+    lo = s_on.sets & 1 ? 0 : s_on.sets & 2 ? 1 : 2;
+    hi = s_on.sets & 4 ? 2 : s_on.sets & 2 ? 1 : 0;
+    vk.CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, nv_vk_layout, lo, hi - lo + 1, set + lo,
+                             hi - (lo ? lo - 1 : 0), off + (lo ? lo - 1 : 0));
+    s_on.sets = 0;
 }
 
 static float clampf(float v, float lo, float hi)
@@ -1610,8 +1610,8 @@ static int program(const Nv2aProgramBatch *pb, Program *g)
     return 1;
 }
 
-/* The constants the program reads, bound; sent again when one of them changed. */
-static int bind_constants(VkCommandBuffer c, const Nv2aProgramBatch *pb, const Nv2aGlVshInfo *in)
+/* The constants the program reads, ready to be bound; sent again when one of them changed. */
+static int batch_constants(const Nv2aProgramBatch *pb, const Nv2aGlVshInfo *in)
 {
     int same = s_on.con_from == pb->constants && s_on.con_lo == in->c_lo && s_on.con_n >= in->c_n;
     uint32_t i;
@@ -1632,7 +1632,7 @@ static int bind_constants(VkCommandBuffer c, const Nv2aProgramBatch *pb, const N
         s_on.con_lo = in->c_lo;
         s_on.con_n = in->c_n;
         s_on.con_off = (uint32_t)off;
-        s_on.con_bound = 0;
+        s_on.sets |= 4;
         if (buf != s_on.con_buf) {
             VkDescriptorBufferInfo bi = { buf, 0, 192 * sizeof *pb->constants };    /* HOST_VK_PAST covers the last */
             VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE, 0, 0, 1,
@@ -1644,14 +1644,10 @@ static int bind_constants(VkCommandBuffer c, const Nv2aProgramBatch *pb, const N
         }
     }
     s_on.con_serial = pb->const_serial;
-    if (!s_on.con_bound) {
-        vk.CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, nv_vk_layout, 2, 1, &s_on.con, 1, &s_on.con_off);
-        s_on.con_bound = 1;
-    }
     return 1;
 }
 
-/* The program's vertices, indices and constants, bound. *first and *base: vkCmdDrawIndexed's. */
+/* The program's vertices and indices bound, and its constants ready (bind_sets). *first and *base: vkCmdDrawIndexed's. */
 static int bind_program(VkCommandBuffer c, const Nv2aProgramBatch *pb, const Program *g, uint32_t *first, int32_t *base)
 {
     VkBuffer buf;
@@ -1692,7 +1688,7 @@ static int bind_program(VkCommandBuffer c, const Nv2aProgramBatch *pb, const Pro
         s_on.idx_buf = buf;
     }
     *first = (uint32_t)(off / 2);
-    return bind_constants(c, pb, &g->info);
+    return batch_constants(pb, &g->info);
 }
 
 /* A batch: vertices the CPU transformed, or a program's (b->program). 0: such a one is the CPU's. */
@@ -1820,16 +1816,18 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
         s_on.push = push;
         s_on.push_ok = 1;
     }
-    if (!bind_sets(c, g, &u))
+    if (!batch_sets(g, &u))
         return 1;
     vis_batch(rs->zpass_enable != 0, sc);
     if (pb) {
         if (!bind_program(c, pb, &prog, &first, &base))
             return 1;
+        bind_sets(c);
         vk.CmdDrawIndexed(c, count, 1, first, base, 0);
         s_st.programs++;
     } else {
         bind_vertices(c, 0, buf, 0);
+        bind_sets(c);
         vk.CmdDraw(c, count, 1, first, 0);
     }
     if (rt && (rs->color_mask & 0x01010101u)) {

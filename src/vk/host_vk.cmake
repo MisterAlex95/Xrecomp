@@ -14,6 +14,7 @@ if(NOT TARGET host_vk)
         ${CMAKE_CURRENT_LIST_DIR}/host_vk_dev.c
         ${CMAKE_CURRENT_LIST_DIR}/host_vk_glsl.cpp
         ${CMAKE_CURRENT_LIST_DIR}/host_vk_maker.c
+        ${CMAKE_CURRENT_LIST_DIR}/host_vk_sets.c
         ${CMAKE_CURRENT_LIST_DIR}/host_vk_share.c
         ${CMAKE_CURRENT_LIST_DIR}/host_vk_store.c
         ${_host_vk_root}/consoles/n64/runtime/n64_vk_driver.c)
