@@ -335,7 +335,7 @@ public class SecondScreenTest {
 
     // ---- In a game -------------------------------------------------------------------------------------------------
 
-    private static final class FakeGame implements GamePanel.Game {
+    static final class FakeGame implements GamePanel.Game {
         final List<String> calls = new ArrayList<>();
         final long[] times = { 0, 1, 0, 0, 0 };
         boolean states = true, fasts = true, fast, open;

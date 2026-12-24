@@ -163,4 +163,14 @@
     <string name="PANEL_MINUTES">%1$d min</string>
     <string name="PANEL_HOLD_SHORT">Maintenir</string>
     <string name="PANEL_PAUSED">Jeu en pause</string>
+    <!-- the gallery: the panels of the bottom screen in a game -->
+    <string name="GALLERY_ROW">Panneaux de l\'écran du bas</string>
+    <string name="GALLERY_ROW_DETAIL">Ce qui vient après les outils sur l\'écran du bas pendant un jeu : %1$d panneaux au plus, dans votre ordre. Glissez le long du bord du haut pour passer de l\'un à l\'autre.</string>
+    <string name="GALLERY_NONE">Aucun</string>
+    <string name="GALLERY_PLACE">Place %1$d</string>
+    <string name="GALLERY_HELP">A met ou enlève un panneau, gauche et droite changent sa place.</string>
+    <string name="GALLERY_FULL">%1$d panneaux au plus : enlevez-en un d\'abord.</string>
+    <string name="GALLERY_RESTS">Ce panneau se repose</string>
+    <string name="GALLERY_SLOW">Le jeu garde sa vitesse. Touchez pour réessayer.</string>
+    <string name="GALLERY_HOT">L\'appareil est chaud. Il revient une fois refroidi.</string>
 </resources>

@@ -162,4 +162,14 @@
     <string name="PANEL_MINUTES">%1$d min</string>
     <string name="PANEL_HOLD_SHORT">Hold</string>
     <string name="PANEL_PAUSED">Game paused</string>
+    <!-- the gallery: the panels of the bottom screen in a game -->
+    <string name="GALLERY_ROW">Bottom screen panels</string>
+    <string name="GALLERY_ROW_DETAIL">What comes after the tools on the bottom screen during a game: %1$d panels at most, in your order. Swipe along its top edge to go from one to the next.</string>
+    <string name="GALLERY_NONE">None</string>
+    <string name="GALLERY_PLACE">Place %1$d</string>
+    <string name="GALLERY_HELP">A puts a panel on or off, left and right change its place.</string>
+    <string name="GALLERY_FULL">%1$d panels at most: turn one off first.</string>
+    <string name="GALLERY_RESTS">This panel is resting</string>
+    <string name="GALLERY_SLOW">The game keeps its speed. Touch to try again.</string>
+    <string name="GALLERY_HOT">The device is hot. It comes back once it has cooled.</string>
 </resources>

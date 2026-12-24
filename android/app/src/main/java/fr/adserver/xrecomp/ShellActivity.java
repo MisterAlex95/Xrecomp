@@ -40,6 +40,8 @@ import java.util.concurrent.TimeUnit;
 public class ShellActivity extends SDLActivity {
     private CompanionScreen companion;
     private CompanionPanel panel;
+    /** The new interface's pages of the bottom screen, panel being the first one (docs « The gallery »). */
+    private Gallery gallery;
     private GameMenu menu;
     /** The overlay pad both the companion panel and the on-screen pad drive (XBA-42). */
     private final OverlayMixer mixer = new OverlayMixer(new NativeOverlay(this));
@@ -143,9 +145,11 @@ public class ShellActivity extends SDLActivity {
         touch.attach();   // under the menu
         menu.attach();
         companion = new CompanionScreen(this, "shell", ctx -> {
-            panel = GameStore.newUi(this) ? new GamePanel(ctx, new NativeSink(), ShellActivity::stats, new PanelGame())
-                                          : new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
-            return panel;
+            if (!GameStore.newUi(this))
+                return panel = new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
+            gallery = new Gallery(ctx, new NativeSink(), ShellActivity::stats, new PanelGame());
+            panel = gallery.tools;
+            return gallery;
         }, new KeyForwarder());
     }
 
@@ -523,6 +527,7 @@ public class ShellActivity extends SDLActivity {
             touch.stop();       // hidden, fingers released
         overlayOff();           // and again here, whatever happened to the panel
         panel = null;
+        gallery = null;
         super.onStop();
         if (menu != null)
             menu.onStop();      // after SDL's pause: a Back to launcher hands the hold to the background
@@ -666,7 +671,10 @@ public class ShellActivity extends SDLActivity {
                 touch.view.releaseAll();   // the on-screen pad: nothing held, still shown
             if (panel == null)
                 return;   // no panel: its part of the overlay is off already (onStop, onDetachedFromWindow)
-            panel.releaseAll();
+            if (gallery != null)
+                gallery.releaseAll();
+            else
+                panel.releaseAll();
             mixer.panel(0, 0);   // still on (a stand-in pad), nothing held
         }
 
@@ -1299,7 +1307,7 @@ public class ShellActivity extends SDLActivity {
             runOnUiThread(() -> {
                 String msg = getString(saved ? R.string.PANEL_SHOT_SAVED : R.string.PANEL_SHOT_NONE, name);
                 if (panel != null)
-                    panel.flash(msg);
+                    flashPanel(msg);
                 if (menu != null)
                     menu.flash(msg, saved);
             });
@@ -1329,9 +1337,16 @@ public class ShellActivity extends SDLActivity {
         }, "share-log").start();
     }
 
+    private void flashPanel(String msg) {
+        if (gallery != null)
+            gallery.flash(msg);
+        else
+            panel.flash(msg);
+    }
+
     private void flashBoth(String msg) {
         if (panel != null)
-            panel.flash(msg);
+            flashPanel(msg);
         if (menu != null)
             menu.flash(msg, false);
     }

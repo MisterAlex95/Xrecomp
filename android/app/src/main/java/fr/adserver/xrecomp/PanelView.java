@@ -230,11 +230,19 @@ abstract class PanelView extends View {
         oy = (h - H * scale) / 2;
     }
 
+    /** A pointer's place on the design grid. */
+    protected float gridX(MotionEvent e, int index) {
+        return (e.getX(index) - ox) / scale - SHIFTS[shift][0];
+    }
+
+    protected float gridY(MotionEvent e, int index) {
+        return (e.getY(index) - oy) / scale - SHIFTS[shift][1];
+    }
+
     // ---- Touch -----------------------------------------------------------------------------------------------------
 
     private Button hit(MotionEvent e, int index) {
-        float x = (e.getX(index) - ox) / scale - SHIFTS[shift][0];
-        float y = (e.getY(index) - oy) / scale - SHIFTS[shift][1];
+        float x = gridX(e, index), y = gridY(e, index);
         // A little slop around each button: fingers are bigger than their centre point.
         for (Button b : buttons) {
             if (b.enabled && x >= b.r.left - 12 && x <= b.r.right + 12 && y >= b.r.top - 12 && y <= b.r.bottom + 12)

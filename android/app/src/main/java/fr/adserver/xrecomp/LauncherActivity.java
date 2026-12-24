@@ -3438,8 +3438,10 @@ public class LauncherActivity extends Activity {
             if (Toolchain.available(this))   // XBA-129: only where the app prepares games
                 launcherToggle(list, R.string.SELF_HEAL, R.string.SELF_HEAL_DETAIL, SelfHeal::auto, SelfHeal::setAuto,
                                R.string.SELF_HEAL_ON, R.string.SELF_HEAL_OFF);
-            if (DualScreen.available(this, CompanionScreen.ownDisplayId(this)))
+            if (DualScreen.available(this, CompanionScreen.ownDisplayId(this))) {
                 bottomScreenRow(list);
+                bottomPanelsRow(list);
+            }
             if (TitleApp.ownTitleId(this) == null)   // a game's own app is made again from XRecomp, never updated
                 updatesRow(list);
             listRow(list, getString(R.string.HELP_TITLE), getString(R.string.HELP_ROW_DETAIL), () -> openHelp(0));
@@ -3626,6 +3628,60 @@ public class LauncherActivity extends Activity {
             Log.i(TAG, "launcher: bottom screen " + modes[i]);
         };
         r.setOnClickListener(v -> r.cycler.step(1));
+    }
+
+    /** The panels of the bottom screen in a game (Gallery): which ones, in which order; none to choose from, no row. */
+    private void bottomPanelsRow(LinearLayout list) {
+        if (!Theme.newUi || PanelChoice.all.isEmpty())
+            return;
+        MenuRow r = settingRow(list, getString(R.string.GALLERY_ROW), getString(R.string.GALLERY_ROW_DETAIL, PanelChoice.MAX));
+        r.setValue(panelNames());
+        r.setOnClickListener(v -> openPanelsSheet(() -> r.setValue(panelNames())));
+    }
+
+    private String panelNames() {
+        List<String> n = new ArrayList<>();
+        for (PanelModule.Kind k : PanelChoice.chosen(this))
+            n.add(getString(k.label));
+        return n.isEmpty() ? getString(R.string.GALLERY_NONE) : TextUtils.join(", ", n);
+    }
+
+    /** One row per panel: A puts it on or off, left and right change its place. */
+    private void openPanelsSheet(Runnable changed) {
+        openSheet(R.string.GALLERY_ROW);
+        TextView help = sheet.addText(getString(R.string.GALLERY_HELP), 4);
+        List<PanelModule.Kind> on = PanelChoice.chosen(this);
+        List<MenuRow> rows = new ArrayList<>();
+        Runnable paint = () -> {
+            for (int i = 0; i < rows.size(); i++) {
+                int at = on.indexOf(PanelChoice.all.get(i));
+                rows.get(i).setValue(at < 0 ? getString(R.string.VAL_OFF) : getString(R.string.GALLERY_PLACE, at + 1));
+            }
+        };
+        Runnable save = () -> {
+            PanelChoice.save(this, on);
+            paint.run();
+            changed.run();
+        };
+        for (PanelModule.Kind k : PanelChoice.all) {
+            MenuRow r = sheetRow(getString(k.label), () -> {});
+            onFocus(r, () -> help.setText(getString(k.detail) + ".\n" + getString(R.string.GALLERY_HELP)));
+            r.setOnClickListener(v -> {
+                if (PanelChoice.toggle(on, k))
+                    save.run();
+                else
+                    help.setText(getString(R.string.GALLERY_FULL, PanelChoice.MAX));
+            });
+            r.cycler = d -> {
+                if (!PanelChoice.move(on, k, d))
+                    return;
+                feedback.play(UiFeedback.Cue.MOVE, r);
+                save.run();
+            };
+            rows.add(r);
+        }
+        paint.run();
+        sheetReady();
     }
 
     /**
