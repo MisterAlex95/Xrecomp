@@ -9,12 +9,12 @@
  *   - textures go up in a command buffer that runs before the one being recorded, so an upload ends no pass;
  *   - memory for uploads, vertices and constants comes from buffers that are reused.
  *
- * What the CPU transformed is drawn (triangles, points, lines); vertex programs stay on the CPU for now, and there are
- * no visibility counts (docs/technical/gpu-backend.md, "Vulkan").
+ * docs/technical/gpu-backend.md, "Vulkan", has the rest.
  *
  * Images hold guest row y in row y: Vulkan's window origin is the top left one, as the Xbox's. */
 #include "nv2a_vk.h"
 #include "nv2a_vk_dev.h"
+#include "nv2a_vk_geom.h"
 #include "nv2a_vk_pipe.h"
 #include "nv2a_vk_tex.h"
 #include "nv2a_vk_spv.h"
@@ -130,8 +130,20 @@ static struct {
     VkDescriptorSet tex, uni;
     VkImageView view[4];
     VkSampler samp[4];
-    VkBuffer uni_buf, vtx_buf;
+    VkBuffer uni_buf, idx_buf;
     uint32_t uni_off;                   /* of the constants last sent */
+    struct { VkBuffer buf; VkDeviceSize off; } vtx[16];     /* by binding */
+    /* A program's constants last sent: con_n of them from con_lo of con_from, as they were at con_serial. */
+    const float (*con_from)[4];
+    uint32_t con_lo, con_n;
+    uint64_t con_serial;
+    VkDescriptorSet con;
+    VkBuffer con_buf;
+    uint32_t con_off, con_bound;
+    /* The inputs without an array, last sent. */
+    float imm[16][4];
+    VkBuffer imm_buf;
+    VkDeviceSize imm_off;
     int uni_ok, sets_ok, push_ok, dyn_ok;
     Nv2aVkUniforms u;
     NvVkPush push;
@@ -143,7 +155,7 @@ static struct {
 
 static struct {
     uint32_t frames, clears, passes, submits, readbacks, seeds, seeds_skipped, merges, resolves, draws, tris, left_out,
-             rt_direct, rt_copies, shadows;
+             programs, rt_direct, rt_copies, shadows;
 } s_st;
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -311,8 +323,121 @@ static void framebuffers_drop(VkImageView v)
         }
 }
 
+/* ---- visibility counts --------------------------------------------------- */
+
+/* A query covers the batches in a row that count, within a pass. In a ring: tickets resolve in the order they were
+ * given. ticket 0: not given yet, at the tail. Past the ring a batch is not counted, as in nv2a_gl.c. */
+#define MAX_QUERY 4096                  /* a power of two */
+static struct {
+    VkQueryPool pool;
+    struct { uint64_t serial; uint32_t ticket; float sc; } q[MAX_QUERY];
+    uint32_t head, n, fresh;            /* fresh: of n, those without a ticket */
+    int open;                           /* the last one has begun and not ended */
+    uint32_t ticket;
+} s_vis;
+
+static void vis_end(void)
+{
+    if (s_vis.open)
+        vk.CmdEndQuery(nv_vk_cmd(), s_vis.pool, (s_vis.head + s_vis.n - 1) & (MAX_QUERY - 1));
+    s_vis.open = 0;
+}
+
+/* The next batch counts, or not: called within the pass. */
+static void vis_batch(int counts, float sc)
+{
+    uint32_t i;
+
+    if (!counts || (s_vis.open && s_vis.q[(s_vis.head + s_vis.n - 1) & (MAX_QUERY - 1)].sc != sc))
+        vis_end();
+    if (!counts || s_vis.open || s_vis.n == MAX_QUERY)
+        return;
+    if (!s_vis.pool) {
+        VkQueryPoolCreateInfo ci = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_OCCLUSION,
+                                     MAX_QUERY, 0 };
+        if (vk.CreateQueryPool(vk.device, &ci, NULL, &s_vis.pool) != VK_SUCCESS) {
+            s_vis.pool = VK_NULL_HANDLE;
+            return;
+        }
+    }
+    i = (s_vis.head + s_vis.n++) & (MAX_QUERY - 1);
+    s_vis.fresh++;
+    s_vis.q[i].serial = nv_vk_now();
+    s_vis.q[i].ticket = 0;
+    s_vis.q[i].sc = sc;
+    vk.CmdResetQueryPool(nv_vk_pre(), s_vis.pool, i, 1);    /* before the pass */
+    vk.CmdBeginQuery(nv_vk_cmd(), s_vis.pool, i, vk.on.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    s_vis.open = 1;
+}
+
+/* The first n counts, off the ring; waits for them when they are not in (block), else 0. */
+static int vis_take(uint32_t n, int block, uint32_t *sum)
+{
+    uint32_t i;
+    uint64_t last;
+
+    *sum = 0;
+    if (!n)
+        return 1;
+    last = s_vis.q[(s_vis.head + n - 1) & (MAX_QUERY - 1)].serial;
+    if (!nv_vk_done(last)) {
+        if (!block)
+            return 0;
+        if (last >= nv_vk_now())
+            (void)submit();
+        (void)nv_vk_wait(last);
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t v = 0;
+        if (vk.GetQueryPoolResults(vk.device, s_vis.pool, s_vis.head, 1, sizeof v, &v, sizeof v, 0) == VK_SUCCESS)
+            *sum += nv2a_gl_scale_count(v, s_vis.q[s_vis.head].sc);
+        s_vis.head = (s_vis.head + 1) & (MAX_QUERY - 1);
+        s_vis.n--;
+    }
+    return 1;
+}
+
+static uint32_t vk_zpass_read(void)
+{
+    uint32_t sum;
+
+    vis_end();
+    (void)vis_take(s_vis.n, 1, &sum);
+    s_vis.fresh = 0;
+    return sum;
+}
+
+static uint32_t vk_zpass_end(void)
+{
+    uint32_t i;
+
+    vis_end();
+    if (++s_vis.ticket == 0)
+        s_vis.ticket = 1;
+    for (i = s_vis.n - s_vis.fresh; i < s_vis.n; i++)
+        s_vis.q[(s_vis.head + i) & (MAX_QUERY - 1)].ticket = s_vis.ticket;
+    s_vis.fresh = 0;
+    return s_vis.ticket;
+}
+
+static int vk_zpass_resolve(uint32_t ticket, int block, uint32_t *count)
+{
+    uint32_t n = 0;
+
+    while (n < s_vis.n - s_vis.fresh && s_vis.q[(s_vis.head + n) & (MAX_QUERY - 1)].ticket == ticket)
+        n++;
+    return vis_take(n, block, count);
+}
+
+static void vk_zpass_flush(void)
+{
+    if (!nv_vk_dead())
+        (void)submit();
+}
+
 static void pass_end(void)
 {
+    vis_end();
     if (!s_pass.open)
         return;
     vk.CmdEndRenderPass(nv_vk_cmd());
@@ -992,6 +1117,7 @@ static void vk_clear(const Nv2aSurface *s, const Nv2aRenderState *rs, uint32_t f
             vk.CmdSetViewport(cb, 0, 1, &v);
             vk.CmdSetScissor(cb, 0, 1, &rect.rect);
             vk.CmdPushConstants(cb, s_clear_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof color, color);
+            vis_end();                  /* a clear is not seen */
             vk.CmdDraw(cb, 3, 1, 0, 0);
             s_on.cmd = 0;               /* a batch binds everything again */
         }
@@ -1379,13 +1505,202 @@ static float clampf(float v, float lo, float hi)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-/* A batch the CPU transformed. */
-static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
+static void bind_vertices(VkCommandBuffer c, uint32_t at, VkBuffer buf, VkDeviceSize off)
 {
+    if (s_on.vtx[at].buf == buf && s_on.vtx[at].off == off)
+        return;
+    vk.CmdBindVertexBuffers(c, at, 1, &buf, &off);
+    s_on.vtx[at].buf = buf;
+    s_on.vtx[at].off = off;
+}
+
+/* A program's vertices: where each input is, by binding, and the shader that reads them so. */
+typedef struct {
+    NvVkInputs in;
+    Nv2aGlVshInfo info;
+    struct { uint32_t lo, hi, base; } raw[16];      /* the guest bytes of a binding */
+    uint32_t nraw;
+    uint32_t nstream;                   /* gathered: the vec4s of a vertex */
+} Program;
+
+/* 0: the CPU must run it, or gather its vertices. */
+static int program(const Nv2aProgramBatch *pb, Program *g)
+{
+    static const uint8_t formats[4][4] = {      /* by NV2A_GL_ATTR_*, components: formats every device reads */
+        { VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT },
+        { VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, 0, VK_FORMAT_R8G8B8A8_UNORM },
+        { VK_FORMAT_R16_SINT, VK_FORMAT_R16G16_SINT, 0, VK_FORMAT_R16G16B16A16_SINT },
+        { VK_FORMAT_R32_SINT, 0, 0, 0 } };
+    Nv2aGlVshAttr at[16];
+    uint64_t fmt = 0;
+    uint32_t a, j, k = 0;
+
+    memset(g, 0, sizeof *g);
+    if (pb->raw)
+        for (a = 0; a < 16; a++)
+            if (pb->streams & 1u << a) {
+                uint32_t unit;
+                if (!nv2a_vk_vsh_attr(pb->raw[a].type, pb->raw[a].size, &at[a]))
+                    return 0;
+                /* Vulkan reads whole components at their own alignment. */
+                unit = at[a].kind == NV2A_GL_ATTR_UBYTE ? 1 : at[a].kind == NV2A_GL_ATTR_SHORT ? 2 : 4;
+                if (pb->raw[a].offset % unit || pb->raw[a].stride % unit)
+                    return 0;
+                fmt |= (uint64_t)at[a].fmt << (4 * a);
+            }
+    if (!(g->in.vsh = nv_vk_vsh(pb, fmt, &g->info)))
+        return 0;
+    for (a = 0; a < 16; a++) {
+        const Nv2aRawAttr *r = pb->raw ? &pb->raw[a] : NULL;
+        uint32_t start, end;
+        if (!(pb->streams & 1u << a))
+            continue;
+        g->nstream++;
+        if (!(g->info.inputs & 1u << a))
+            continue;
+        g->in.inputs |= 1u << a;
+        if (!r) {
+            g->in.format[a] = VK_FORMAT_R32G32B32A32_SFLOAT;
+            g->in.off[a] = (uint16_t)((g->nstream - 1) * 16);
+            g->in.nbind = 1;
+            continue;
+        }
+        /* Arrays that interleave share a binding (nv2a_gl.c's raw_bind). */
+        g->in.format[a] = formats[at[a].kind][at[a].comps - 1];
+        start = r->offset + pb->raw_first * r->stride;
+        end = start + (pb->vertex_count - 1) * r->stride + at[a].bytes;
+        for (j = 0; j < g->nraw; j++)
+            if (g->in.stride[j] == r->stride
+                && (start >= g->raw[j].base ? start - g->raw[j].base : g->raw[j].base - start) < r->stride)
+                break;
+        if (j == g->nraw) {
+            g->nraw++;
+            g->in.nbind++;
+            g->raw[j].lo = g->raw[j].base = start;
+            g->raw[j].hi = end;
+            g->in.stride[j] = (uint16_t)r->stride;
+        } else {
+            if (start < g->raw[j].lo) g->raw[j].lo = start;
+            if (end > g->raw[j].hi) g->raw[j].hi = end;
+        }
+        g->in.bind[a] = (uint8_t)j;
+    }
+    for (j = 0; j < g->nraw; j++)
+        g->raw[j].lo &= ~3u;            /* what was aligned in guest memory is in the buffer */
+    for (a = 0; a < 16 && pb->raw; a++)
+        if (g->in.inputs & 1u << a)
+            g->in.off[a] = (uint16_t)(pb->raw[a].offset + pb->raw_first * pb->raw[a].stride - g->raw[g->in.bind[a]].lo);
+    if (!pb->raw && g->in.nbind)
+        g->in.stride[0] = (uint16_t)(g->nstream * 16);
+    for (a = 0; a < 16; a++)
+        if (g->info.inputs & ~g->in.inputs & 1u << a) {
+            g->in.format[a] = VK_FORMAT_R32G32B32A32_SFLOAT;
+            g->in.bind[a] = (uint8_t)g->in.nbind;
+            g->in.off[a] = (uint16_t)(a * 16);
+            k |= 1u << a;
+        }
+    if (k) {
+        g->in.inputs |= k;
+        g->in.stride[g->in.nbind++] = 16 * 16;
+        g->in.imm = 1;
+    }
+    return 1;
+}
+
+/* The constants the program reads, bound; sent again when one of them changed. */
+static int bind_constants(VkCommandBuffer c, const Nv2aProgramBatch *pb, const Nv2aGlVshInfo *in)
+{
+    int same = s_on.con_from == pb->constants && s_on.con_lo == in->c_lo && s_on.con_n >= in->c_n;
+    uint32_t i;
+
+    if (same && s_on.con_serial != pb->const_serial)
+        for (i = 0; i < s_on.con_n && same; i++)
+            same = pb->const_stamp[in->c_lo + i] <= s_on.con_serial;
+    if (!same) {
+        size_t align = (size_t)vk.props.limits.minUniformBufferOffsetAlignment;
+        VkBuffer buf;
+        VkDeviceSize off;
+        void *p = nv_vk_stream(in->c_n * sizeof *pb->constants, align < 16 ? 16 : align, &buf, &off);
+        if (!p)
+            return 0;
+        memcpy(p, pb->constants[in->c_lo], in->c_n * sizeof *pb->constants);
+        host_tally(HOST_COUNT_SENT_BYTES, in->c_n * sizeof *pb->constants);
+        s_on.con_from = pb->constants;
+        s_on.con_lo = in->c_lo;
+        s_on.con_n = in->c_n;
+        s_on.con_off = (uint32_t)off;
+        s_on.con_bound = 0;
+        if (buf != s_on.con_buf) {
+            VkDescriptorBufferInfo bi = { buf, 0, 192 * sizeof *pb->constants };    /* NV_VK_PAST covers the last */
+            VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE, 0, 0, 1,
+                                       VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, NULL, &bi, NULL };
+            if (!(w.dstSet = s_on.con = nv_vk_set(nv_vk_set_layout[2])))
+                return 0;
+            vk.UpdateDescriptorSets(vk.device, 1, &w, 0, NULL);
+            s_on.con_buf = buf;
+        }
+    }
+    s_on.con_serial = pb->const_serial;
+    if (!s_on.con_bound) {
+        vk.CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, nv_vk_layout, 2, 1, &s_on.con, 1, &s_on.con_off);
+        s_on.con_bound = 1;
+    }
+    return 1;
+}
+
+/* The program's vertices, indices and constants, bound. *first and *base: vkCmdDrawIndexed's. */
+static int bind_program(VkCommandBuffer c, const Nv2aProgramBatch *pb, const Program *g, uint32_t *first, int32_t *base)
+{
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint32_t j;
+    void *p;
+
+    *base = 0;
+    for (j = 0; j < g->nraw; j++) {
+        if (!nv_vk_geom_get(guest(g->raw[j].lo), g->raw[j].lo, g->raw[j].hi - g->raw[j].lo, s_frame, &buf, &off))
+            return 0;
+        bind_vertices(c, j, buf, off);
+    }
+    if (!pb->raw && g->in.nbind > g->in.imm) {
+        size_t v = (size_t)g->nstream * 16, n = pb->vertex_count * v;
+        if (!(p = nv_vk_stream(n, v, &buf, &off)))
+            return 0;
+        memcpy(p, pb->attrs, n);
+        host_tally(HOST_COUNT_SENT_BYTES, n);
+        bind_vertices(c, 0, buf, 0);
+        *base = (int32_t)(off / v);
+    }
+    if (g->in.imm) {
+        if (!s_on.imm_buf || memcmp(s_on.imm, pb->imm, sizeof s_on.imm) != 0) {
+            if (!(p = nv_vk_stream(sizeof s_on.imm, 16, &s_on.imm_buf, &s_on.imm_off)))
+                return 0;
+            memcpy(p, pb->imm, sizeof s_on.imm);
+            memcpy(s_on.imm, pb->imm, sizeof s_on.imm);
+        }
+        bind_vertices(c, g->in.nbind - 1, s_on.imm_buf, s_on.imm_off);
+    }
+    if (!(p = nv_vk_stream(pb->index_count * 2u, 2, &buf, &off)))
+        return 0;
+    memcpy(p, pb->indices, pb->index_count * 2u);
+    host_tally(HOST_COUNT_SENT_BYTES, pb->index_count * 2u);
+    if (s_on.idx_buf != buf) {
+        vk.CmdBindIndexBuffer(c, buf, 0, VK_INDEX_TYPE_UINT16);
+        s_on.idx_buf = buf;
+    }
+    *first = (uint32_t)(off / 2);
+    return bind_constants(c, pb, &g->info);
+}
+
+/* A batch: vertices the CPU transformed, or a program's (b->program). 0: such a one is the CPU's. */
+static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
+{
+    const Nv2aProgramBatch *pb = b->program;
     const Nv2aPixelState *ps = b->pixel;
     const Nv2aRenderState *rs = b->state;
     int z16 = (s->format >> 4 & 0xF) == 1, kind, st;
-    uint32_t tex[4], gw, gh, w, h;
+    uint32_t tex[4], gw, gh, w, h, count = pb ? pb->index_count : b->count, first = 0;
+    float zmax = z16 ? 65535.0f : 16777215.0f, zmin = 0.0f;
     Nv2aGlShaderKey key;
     Nv2aVkUniforms u;
     NvVkPush push;
@@ -1393,20 +1708,23 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     VkRect2D sci;
     VkPipeline pipe;
     VkCommandBuffer c;
-    VkBuffer buf;
+    VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceSize off;
+    Program prog;
     Stage g[4];
-    int32_t box[4];
+    int32_t box[4], base = 0;
     float sc, line = 1.0f, psize = 1.0f;
     Depth *d;
     Rt *rt;
     void *p;
 
-    if (!b->full || !ps || nv_vk_dead()
-        || b->count < (b->prim == NV2A_PRIM_POINTS ? 1u : b->prim == NV2A_PRIM_LINES ? 2u : 3u))
-        return;
+    if (!(pb || b->full) || !ps || nv_vk_dead()
+        || count < (b->prim == NV2A_PRIM_POINTS ? 1u : b->prim == NV2A_PRIM_LINES ? 2u : 3u))
+        return 1;
+    if (pb && !program(pb, &prog))
+        return 0;
     if (!target(s, rs->zeta_va, &rt, &d))
-        return;
+        return 1;
     if (rt)
         rt_seed(rt);
     sc = rt ? rt->sc : d->sc;
@@ -1416,7 +1734,7 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     h = rt ? rt->img.h : d->img.h;
     nv2a_gl_scale_rect(s->clip_x, s->clip_y, s->width, s->height, sc, box);
     if (box[0] >= (int32_t)w || box[1] >= (int32_t)h || box[2] <= 0 || box[3] <= 0)
-        return;
+        return 1;
     if (box[2] > (int32_t)w - box[0]) box[2] = (int32_t)w - box[0];
     if (box[3] > (int32_t)h - box[1]) box[3] = (int32_t)h - box[1];
 
@@ -1432,14 +1750,18 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     nv2a_gl_shader_key(ps, rs, tex, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;
     kind = (rt ? NV_VK_COLOR : 0) | (d ? NV_VK_DEPTH : 0);
-    pipe = nv_vk_pipe(&key, rs, b->prim, rt ? rt->l.bpp : 4, kind, render_pass(kind, 0, 0, 0));
-    if (!pipe || !(p = nv_vk_stream((size_t)b->count * sizeof *b->full, sizeof *b->full, &buf, &off))) {
+    pipe = nv_vk_pipe(&key, rs, b->prim, rt ? rt->l.bpp : 4, kind, pb ? &prog.in : NULL, render_pass(kind, 0, 0, 0));
+    if (!pipe || (!pb && !(p = nv_vk_stream((size_t)count * sizeof *b->full, sizeof *b->full, &buf, &off)))) {
         s_st.left_out++;
-        return;
+        return 1;
     }
-    memcpy(p, b->full, (size_t)b->count * sizeof *b->full);
+    if (!pb) {
+        memcpy(p, b->full, (size_t)count * sizeof *b->full);
+        host_tally(HOST_COUNT_SENT_BYTES, (size_t)count * sizeof *b->full);
+        first = (uint32_t)(off / sizeof *b->full);
+    }
     if (!pass_begin(rt, d))
-        return;
+        return 1;
     c = nv_vk_cmd();
     if (s_on.cmd != nv_vk_now()) {
         memset(&s_on, 0, sizeof s_on);
@@ -1453,9 +1775,13 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         psize = vk.on.largePoints ? clampf(b->point_size * sc, 1.0f, vk.props.limits.pointSizeRange[1]) : 1.0f;
     if (b->prim == NV2A_PRIM_LINES && vk.on.wideLines)
         line = clampf(sc, 1.0f, vk.props.limits.lineWidthRange[1]);
-    v.x = v.y = v.minDepth = 0.0f;
+    /* A program's batch is clipped at SET_CLIP_MIN and at the far end; the CPU has clipped the others. */
+    if (pb && rs->depth_min >= 0.0f && rs->depth_min < zmax)
+        zmin = rs->depth_min;
+    v.x = v.y = 0.0f;
     v.width = (float)w;
     v.height = (float)h;
+    v.minDepth = zmin / zmax;
     v.maxDepth = 1.0f;
     sci.offset.x = box[0];
     sci.offset.y = box[1];
@@ -1468,24 +1794,35 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
                 rs->poly_offset_units * (z16 ? 256.0f : 1.0f));
     else
         dynamic(c, rs, &v, &sci, line, 0.0f, 0.0f);
+    memset(&push, 0, sizeof push);
     push.vp[0] = 2.0f / (float)gw;
     push.vp[1] = 2.0f / (float)gh;
-    push.vp[2] = 1.0f / (z16 ? 65535.0f : 16777215.0f);
+    push.vp[2] = 1.0f / (zmax - zmin);
     push.vp[3] = vk.on.depthClamp ? 0.0f : 1.0f;
     push.psize = psize;
+    if (pb) {
+        push.xf[0] = pb->aa_sx;
+        push.xf[1] = pb->aa_sy;
+        push.xf[2] = zmin;
+        nv2a_gl_vsh_fog_uniform(pb->fog_enable, pb->fog_mode, pb->fog_param[0], pb->fog_param[1], push.fog);
+    }
     if (!s_on.push_ok || memcmp(&s_on.push, &push, sizeof push) != 0) {
         vk.CmdPushConstants(c, nv_vk_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof push, &push);
         s_on.push = push;
         s_on.push_ok = 1;
     }
     if (!bind_sets(c, g, &u))
-        return;
-    if (s_on.vtx_buf != buf) {
-        VkDeviceSize zero = 0;
-        vk.CmdBindVertexBuffers(c, 0, 1, &buf, &zero);
-        s_on.vtx_buf = buf;
+        return 1;
+    vis_batch(rs->zpass_enable != 0, sc);
+    if (pb) {
+        if (!bind_program(c, pb, &prog, &first, &base))
+            return 1;
+        vk.CmdDrawIndexed(c, count, 1, first, base, 0);
+        s_st.programs++;
+    } else {
+        bind_vertices(c, 0, buf, 0);
+        vk.CmdDraw(c, count, 1, first, 0);
     }
-    vk.CmdDraw(c, b->count, 1, (uint32_t)(off / sizeof *b->full), 0);
     if (rt && (rs->color_mask & 0x01010101u)) {
         rt->dirty = 1;
         rt->serial = ++s_serial;
@@ -1493,8 +1830,12 @@ static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     s_st.draws++;
     host_tally(HOST_COUNT_DRAWS, 1);
     if (b->prim == NV2A_PRIM_TRIANGLES)
-        s_st.tris += b->count / 3;
+        s_st.tris += count / 3;
+    return 1;
 }
+
+static void vk_draw(const Nv2aSurface *s, const Nv2aBatch *b) { (void)batch(s, b); }
+static int vk_draw_program(const Nv2aSurface *s, const Nv2aBatch *b) { return !b->program || batch(s, b); }
 
 /* ---- present ------------------------------------------------------------- */
 
@@ -1649,16 +1990,18 @@ static void vk_flip(void)
     s_frame++;
     s_st.frames++;
     if (s_verbose ? s_frame % 60 == 0 : s_frame % 600 == 0) {
-        uint32_t up, kb, sh, pi, us;
+        uint32_t up, kb, sh, pi, us, vn, vkb, vh, held, hkb;
+        nv_vk_geom_stats(&vn, &vkb, &vh, &held, &hkb);
         nv_vk_tex_stats(&up, &kb);
         nv_vk_pipe_stats(&sh, &pi, &us);
-        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u not drawn), %u triangles, %u clears, %u passes, %u submits,"
+        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn), %u triangles, %u clears, %u passes, %u submits,"
                         " %u read-backs, %u seeds (%u skipped), %u CPU writes merged, %u resolves,"
                         " %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
-                        " %u shaders and %u pipelines made in %u ms\n",
-                s_frame, s_st.draws, s_st.left_out, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
+                        " %u shaders and %u pipelines made in %u ms, %u vertex ranges sent (%u KB, %u KB hashed;"
+                        " %u held, %u KB)\n",
+                s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
                 s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, up, kb, s_st.rt_direct,
-                s_st.rt_copies, s_st.shadows, sh, pi, us / 1000);
+                s_st.rt_copies, s_st.shadows, sh, pi, us / 1000, vn, vkb, vh, held, hkb);
         memset(&s_st, 0, sizeof s_st);
     }
     if (nv_vk_dead()) {
@@ -1687,16 +2030,18 @@ static void vk_state(int op)
     } else if (op == NV2A_BACKEND_STATE_DROP) {
         targets_drop();
         nv_vk_tex_drop();
+        nv_vk_geom_drop();
         (void)submit();
     }
 }
 
 /* ---- start --------------------------------------------------------------- */
 
-static const Nv2aBackend s_backend = {
+static Nv2aBackend s_backend = {
     vk_clear, vk_draw, vk_flip,
-    NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_CULL | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME,
-    NULL, NULL, NULL, NULL, NULL,
+    NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_CULL | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME
+        | NV2A_BACKEND_CAP_PROGRAM,
+    vk_zpass_read, vk_zpass_end, vk_zpass_resolve, vk_draw_program, vk_zpass_flush,
     vk_state
 };
 
@@ -1752,6 +2097,14 @@ int nv2a_vk_install(void (*on_lost)(void))
             VK_VERSION_PATCH(vk.props.driverVersion),
             vk.depth_format == VK_FORMAT_D24_UNORM_S8_UINT ? "24 bits" : "32 bits");
     nv2a_gl_scale_from_env(&s_scale, "GPUVK", s_display_w, s_display_h, vk.props.limits.maxImageDimension2D);
+    /* Without precise counts a device only says whether anything passed. */
+    s_backend.caps &= ~NV2A_BACKEND_CAP_ZPASS_ANY;
+    if (!vk.on.occlusionQueryPrecise)
+        s_backend.caps |= NV2A_BACKEND_CAP_ZPASS_ANY;
+    /* RECOMP_GPU_VBO=0: every program's vertices gathered by the executor. */
+    s_backend.caps &= ~NV2A_BACKEND_CAP_RAW_VERTEX;
+    if (!(getenv("RECOMP_GPU_VBO") && !env_on("RECOMP_GPU_VBO")))
+        s_backend.caps |= NV2A_BACKEND_CAP_RAW_VERTEX;
     nv2a_backend_register_with_present(&s_backend, vk_present);
     return 1;
 }
@@ -1765,6 +2118,7 @@ void nv2a_vk_uninstall(void)
         vk.DeviceWaitIdle(vk.device);
         targets_drop();
         nv_vk_tex_drop();
+        nv_vk_geom_drop();
         nv_vk_pipe_stop();
         for (i = 0; i < MAX_FB; i++)
             if (s_fb[i].fb)
@@ -1783,10 +2137,12 @@ void nv2a_vk_uninstall(void)
                         if (s_rp[i][j][k][l])
                             vk.DestroyRenderPass(vk.device, s_rp[i][j][k][l], NULL);
         }
+        if (s_vis.pool) vk.DestroyQueryPool(vk.device, s_vis.pool, NULL);
         if (s_clear_layout) vk.DestroyPipelineLayout(vk.device, s_clear_layout, NULL);
         if (s_clear_vs) vk.DestroyShaderModule(vk.device, s_clear_vs, NULL);
         if (s_clear_fs) vk.DestroyShaderModule(vk.device, s_clear_fs, NULL);
     }
+    memset(&s_vis, 0, sizeof s_vis);
     memset(s_fb, 0, sizeof s_fb);
     memset(s_rp, 0, sizeof s_rp);
     memset(s_clear_pipe, 0, sizeof s_clear_pipe);

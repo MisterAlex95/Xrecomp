@@ -197,6 +197,16 @@ int nv_vk_wait(uint64_t serial)
     return !s_dead;
 }
 
+int nv_vk_done(uint64_t serial)
+{
+    int i;
+
+    for (i = 0; i < SLOTS; i++)
+        if (s_slot[i].busy && s_slot[i].serial <= serial && vk.GetFenceStatus(vk.device, s_slot[i].fence) == VK_NOT_READY)
+            return 0;
+    return serial <= s_serial;
+}
+
 int nv_vk_dead(void) { return s_dead; }
 int nv_vk_errors(void) { return s_validate ? s_errors : -1; }
 
@@ -221,12 +231,14 @@ static int memory_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryProper
 #define BLOCK ((VkDeviceSize)16 << 20)
 #define BLOCK_MAX_PIECE ((VkDeviceSize)4 << 20)     /* a bigger one gets memory of its own */
 #define MAX_BLOCKS 128
+#define VERTICES (-1)
 typedef struct { VkDeviceSize off, size; } Range;
 static struct {
     VkDeviceMemory mem;
     int type;
     Range *free;                        /* in order, never touching */
     uint32_t n, cap;
+    NvVkBuf buf;                        /* a block of vertices is one buffer (type VERTICES) */
 } s_block[MAX_BLOCKS];
 
 static int range_insert(int b, uint32_t at, Range r)
@@ -341,6 +353,9 @@ static void mem_free(const NvVkMem *m)
         range_remove(b, i);
     }
     if (r.size == BLOCK) {
+        if (s_block[b].buf.buf)
+            vk.DestroyBuffer(vk.device, s_block[b].buf.buf, NULL);
+        memset(&s_block[b].buf, 0, sizeof s_block[b].buf);
         vk.FreeMemory(vk.device, s_block[b].mem, NULL);
         s_block[b].mem = VK_NULL_HANDLE;
         s_block[b].n = 0;
@@ -362,7 +377,9 @@ static int buf_make(NvVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryP
     if (vk.CreateBuffer(vk.device, &ci, NULL, &b->buf) != VK_SUCCESS)
         return 0;
     vk.GetBufferMemoryRequirements(vk.device, b->buf, &req);
-    t = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, like);
+    /* Coherent when asked for: nothing is flushed then. */
+    t = memory_type(req.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | (like & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), like);
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = (uint32_t)t;
     if (t < 0 || vk.AllocateMemory(vk.device, &ai, NULL, &b->mem) != VK_SUCCESS
@@ -388,6 +405,48 @@ void nv_vk_buf_free(NvVkBuf *b)
     if (b->buf)
         trash_add(t);                   /* freeing the memory unmaps it */
     memset(b, 0, sizeof *b);
+}
+
+int nv_vk_piece_make(NvVkPiece *p, size_t n)
+{
+    VkMemoryRequirements req = { (n + 15) & ~(size_t)15, 16, 0 };
+    Range all = { 0, BLOCK };
+    int b, spare = -1;
+
+    memset(p, 0, sizeof *p);
+    if (req.size > BLOCK_MAX_PIECE)
+        return 0;
+    for (b = 0; b < MAX_BLOCKS; b++) {
+        if (!s_block[b].mem) {
+            if (spare < 0)
+                spare = b;
+        } else if (s_block[b].type == VERTICES && block_take(b, &req, &p->mem)) {
+            break;
+        }
+    }
+    if (b == MAX_BLOCKS) {
+        if ((b = spare) < 0
+            || !buf_make(&s_block[b].buf, BLOCK, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                                                                             | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+            return 0;
+        s_block[b].mem = s_block[b].buf.mem;
+        s_block[b].type = VERTICES;
+        s_block[b].n = 0;
+        if (!range_insert(b, 0, all) || !block_take(b, &req, &p->mem))
+            return 0;
+    }
+    p->buf = s_block[b].buf.buf;
+    p->map = s_block[b].buf.map + p->mem.off;
+    return 1;
+}
+
+void nv_vk_piece_free(NvVkPiece *p)
+{
+    Trash t = { .mem = p->mem };
+
+    if (p->buf)
+        trash_add(t);
+    memset(p, 0, sizeof *p);
 }
 
 int nv_vk_readback_buf(NvVkBuf *b, size_t size)
@@ -422,14 +481,14 @@ void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
             nv_vk_buf_free(&s->chunk[--s->nchunk]);
             s->cur = s->nchunk;
         }
-        if (!buf_make(&s->chunk[s->nchunk], n > CHUNK_MIN ? n : CHUNK_MIN,
+        if (!buf_make(&s->chunk[s->nchunk], (n > CHUNK_MIN ? n : CHUNK_MIN) + NV_VK_PAST,
                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
                           | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
             s->used = 0;
             return NULL;
         }
-        s->nchunk++;
+        s->chunk[s->nchunk++].size -= NV_VK_PAST;
     }
     *buf = s->chunk[s->cur].buf;
     *off = at;
@@ -851,6 +910,7 @@ static int device_make(char *why, size_t n)
     vk.on.depthClamp = vk.feat.depthClamp;
     vk.on.largePoints = vk.feat.largePoints;
     vk.on.wideLines = vk.feat.wideLines;
+    vk.on.occlusionQueryPrecise = vk.feat.occlusionQueryPrecise;
     vk.on.textureCompressionBC = vk.feat.textureCompressionBC;
     vk.depth_linear = format_has(vk.depth_format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
     ci.pEnabledFeatures = &vk.on;
@@ -1003,6 +1063,8 @@ void nv_vk_close(void)
             if (s->pool) vk.DestroyCommandPool(vk.device, s->pool, NULL);
         }
         for (i = 0; i < MAX_BLOCKS; i++) {
+            if (s_block[i].buf.buf)
+                vk.DestroyBuffer(vk.device, s_block[i].buf.buf, NULL);
             if (s_block[i].mem)
                 vk.FreeMemory(vk.device, s_block[i].mem, NULL);
             free(s_block[i].free);

@@ -28,7 +28,7 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `src/gpu/nv2a_gl_context.c` | Headless context: CGL (macOS), EGL pbuffer or surfaceless (Android, Linux); loss detection. |
 | `src/gpu/nv2a_rt.h` | A colour surface in guest memory: its layout, its pixels to and from RGBA8, what the guest CPU changed. Used by both back ends; no graphics API. |
 | `src/gpu/nv2a_gpu.c` | Which back end draws (`RECOMP_GPU`): Vulkan, with OpenGL behind it, or OpenGL. |
-| `src/gpu/nv2a_vk.c`, `nv2a_vk_dev.c` | The Vulkan back end ([below](#vulkan-experimental)) and the device under it. |
+| `src/gpu/nv2a_vk.c`, `nv2a_vk_dev.c`, `nv2a_vk_pipe.c`, `nv2a_vk_tex.c`, `nv2a_vk_geom.c` | The Vulkan back end ([below](#vulkan-experimental)) and the device under it. |
 | `src/gpu/vk_shaders/`, `nv2a_vk_spv.h` | Its fixed shaders and their SPIR-V, written by `tools/gen_vk_shaders.sh`. |
 | `src/gpu/nv2a_gl_api.h` | GL headers per platform: `OpenGL/gl3.h`, `GLES3/gl3.h`, libepoxy. |
 | `tests/nv2a_gl_shader` | 400 random combiner programs through the generated shaders, each pixel compared with `nv2a_rc_eval`. |
@@ -1650,8 +1650,7 @@ The original list (the interpreter was 41 % of the in-world executor):
 ## Vulkan (experimental)
 
 `RECOMP_GPU=vulkan` draws with `src/gpu/nv2a_vk.c` instead of OpenGL. OpenGL
-stays the default. The app does not offer Vulkan yet: vertex programs still run
-on the CPU with it, and it counts no visible pixels.
+stays the default. The app does not offer Vulkan yet.
 
 It is built where C++ is (`XBR_NV2A_VULKAN`, on for Android), because its
 shaders go through glslang, `third_party/glslang`. A build without it says so
@@ -1692,6 +1691,24 @@ made per shader and render state (`nv2a_vk_pipe.c`); what titles change all the
 time (viewport, scissor, blend colour, depth bias, stencil masks and reference)
 is dynamic. For now they compile where they are first drawn.
 
+**Vertex programs and the fixed-function unit** run on the GPU, from OpenGL's
+generator too (`nv2a_gl_vsh.c`, `NV2A_GL_VSH_VULKAN`). Differences that matter:
+- Of the constants only the range a program can read is sent, and only when one
+  of them changed (`bind_constants`); it goes into a uniform buffer (set 2).
+- Vertices are read as the title stored them. `nv2a_vk_geom.c` hashes a range
+  once a frame, as OpenGL's cache does; a range that is the same a frame later
+  gets a place of its own in GPU memory, one that changes only ever goes through
+  the frame's upload memory. Shorts are read as integers and three small
+  components as four, formats every device has. A program whose floats are not
+  on 4 bytes is declined, and the executor gathers its vertices.
+- Clipping at the near plane (`SET_CLIP_MIN`) and the far one is the device's:
+  depth clamp is off for these pipelines and the viewport's depths start at it.
+
+**Visibility counts.** One query covers the counted batches in a row within a
+pass. Exact where the device has `occlusionQueryPrecise`; elsewhere a report
+says 1 for "something was seen", as OpenGL ES 3.0 does
+(`NV2A_BACKEND_CAP_ZPASS_ANY`).
+
 **Textures.** `nv2a_vk_tex.c` keeps the rules of OpenGL's cache for when guest
 bytes are hashed again. An upload goes into a second command buffer the GPU runs
 before the one being recorded, so it never ends a pass; an image that one
@@ -1710,8 +1727,9 @@ than the title asked for.
 
 **Commands.** Four command buffers in turn, each with its own upload memory and
 the objects freed while it was open; both are reused or destroyed when its fence
-is signalled. Vertices, constants and descriptor sets live there too. Nothing waits for the GPU but a read-back somebody needs now and a
-CPU four submits ahead.
+is signalled. Vertices, constants and descriptor sets live there too. Nothing waits for the GPU
+but a read-back or a visibility count somebody needs now, and a CPU four submits
+ahead.
 
 **Present.** The window gets the pixels of the previous flip's frame
 (`Nv2aPresentSurface.host_px`); without a window they go to guest memory. The

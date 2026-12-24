@@ -19,6 +19,7 @@
 #include "nv2a_backend.h"
 #include "nv2a_gpu.h"
 #include "nv2a_vk.h"
+#include "nv2a_hash.h"
 #include "d3d/d3d8_swizzle.h"
 
 #include <stdint.h>
@@ -417,7 +418,7 @@ static void scene_state(void)
 /* ---- batches at random ------------------------------------------------------ */
 
 static uint32_t s_seed;
-static int s_each, s_batches, s_times = 1;
+static int s_each, s_batches, s_declined[2], s_times = 1;
 
 static uint32_t rnd(uint32_t n)
 {
@@ -1020,6 +1021,424 @@ static void scene_changing(void)
     }
 }
 
+/* ---- vertex programs --------------------------------------------------------- */
+
+#define MESHES 12
+#define MESH_VA 0x700000u
+#define MESH_STEP 0x4000u
+/* Vertices in guest memory, in formats of their own. */
+typedef struct {
+    Nv2aRawAttr at[16];
+    uint32_t streams, vertices, w;      /* w: positions have one */
+    float scale[4], add[4];             /* what makes v0 a position in pixels */
+} Mesh;
+static Mesh s_mesh[MESHES];
+static float s_con[192][4];
+static uint64_t s_stamp[192], s_con_serial;
+
+static void set_con(uint32_t i, float x, float y, float z, float w)
+{
+    float v[4] = { x, y, z, w };
+
+    if (memcmp(s_con[i], v, sizeof v) == 0)
+        return;
+    memcpy(s_con[i], v, sizeof v);
+    s_stamp[i] = ++s_con_serial;
+}
+
+/* One vertex of a mesh, at random. */
+static void mesh_vertex(const Mesh *m, uint32_t i)
+{
+    uint32_t a, k;
+
+    for (a = 0; a < 16; a++) {
+        const Nv2aRawAttr *r = &m->at[a];
+        uint8_t *p = s_mem + r->offset + i * r->stride;
+        if (!(m->streams & 1u << a))
+            continue;
+        for (k = 0; k < r->size; k++) {
+            float f = a ? rndf(-2, 2) : k == 3 ? rndf(0.5f, 4) : k == 2 ? rndf(-0.1f, 1.1f) : rndf(-0.1f, 1.1f);
+            int16_t h = (int16_t)(r->type == 5 ? a ? (int)rnd(7) - 3 : (int)rnd(200) - 20 : (int)rnd(65536) - 32768);
+            if (r->type == 2)
+                memcpy(p + 4 * k, &f, 4);
+            else if (r->type == 1 || r->type == 5)
+                memcpy(p + 2 * k, &h, 2);
+            else if (r->type == 4)
+                p[k] = (uint8_t)rnd(256);
+        }
+        if (r->type == 0 || r->type == 6)
+            for (k = 0; k < 4; k++)
+                p[k] = (uint8_t)rnd(256);
+    }
+}
+
+static Mesh rnd_mesh(uint32_t va)
+{
+    static const uint32_t types[] = { 0, 1, 2, 2, 4, 5, 6 };
+    Mesh m;
+    uint32_t a, at = 0, split = rnd(3) == 0, i;
+
+    memset(&m, 0, sizeof m);
+    m.streams = 1 | rnd(0x10000);
+    if (rnd(2))
+        m.streams &= rnd(0x10000) | 1;
+    m.vertices = 3 + rnd(40);
+    va += 2 * rnd(8);                   /* aligned for shorts, not always for floats */
+    for (a = 0; a < 16; a++) {
+        Nv2aRawAttr *r = &m.at[a];
+        uint32_t bytes;
+        if (!(m.streams & 1u << a))
+            continue;
+        r->type = a ? PICK(types) : rnd(3) ? 2 : rnd(2) ? 5 : 1;
+        r->size = a ? 1 + rnd(4) : r->type == 2 && rnd(2) ? 4 : 3;
+        if (r->type == 0 || r->type == 6)
+            r->size = r->type ? 1 : 4;
+        bytes = r->type == 2 ? 4 * r->size : r->type == 1 || r->type == 5 ? 2 * r->size
+              : r->type == 4 ? r->size : 4;
+        if (r->type == 2 && rnd(8))
+            at = ((va + at + 3) & ~3u) - va;
+        else if (r->type != 4)
+            at = (at + 1) & ~1u;
+        r->offset = va + at;
+        at += bytes;
+        if (split) {
+            r->stride = (bytes + 3) & ~3u;
+            at += r->stride * m.vertices;
+        }
+    }
+    for (a = 0; a < 16 && !split; a++)
+        m.at[a].stride = (at + 3) & ~3u;
+    /* v0 to pixels: floats are 0..1, shorts pixels, normalised shorts -1..1. */
+    m.w = m.at[0].size == 4;
+    for (i = 0; i < 3; i++) {
+        static const float full[3] = { 160, 120, 16777215.0f };
+        m.scale[i] = m.at[0].type == 5 ? i == 2 ? full[2] / 200 : 1 : m.at[0].type == 1 ? full[i] / 2 : full[i];
+        m.add[i] = m.at[0].type == 1 ? full[i] / 2 : 0;
+    }
+    m.scale[3] = 1;
+    for (i = 0; i < m.vertices; i++)
+        mesh_vertex(&m, i);
+    return m;
+}
+
+/* What the executor's fetch_attr makes of element i of r. */
+static void fetch(const Nv2aRawAttr *r, uint32_t i, float o[4])
+{
+    const uint8_t *p = s_mem + r->offset + i * r->stride;
+    uint32_t k, v;
+    int16_t h;
+
+    o[0] = o[1] = o[2] = 0;
+    o[3] = 1;
+    memcpy(&v, p, 4);
+    if (r->type == 0) {
+        for (k = 0; k < 4; k++)
+            o[k] = (float)(v >> (k == 3 ? 24 : 16 - 8 * k) & 0xFF) / 255.0f;
+    } else if (r->type == 6) {
+        o[0] = (float)((int32_t)(v << 21) >> 21) / 1023.0f;
+        o[1] = (float)((int32_t)(v << 10) >> 21) / 1023.0f;
+        o[2] = (float)((int32_t)v >> 22) / 511.0f;
+    } else {
+        for (k = 0; k < r->size; k++)
+            if (r->type == 2) {
+                memcpy(&o[k], p + 4 * k, 4);
+            } else if (r->type == 4) {
+                o[k] = (float)p[k] / 255.0f;
+            } else {
+                memcpy(&h, p + 2 * k, 2);
+                o[k] = r->type == 1 ? (float)h / 32767.0f : (float)h;
+            }
+    }
+}
+
+#define PROG_MAX 16
+/* A program at random (fields: nv2a_vsh_interp.c), then oPos = v0 * c[0] + c[1]. Returns its length. */
+static uint32_t rnd_program(uint32_t ins[PROG_MAX][4], int relative)
+{
+    static const uint32_t macs[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+    static const uint32_t ilus[] = { 0, 0, 0, 1, 2, 4, 7 };
+    static const uint32_t outs[] = { 3, 3, 4, 5, 9, 10, 11, 12 };
+    uint32_t n = rnd(PROG_MAX - 5), i;
+
+    for (i = 0; i < n; i++) {
+        uint32_t *w = ins[i];
+        uint32_t mac = PICK(macs);
+        w[0] = 0;
+        w[1] = PICK(ilus) << 25 | mac << 21 | (2 + rnd(30)) << 13 | rnd(16) << 9 | rnd(0x200);
+        w[2] = rnd(8) << 28 | (1 + rnd(3)) << 26 | rnd(2) << 25 | rnd(256) << 17 | rnd(8) << 13 | (1 + rnd(3)) << 11
+             | rnd(2) << 10 | rnd(256) << 2 | rnd(2);
+        w[3] = rnd(4) << 30 | (1 + rnd(3)) << 28 | rnd(16) << 24 | rnd(8) << 20 | rnd(16) << 16 | rnd(16) << 12
+             | 1u << 11 | PICK(outs) << 3 | rnd(2) << 2 | (relative && rnd(3) == 0 ? 2u : 0u);
+    }
+    /* A colour that shows what was read: R5 = an input * a constant + a register, oD0 = R5 * c[48] + c[49]. */
+    ins[n][0] = ins[n + 1][0] = ins[n + 2][0] = ins[n + 3][0] = 0;
+    ins[n][1] = 4u << 21 | (2 + rnd(46)) << 13 | (1 + rnd(15)) << 9 | 0x1Bu;
+    ins[n][2] = 2u << 26 | 0x1Bu << 17 | 3u << 11 | 0x1Bu << 2;
+    ins[n][3] = rnd(4) << 30 | 1u << 28 | 0xFu << 24 | 5u << 20;
+    ins[n + 1][1] = 2u << 21 | 48u << 13 | 0x1Bu;
+    ins[n + 1][2] = 5u << 28 | 1u << 26 | 0x1Bu << 17 | 3u << 11;
+    ins[n + 1][3] = 0xFu << 24 | 5u << 20;
+    ins[n + 2][1] = 3u << 21 | 49u << 13 | 0x1Bu;
+    ins[n + 2][2] = 5u << 28 | 1u << 26 | 0x1Bu << 2;
+    ins[n + 2][3] = 3u << 28 | (rnd(4) ? 0xFu : rnd(16)) << 12 | 1u << 11 | 3u << 3;
+    n += 3;
+    ins[n][1] = 2u << 21 | 0x1Bu;                                                   /* R7 = v0 * c[0] */
+    ins[n][2] = 2u << 26 | 0x1Bu << 17 | 3u << 11;
+    ins[n][3] = 0xFu << 24 | 7u << 20;
+    n++;
+    ins[n][0] = 0;
+    ins[n][1] = 3u << 21 | 1u << 13 | 0x1Bu;                                        /* oPos = R7 + c[1] */
+    ins[n][2] = 7u << 28 | 1u << 26 | 0x1Bu << 2;
+    ins[n][3] = 3u << 28 | 0xFu << 12 | 1u << 11 | 1u;
+    n++;
+    return n;
+}
+
+static void rnd_ffp(Nv2aFfpKey *k, uint32_t streams)
+{
+    uint32_t i, j;
+
+    memset(k, 0, sizeof *k);
+    k->streams = streams;
+    k->wgt = 1;
+    k->nrm = 2;
+    k->col = 3;
+    k->spc = 4;
+    for (i = 0; i < 4; i++)
+        k->tex[i] = 9 + i;
+    k->lit = rnd(2) && (streams & 4);
+    k->flip = rnd(2);
+    k->amb_vc = rnd(2);
+    k->dif_vc = rnd(2);
+    k->nlights = rnd(4);
+    for (i = 0; i < k->nlights; i++)
+        k->light_kind[i] = 1 + rnd(3);
+    k->skin = rnd(4) ? 0 : 2 + rnd(3);
+    k->skin_mix = rnd(2);
+    k->specular = rnd(2);
+    k->separate = rnd(2);
+    k->local_eye = rnd(2);
+    k->spc_src = rnd(3);
+    k->two_side = rnd(2);
+    for (i = 0; i < 4; i++) {
+        for (j = 0; j < 4; j++)
+            k->texgen[i][j] = rnd(3) ? 0 : rnd(6);
+        k->texmat[i] = rnd(3) == 0;
+    }
+    k->texgen_inf = rnd(2);
+}
+
+static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, int ffp)
+{
+    float zmax = (s.format >> 4 & 0xF) == 1 ? 65535.0f : 16777215.0f;
+    static float attrs[64][16][4], packed[64 * 64], imm[16][4];
+    static uint32_t ins[MESHES][PROG_MAX][4], len[MESHES];
+    static Nv2aFfpKey key[MESHES];
+    Nv2aSurface whole = s;
+    uint32_t i, j, k, a;
+
+    for (i = 0; i < MESHES; i++) {
+        s_mesh[i] = rnd_mesh(MESH_VA + i * MESH_STEP);
+        len[i] = rnd_program(ins[i], i % 3 == 0);
+        rnd_ffp(&key[i], s_mesh[i].streams);
+    }
+    for (i = 0; i < 192; i++)
+        set_con(i, rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
+    for (i = 0; i < 16; i++)
+        for (k = 0; k < 4; k++)
+            imm[i][k] = rndf(-1, 1);
+    for (i = 0; i < n * (uint32_t)s_times; i++) {
+        uint32_t at = rnd(MESHES), pr = rnd(3) ? at : rnd(MESHES), rows = 0;
+        Mesh *m = &s_mesh[at];
+        Nv2aProgramBatch pb;
+        uint16_t index[36];
+        Nv2aPixelState p;
+        Nv2aBatch b;
+
+        if (rnd(4) == 0)                /* the title moves a vertex */
+            mesh_vertex(m, rnd(m->vertices));
+        rnd_state(&s_rs, flags);
+        rnd_pixel(&p, flags);
+        if (rnd(3) == 0)
+            s_rs.depth_min = rndf(0, 0.5f) * zmax;
+        memset(&pb, 0, sizeof pb);
+        memset(&b, 0, sizeof b);
+        if (ffp) {
+            key[at].skin = pr == at ? key[at].skin : 0;
+            pb.ffp = &key[at];
+            pb.hash = nv2a_hash4((const uint8_t *)&key[at], sizeof key[at]) | 2;
+            /* clip = the position in pixels times w; the matrices blended leave it near the surface. */
+            for (k = 0; k < 4; k++)
+                set_con(k, k == 0 ? m->scale[0] : 0, k == 1 ? m->scale[1] : 0, k == 2 ? m->scale[2] * zmax / 16777215.0f
+                                                                                      : 0,
+                        k < 3 ? m->add[k] : 1);
+            set_con(4, 0, 0, 0, 0);
+            for (k = 0; k < 4; k++) {
+                static const uint32_t r0[4] = { 5, 42, 46, 50 };
+                for (j = 0; j < 4; j++)
+                    set_con(k || j < 3 ? r0[k] + j : 41, (j == 0) + rndf(-0.1f, 0.1f), (j == 1) + rndf(-0.1f, 0.1f),
+                            (j == 2) + rndf(-0.1f, 0.1f), j == 3 ? 1 : rndf(-0.1f, 0.1f));
+            }
+        } else {
+            pb.ins = (const uint32_t (*)[4])ins[pr];
+            pb.ins_count = len[pr];
+            pb.hash = nv2a_hash4((const uint8_t *)ins[pr], len[pr] * 16) | 2;
+            set_con(0, m->scale[0], m->scale[1], m->scale[2] * zmax / 16777215.0f, m->scale[3]);
+            set_con(1, m->add[0], m->add[1], m->add[2] * zmax / 16777215.0f, 0);
+            set_con(48, 0.2f, 0.25f, 0.3f, 0.25f);
+            set_con(49, 0.5f, 0.4f, 0.5f, 0.6f);
+        }
+        for (k = rnd(4); k; k--)
+            set_con(60 + rnd(100), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
+        if (rnd(4) == 0)
+            set_con(2 + rnd(30), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
+        if (rnd(4) == 0)
+            imm[rnd(16)][rnd(4)] = rndf(-1, 1);
+        pb.constants = (const float (*)[4])s_con;
+        pb.const_stamp = s_stamp;
+        pb.const_serial = s_con_serial;
+        pb.imm = (const float (*)[4])imm;
+        pb.streams = m->streams;
+        pb.vertex_count = m->vertices;
+        pb.aa_sx = pb.aa_sy = 1;
+        pb.fog_enable = rnd(2);
+        pb.fog_mode = PICK(((const uint32_t[]) { 0x2601, 0x800, 0x801, 0x802, 0x803, 0x804 }));
+        pb.fog_param[0] = rndf(0.5f, 2);
+        pb.fog_param[1] = rndf(-1, 1);
+        b.prim = rnd(6) || (flags & R_CULL) ? NV2A_PRIM_TRIANGLES : rnd(2) ? NV2A_PRIM_POINTS : NV2A_PRIM_LINES;
+        b.point_size = 1.0f + (float)rnd(5);
+        pb.index_count = b.prim == NV2A_PRIM_TRIANGLES ? 3 * (1 + rnd(6)) : 2 * (1 + rnd(8));
+        if (rnd(3)) {                   /* as the title stored them */
+            pb.raw = m->at;
+            pb.raw_first = rnd(3) ? 0 : rnd(m->vertices - 2);
+            pb.vertex_count -= pb.raw_first;
+        }
+        for (k = 0; k < pb.index_count; k++)
+            index[k] = (uint16_t)rnd(pb.vertex_count);
+        pb.indices = index;
+        b.state = &s_rs;
+        b.pixel = &p;
+        b.program = &pb;
+        for (j = 0; j < m->vertices; j++)
+            for (a = 0; a < 16; a++)
+                if (m->streams & 1u << a)
+                    fetch(&m->at[a], j, attrs[j][a]);
+        for (j = 0; j < m->vertices; j++)
+            for (a = 0; a < 16; a++)
+                if (m->streams & 1u << a)
+                    memcpy(&packed[4 * rows++], attrs[j][a], 16);
+        if (!pb.raw)
+            pb.attrs = packed;
+        s = whole;
+        if (flags & R_CLIP && rnd(2))
+            s = clip(whole, rnd(whole.width / 2), rnd(whole.height / 2), 1 + rnd(whole.width / 2),
+                     1 + rnd(whole.height / 2));
+        say(&p, b.prim);
+        if (!s_be->draw_program(&s, &b)) {      /* as the executor: gathered instead */
+            CHECK(pb.raw != NULL);
+            s_declined[s_side]++;
+            pb.attrs = packed + 4 * (rows / m->vertices) * pb.raw_first;
+            pb.raw = NULL;
+            CHECK(s_be->draw_program(&s, &b));
+        }
+        s_batches++;
+        if (s_each || i % 6 == 5) {
+            if (i % 12 == 5)
+                show(name, &whole);     /* a flip: ranges that stay the same are kept from here */
+            keep(name, &whole);
+            ground(whole);
+        }
+    }
+}
+
+static void scene_programs(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), h = surf(0x180000, 160, 120, 320, 2, 0x0113);
+
+    s_rs.zeta_va = 0x300000;
+    ground(s);
+    program_batches("vertex programs", s, R_CLIP | R_DEPTH, 120, 0);
+    rnd_textures(R_NEAREST);
+    program_batches("vertex programs, combiners", s, R_CULL | R_RC | R_DEPTH, 60, 0);
+    s_rs.zeta_va = 0x380000;
+    ground(h);
+    program_batches("vertex programs, 16-bit", h, R_CLIP | R_DEPTH, 60, 0);
+    s_rs.zeta_va = 0;
+}
+
+static void scene_ffp(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i;
+
+    s_rs.zeta_va = 0x300000;
+    ground(s);
+    for (i = 0; i < 3; i++)
+        program_batches("fixed function", s, R_CLIP | R_DEPTH, 48, 1);
+    s_rs.zeta_va = 0;
+}
+
+/* The counts of the batches drawn since the last one, given late, in order, or at once. */
+static void scene_visible(void)
+{
+    static const float back = 8000000.0f;
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i, k, ticket[8], want[8], n = 0, got, precise = s_side && vk.on.occlusionQueryPrecise;
+    Nv2aPixelState p;
+
+    memset(&p, 0, sizeof p);
+    p.shade = NV2A_SHADE_MODULATE;
+    s_rs.zeta_va = 0x300000;
+    ground(s);
+    for (i = 0; i < 48 * (uint32_t)s_times; i++) {
+        Nv2aVertexFull v[6];
+        uint32_t parts = rnd(4), sum = 0;
+        for (k = 0; k < parts; k++) {
+            uint32_t x = rnd(100), y = rnd(80), w = 1 + rnd(50), h = 1 + rnd(30), hidden = rnd(3) == 0;
+            uint32_t counts = rnd(4) != 0;
+            memset(&s_rs, 0, sizeof s_rs);
+            s_rs.zeta_va = 0x300000;
+            s_rs.color_mask = 0x01010101u;
+            s_rs.depth_test_enable = 1;
+            s_rs.depth_func = 0x201;
+            s_rs.zpass_enable = counts;
+            rect(v, (float)x, (float)y, (float)(x + w), (float)(y + h), hidden ? 16000000.0f : back, 1, 1);
+            send(&s, &p, v, 6, 0, 1, 0);
+            sum += counts && !hidden ? w * h : 0;
+            if (rnd(5) == 0) {          /* a clear in between is not seen, of some channels neither */
+                clear(clip(s, 0, 0, 40, 40), rnd(2) ? 0xF0 : 0x50, 0xFF000000u | i, 0);
+            }
+        }
+        if (i % 7 == 6) {
+            /* At once: what was asked for before goes first. */
+            for (k = 0; k < n; k++)
+                CHECK(s_be->zpass_resolve(ticket[k], 1, &got) && (precise ? got == want[k] : !got == !want[k]));
+            n = 0;
+            got = s_be->zpass_read();
+            CHECK(precise ? got == sum : !got == !sum);
+            continue;
+        }
+        want[n] = sum;
+        ticket[n++] = s_be->zpass_end();
+        if (i % 11 == 10)
+            s_be->zpass_flush();
+        if (i % 9 == 8)
+            show("visibility", &s);
+        k = rnd(3) == 0;                /* wait for all of them, or take what is in */
+        while (n && s_be->zpass_resolve(ticket[0], n == 8 || k, &got)) {
+            CHECK(precise ? got == want[0] : !got == !want[0]);
+            n--;
+            memmove(ticket, ticket + 1, sizeof ticket - sizeof *ticket);
+            memmove(want, want + 1, sizeof want - sizeof *want);
+        }
+    }
+    for (k = 0; k < n; k++)
+        CHECK(s_be->zpass_resolve(ticket[k], 1, &got) && (precise ? got == want[k] : !got == !want[k]));
+    s_rs.color_mask = 0x01010101u;
+    keep("visibility", &s);
+    s_rs.zeta_va = 0;
+}
+
 static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "a picture made of clears", scene_picture }, { "surface formats", scene_formats },
     { "swizzled surfaces", scene_swizzled }, { "guest CPU writes", scene_cpu_writes },
@@ -1029,7 +1448,8 @@ static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "depth and stencil", scene_zeta }, { "textures", scene_textures }, { "mip levels", scene_mips },
     { "combiners", scene_combiners }, { "stage modes", scene_modes }, { "points and lines", scene_points },
     { "targets as textures", scene_targets }, { "shadow maps", scene_shadow },
-    { "textures rewritten", scene_changing } };
+    { "textures rewritten", scene_changing }, { "vertex programs", scene_programs },
+    { "fixed function", scene_ffp }, { "visibility counts", scene_visible } };
 #define SCENES (sizeof scenes / sizeof scenes[0])
 
 static void run_scene(uint32_t i)

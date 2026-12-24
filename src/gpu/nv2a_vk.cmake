@@ -5,6 +5,7 @@ get_filename_component(_nv2a_vk_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(NV2A_VK_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk.c
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_dev.c
+    ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_geom.c
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_glsl.cpp
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_pipe.c
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_tex.c

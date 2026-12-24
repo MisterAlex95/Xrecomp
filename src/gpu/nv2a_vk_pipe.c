@@ -10,11 +10,12 @@
 #include <time.h>
 
 VkPipelineLayout nv_vk_layout;
-VkDescriptorSetLayout nv_vk_set_layout[2];
+VkDescriptorSetLayout nv_vk_set_layout[3];
 
 #define MAX_SHADERS 2048                /* powers of two */
 #define MAX_PIPES 4096
-#define TEXT_CAP (64u << 10)
+#define MAX_VSH 512
+#define TEXT_CAP (128u << 10)
 
 typedef struct {
     int used;
@@ -25,8 +26,20 @@ static Shader *s_shader;
 static uint32_t s_nshader;
 
 /* Everything a pipeline is made of, what does not apply at zero. */
+/* Vertex shaders made from programs. */
+typedef struct {
+    uint64_t hash;                      /* 0: empty */
+    uint32_t count;
+    uint64_t formats;
+    Nv2aGlVshInfo info;
+    VkShaderModule vs;                  /* null: it cannot be made */
+} Vsh;
+static Vsh *s_vsh;
+static uint32_t s_nvsh;
+
 typedef struct {
     uint32_t shader;                    /* index in s_shader */
+    NvVkInputs in;                      /* in.vsh 0: vertices the CPU transformed */
     uint32_t kind, prim;
     uint32_t blend, src, dst, eq, mask;
     uint32_t depth, depth_write, depth_func;
@@ -63,7 +76,7 @@ int nv_vk_pipe_start(void)
                                         VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
     VkDescriptorSetLayoutCreateInfo di = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 4, tex };
     VkPushConstantRange pr = { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(NvVkPush) };
-    VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 2, nv_vk_set_layout,
+    VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 3, nv_vk_set_layout,
                                       1, &pr };
     const char *e = getenv("RECOMP_GPU_CULL");
     uint32_t i;
@@ -78,14 +91,18 @@ int nv_vk_pipe_start(void)
         return 0;
     di.bindingCount = 1;
     di.pBindings = &ub;
-    if (vk.CreateDescriptorSetLayout(vk.device, &di, NULL, &nv_vk_set_layout[1]) != VK_SUCCESS
+    if (vk.CreateDescriptorSetLayout(vk.device, &di, NULL, &nv_vk_set_layout[1]) != VK_SUCCESS)
+        return 0;
+    ub.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    if (vk.CreateDescriptorSetLayout(vk.device, &di, NULL, &nv_vk_set_layout[2]) != VK_SUCCESS
         || vk.CreatePipelineLayout(vk.device, &li, NULL, &nv_vk_layout) != VK_SUCCESS)
         return 0;
     s_vs = module(spv_tri_vert, sizeof spv_tri_vert);
     s_shader = (Shader *)calloc(MAX_SHADERS, sizeof *s_shader);
+    s_vsh = (Vsh *)calloc(MAX_VSH, sizeof *s_vsh);
     s_pipe = calloc(MAX_PIPES, sizeof *s_pipe);
     s_text = (char *)malloc(TEXT_CAP);
-    return s_vs && s_shader && s_pipe && s_text;
+    return s_vs && s_shader && s_vsh && s_pipe && s_text;
 }
 
 /* A full table starts over: what the GPU still uses is freed once it is done. */
@@ -114,23 +131,39 @@ static void shaders_drop(void)
     s_nshader = 0;
 }
 
+static void vsh_drop(void)
+{
+    uint32_t i;
+
+    pipes_drop();
+    for (i = 0; s_vsh && i < MAX_VSH; i++)
+        if (s_vsh[i].vs)
+            vk.DestroyShaderModule(vk.device, s_vsh[i].vs, NULL);
+    if (s_vsh)
+        memset(s_vsh, 0, MAX_VSH * sizeof *s_vsh);
+    s_nvsh = 0;
+}
+
 void nv_vk_pipe_stop(void)
 {
     int i;
 
     shaders_drop();
+    vsh_drop();
     if (s_vs) vk.DestroyShaderModule(vk.device, s_vs, NULL);
     if (nv_vk_layout) vk.DestroyPipelineLayout(vk.device, nv_vk_layout, NULL);
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < 3; i++) {
         if (nv_vk_set_layout[i]) vk.DestroyDescriptorSetLayout(vk.device, nv_vk_set_layout[i], NULL);
         nv_vk_set_layout[i] = VK_NULL_HANDLE;
     }
     s_vs = VK_NULL_HANDLE;
     nv_vk_layout = VK_NULL_HANDLE;
     free(s_shader);
+    free(s_vsh);
     free(s_pipe);
     free(s_text);
     s_shader = NULL;
+    s_vsh = NULL;
     s_pipe = NULL;
     s_text = NULL;
 }
@@ -164,6 +197,45 @@ static int shader_get(const Nv2aGlShaderKey *key)
     s_st_shaders++;
     s_st_us += now_us() - t0;
     return (int)at;
+}
+
+uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *info)
+{
+    uint64_t h = (pb->hash ^ (formats * 0xC2B2AE3D27D4EB4Full)) | 1;
+    uint32_t at = (uint32_t)(h ^ h >> 32) & (MAX_VSH - 1), t0;
+    char log[1024] = "too long, or without an end";
+    uint32_t *code = NULL;
+    size_t bytes = 0;
+    Vsh *v;
+
+    for (; s_vsh[at].hash; at = (at + 1) & (MAX_VSH - 1))
+        if (s_vsh[at].hash == h && s_vsh[at].count == pb->ins_count && s_vsh[at].formats == formats) {
+            *info = s_vsh[at].info;
+            return s_vsh[at].vs ? at + 1 : 0;
+        }
+    if (s_nvsh >= MAX_VSH * 3 / 4) {
+        vsh_drop();
+        return nv_vk_vsh(pb, formats, info);
+    }
+    t0 = now_us();
+    v = &s_vsh[at];
+    v->hash = h;
+    v->count = pb->ins_count;
+    v->formats = formats;
+    s_nvsh++;
+    if (pb->ffp ? nv2a_gl_vsh_ffp_body(pb->ffp, NV2A_GL_VSH_VULKAN, formats, s_text, TEXT_CAP, &v->info)
+                : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, NV2A_GL_VSH_VULKAN, formats, s_text, TEXT_CAP, &v->info))
+        code = nv2a_vk_glsl(s_text, 0, &bytes, log, sizeof log);
+    if (code)
+        v->vs = module(code, bytes);
+    if (!v->vs)
+        fprintf(stderr, "  [GPUVK] a vertex program does not compile, the CPU runs it: %s\n",
+                code ? "the driver refuses it" : log);
+    free(code);
+    s_st_shaders++;
+    s_st_us += now_us() - t0;
+    *info = v->info;
+    return v->vs ? at + 1 : 0;
 }
 
 /* ---- render state (nv2a_gl.c's apply_state) ------------------------------ */
@@ -275,12 +347,16 @@ static VkPipeline make(const PipeKey *k, VkRenderPass rp)
         { 6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Nv2aVertexFull, tex[2]) },
         { 7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Nv2aVertexFull, tex[3]) } };
     static const VkVertexInputBindingDescription bind = { 0, sizeof(Nv2aVertexFull), VK_VERTEX_INPUT_RATE_VERTEX };
+    VkVertexInputAttributeDescription pat[16];
+    VkVertexInputBindingDescription pbind[16];
+    uint32_t i, n = 0;
     static const VkDynamicState dyn[8] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
         VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
         VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
         VK_DYNAMIC_STATE_STENCIL_REFERENCE };
     VkPipelineShaderStageCreateInfo st[2] = {
-        { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, s_vs, "main", NULL },
+        { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
+          k->in.vsh ? s_vsh[k->in.vsh - 1].vs : s_vs, "main", NULL },
         { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
           s_shader[k->shader].fs, "main", NULL } };
     VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -292,7 +368,7 @@ static VkPipeline make(const PipeKey *k, VkRenderPass rp)
     VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
                                              NULL, 0, 1, NULL, 1, NULL };
     VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        NULL, 0, vk.on.depthClamp, VK_FALSE, VK_POLYGON_MODE_FILL, k->cull, (VkFrontFace)k->front, k->bias,
+        NULL, 0, vk.on.depthClamp && !k->in.vsh, VK_FALSE, VK_POLYGON_MODE_FILL, k->cull, (VkFrontFace)k->front, k->bias,
         0.0f, 0.0f, 0.0f, 1.0f };
     /* Lines as OpenGL draws them (one pixel a step), where the device can. */
     VkPipelineRasterizationLineStateCreateInfoEXT ln = {
@@ -313,6 +389,23 @@ static VkPipeline make(const PipeKey *k, VkRenderPass rp)
         NULL, &vp, &rs, &ms, &ds, &bs, &dy, nv_vk_layout, rp, 0, VK_NULL_HANDLE, -1 };
     VkPipeline p = VK_NULL_HANDLE;
 
+    if (k->in.vsh) {
+        for (i = 0; i < 16; i++)
+            if (k->in.inputs & 1u << i) {
+                VkVertexInputAttributeDescription a = { i, k->in.bind[i], (VkFormat)k->in.format[i], k->in.off[i] };
+                pat[n++] = a;
+            }
+        for (i = 0; i < k->in.nbind; i++) {
+            pbind[i].binding = i;
+            pbind[i].stride = k->in.stride[i];
+            pbind[i].inputRate = k->in.imm && i == k->in.nbind - 1 ? VK_VERTEX_INPUT_RATE_INSTANCE
+                                                                   : VK_VERTEX_INPUT_RATE_VERTEX;
+        }
+        vi.vertexBindingDescriptionCount = k->in.nbind;
+        vi.pVertexBindingDescriptions = pbind;
+        vi.vertexAttributeDescriptionCount = n;
+        vi.pVertexAttributeDescriptions = pat;
+    }
     if (vk.lines && k->prim == NV2A_PRIM_LINES)
         rs.pNext = &ln;
     if (vk.CreateGraphicsPipelines(vk.device, vk.cache, 1, &ci, NULL, &p) != VK_SUCCESS) {
@@ -323,7 +416,7 @@ static VkPipeline make(const PipeKey *k, VkRenderPass rp)
 }
 
 VkPipeline nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uint32_t prim, uint32_t bpp, int kind,
-                      VkRenderPass rp)
+                      const NvVkInputs *in, VkRenderPass rp)
 {
     int sh = shader_get(key);
     uint32_t at, t0;
@@ -333,6 +426,8 @@ VkPipeline nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uin
         return VK_NULL_HANDLE;
     key_of(&k, key->shade, rs, prim, bpp, kind);
     k.shader = (uint32_t)sh;
+    if (in)
+        k.in = *in;
     if (s_npipe >= MAX_PIPES * 3 / 4)
         pipes_drop();
     at = (uint32_t)nv2a_hash4((const uint8_t *)&k, sizeof k);

@@ -41,7 +41,9 @@
     F(CreateDescriptorPool) F(DestroyDescriptorPool) F(ResetDescriptorPool) F(AllocateDescriptorSets) \
     F(UpdateDescriptorSets) F(CmdBindDescriptorSets) F(CmdBindVertexBuffers) F(CmdSetBlendConstants) \
     F(CmdSetDepthBias) F(CmdSetStencilCompareMask) F(CmdSetStencilWriteMask) F(CmdSetStencilReference) \
-    F(CmdSetLineWidth)
+    F(CmdSetLineWidth) F(CmdDrawIndexed) F(CmdBindIndexBuffer) \
+    F(CreateQueryPool) F(DestroyQueryPool) F(CmdResetQueryPool) F(CmdBeginQuery) F(CmdEndQuery) \
+    F(GetQueryPoolResults)
 
 typedef struct {
 #define F(n) PFN_vk##n n;
@@ -84,6 +86,8 @@ uint64_t nv_vk_now(void);
 uint64_t nv_vk_submit(void);
 /* Waits until the commands of `serial` are done (0: the device is lost). */
 int nv_vk_wait(uint64_t serial);
+/* Are they, without waiting? */
+int nv_vk_done(uint64_t serial);
 
 /* A buffer of its own, mapped for as long as it lives. */
 typedef struct {
@@ -100,7 +104,8 @@ void nv_vk_buf_free(NvVkBuf *b);        /* once the GPU is done with it */
 void nv_vk_buf_invalidate(NvVkBuf *b);
 
 /* n bytes the CPU fills now and the open command buffers use (copies, vertices, uniforms), at a multiple of `align` in
- * *buf: gone once they are done. NULL: out of memory. */
+ * *buf: gone once they are done. NV_VK_PAST more bytes of *buf always follow. NULL: out of memory. */
+#define NV_VK_PAST 4096
 void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off);
 /* The same, to copy from. */
 void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off);
@@ -114,6 +119,15 @@ typedef struct {
     int block;
     VkDeviceSize off, size;
 } NvVkMem;
+
+/* Bytes for the GPU to read as vertices, written once by the CPU, that outlive the command buffer. */
+typedef struct {
+    NvVkMem mem;                        /* mem.off: where in buf, a multiple of 16 */
+    VkBuffer buf;                       /* shared */
+    uint8_t *map;
+} NvVkPiece;
+int nv_vk_piece_make(NvVkPiece *p, size_t n);
+void nv_vk_piece_free(NvVkPiece *p);    /* once the GPU is done with it */
 
 /* An image with the layout it is in once the open command buffer has run. */
 typedef struct {
