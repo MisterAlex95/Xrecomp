@@ -43,6 +43,7 @@ final class LauncherCompanion {
     private Runnable libraryPrimary;
     /** The new interface's rows (RowsPanel) on the library, null: LauncherPanel. */
     private java.util.List<String> rowNames, rowCounts;
+    private java.util.List<RowsPanel.Face> rowFaces;
     private int row, hue;
     private java.util.function.IntConsumer rowPick;
     private String prepareLine;
@@ -104,10 +105,11 @@ final class LauncherCompanion {
     }
 
     /** Before library(): the rows' names, what they hold, the current one, and what a tap on one does. */
-    void rows(java.util.List<String> names, java.util.List<String> counts, int current, int hue,
+    void rows(java.util.List<String> names, java.util.List<String> counts, java.util.List<RowsPanel.Face> faces, int current, int hue,
               java.util.function.IntConsumer pick) {
         rowNames = names;
         rowCounts = counts;
+        rowFaces = faces;
         row = current;
         this.hue = hue;
         rowPick = pick;
@@ -128,7 +130,7 @@ final class LauncherCompanion {
     }
 
     private void fillRows(RowsPanel p) {
-        p.rows(rowNames, rowCounts, row);
+        p.rows(rowNames, rowCounts, rowFaces, row);
         p.game(title, status, statusColor, art, hue, libraryAction);
         p.preparing(prepareLine);
     }
@@ -150,6 +152,12 @@ final class LauncherCompanion {
 
     CompanionScreen screen() {
         return screen;
+    }
+
+    /** The player acts on the screen above: the panel below is looked at too. */
+    void wake() {
+        if (screen.content() instanceof PanelView)
+            ((PanelView)screen.content()).wake();
     }
 
     /** Home: its title and status, Play greyed when it cannot start. */
@@ -240,6 +248,8 @@ final class LauncherCompanion {
             ((LauncherPanel)v).setArt(b);
         else if (v instanceof PagePanel)
             ((PagePanel)v).art(b);
+        else if (v instanceof PreparingPanel)
+            ((PreparingPanel)v).art(b, hue);
     }
 
     /** A Prepare runs for titleId: the Preparing panel, which follows status.json on its own. */
@@ -314,6 +324,7 @@ final class LauncherCompanion {
             });
             if (Theme.newUi && browse != null)
                 p.browse(browse);
+            p.art(art, hue);
             return p;
         }
         if (guide) {

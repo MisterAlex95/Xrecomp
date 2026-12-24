@@ -41,8 +41,10 @@ final class ShelvesView extends View {
     }
 
     /** A poster's frame, the gap to the next, a row's title above and the name and state under. */
-    static final int W = 280, H = 180, GAP = 22, HEAD = 60, FOOT = 92, ROW_GAP = 20;
+    static final int W = 266, H = 150, GAP = 24, HEAD = 50, FOOT = 86, ROW_GAP = 14;
     static final int ROW = HEAD + H + FOOT + ROW_GAP;
+    /** The selection's frame stands this far around the card. */
+    private static final int RING = 11;
     /** Holding left or right this long goes from letter to letter. */
     private static final int HOLD_REPEATS = 14;
     /** The rest of a scroll left after this long is 1/e of it. */
@@ -63,8 +65,9 @@ final class ShelvesView extends View {
     private long lastFrame;
 
     private final Poster poster = new Poster();
-    private final TextPaint headP = paint(Theme.T_BODY + 2, Theme.MEDIUM), countP = paint(Theme.T_BODY, Theme.REGULAR);
-    private final TextPaint nameP = paint(Theme.T_BODY, Theme.MEDIUM), stateP = paint(Theme.T_SMALL, Theme.REGULAR);
+    private final TextPaint headP = paint(Theme.T_ROW, Theme.BOLD), countP = paint(Theme.T_ROW, Theme.REGULAR);
+    private final TextPaint ofP = paint(Theme.T_BODY, Theme.REGULAR);
+    private final TextPaint nameP = paint(Theme.T_BODY, Theme.BOLD), stateP = paint(Theme.T_SMALL, Theme.MEDIUM);
     private final TextPaint letterP = paint(Theme.T_SMALL, Theme.MEDIUM), badgeP = paint(22, Theme.MEDIUM);
     private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG), ringP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF frame = new RectF(), tmp = new RectF();
@@ -76,7 +79,7 @@ final class ShelvesView extends View {
         setFocusableInTouchMode(true);
         setDefaultFocusHighlightEnabled(false);
         ringP.setStyle(Paint.Style.STROKE);
-        ringP.setStrokeWidth(5);
+        ringP.setStrokeWidth(Theme.FRAME_W);
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
     }
 
@@ -206,8 +209,14 @@ final class ShelvesView extends View {
     }
 
     private float clampY(float y) {
-        // the last row may come to the top: what is selected is always at the same place under the thumb
-        return Math.max(0, Math.min(y, (shelves.size() - 1) * ROW));
+        // The last row may come to the top: what is selected is always at the same place under the thumb. Where several
+        // rows fit (upright), the last ones stay at the bottom instead: no row hidden above an empty space.
+        return Math.max(0, Math.min(y, (shelves.size() - fit()) * ROW));
+    }
+
+    /** How many whole rows are in sight. */
+    private int fit() {
+        return Math.max(1, getHeight() / ROW);
     }
 
     @Override
@@ -323,9 +332,10 @@ final class ShelvesView extends View {
                 if (axis == 1) {
                     targetX[dragRow] = clampX(dragRow, sx[dragRow] - velocity.getXVelocity() * 260);
                 } else {
-                    // the rows stop with one at the top, and it takes the selection
+                    // the rows stop with one at the top, and it takes the selection unless its game is still in sight
                     int r = Math.round(clampY(sy - velocity.getYVelocity() * 200) / ROW);
-                    select(r, place(Math.max(0, Math.min(r, shelves.size() - 1))), false);
+                    if (row < r || row >= r + fit())
+                        select(r, place(Math.max(0, Math.min(r, shelves.size() - 1))), false);
                     targetY = clampY(r * ROW);
                 }
                 invalidate();
@@ -415,6 +425,11 @@ final class ShelvesView extends View {
         return drawn;
     }
 
+    /** The first row in sight. */
+    int topRowForTest() {
+        return Math.round(targetY / ROW);
+    }
+
     void settleForTest() {
         sy = targetY;
         System.arraycopy(targetX, 0, sx, 0, sx.length);
@@ -464,6 +479,11 @@ final class ShelvesView extends View {
         c.drawText(t, 0, base, headP);
         c.drawText(String.valueOf(s.games.size()), headP.measureText(t) + 16, base, countP);
         String[] l = letters[r];
+        if (r == row && l == null && shelves.size() > 1) {
+            String of = getContext().getString(R.string.SHELF_ROW_OF, r + 1, shelves.size());
+            ofP.setColor(Theme.alpha(Theme.TEXT_DIM, a));
+            c.drawText(of, w - ofP.measureText(of), base, ofP);
+        }
         if (r != row || l == null || l.length < 2)
             return;
         float step = letterStep(l.length), x = w - step * l.length;
@@ -484,7 +504,7 @@ final class ShelvesView extends View {
     private void card(Canvas c, LibraryScreen.Entry e, float x, float y, boolean on, float a) {
         frame.set(x, y, x + W, y + H);
         boolean dim = LibraryShelves.state(e) == PlayState.FILES_MISSING;
-        int layer = a < 1 ? c.saveLayerAlpha(x - 8, y - 8, x + W + 8, y + H + FOOT, Math.round(a * 255)) : -1;
+        int layer = a < 1 ? c.saveLayerAlpha(x - 16, y - 16, x + W + 16, y + H + FOOT + 12, Math.round(a * 255)) : -1;
         ArtCache.Loader l = art.apply(e);
         Bitmap b = null;
         if (l != null) {
@@ -512,21 +532,24 @@ final class ShelvesView extends View {
         }
         c.restore();
         if (on) {
-            tmp.set(frame);
-            tmp.inset(-7, -7);
-            ringP.setColor(isFocused() ? Theme.ACCENT : Theme.alpha(Theme.TEXT_DIM, 0.6f));
-            c.drawRoundRect(tmp, Theme.ROW_RADIUS + 7, Theme.ROW_RADIUS + 7, ringP);
+            // around the picture, the name and the state: what A acts on
+            tmp.set(x - RING, y - RING, x + W + RING, y + H + FOOT + RING - 4);
+            ringP.setColor(isFocused() ? Theme.TEXT : Theme.alpha(Theme.TEXT_DIM, 0.6f));
+            c.drawRoundRect(tmp, Theme.ROW_RADIUS + RING, Theme.ROW_RADIUS + RING, ringP);
         }
         Paint.FontMetrics fm = nameP.getFontMetrics();
-        float base = y + H + 14 - fm.ascent;
+        float base = y + H + 6 - fm.ascent;
         nameP.setColor(on ? Theme.TEXT_BRIGHT : Theme.TEXT);
         c.drawText(Widgets.fit(e.title(), nameP, W), x, base, nameP);
         int col = LibraryScreen.chipColor(e);
-        float cy = base + fm.descent + 20;
-        mark(c, fillP, LibraryShelves.state(e), x + 11, cy, 11, col);
-        stateP.setColor(Theme.TEXT_DIM);
+        float cy = base + fm.descent + 19;
+        mark(c, fillP, LibraryShelves.state(e), x + 13, cy, 12, col);
+        stateP.setColor(ink(col));
         fm = stateP.getFontMetrics();
-        c.drawText(Widgets.fit(LibraryScreen.chipText(getContext(), e), stateP, W - 32), x + 32,
+        String state = LibraryScreen.chipText(getContext(), e);
+        stateP.setTextScaleX(1);
+        stateP.setTextScaleX(Math.max(0.86f, Math.min(1, (W - 36) / stateP.measureText(state))));   // a little narrower
+        c.drawText(Widgets.fit(state, stateP, W - 34), x + 36,
                    cy - (fm.ascent + fm.descent) / 2, stateP);
         if (layer >= 0)
             c.restoreToCount(layer);
@@ -542,7 +565,12 @@ final class ShelvesView extends View {
         c.drawText(s, tmp.left + 12, tmp.centerY() - (fm.ascent + fm.descent) / 2, badgeP);
     }
 
-    /** A state's own shape, for who does not see its colour: disc, half disc, ring, triangle, square, dashed ring. */
+    /** A state's word in its colour, unless that is the quiet one. */
+    static int ink(int color) {
+        return color == Theme.TEXT_DIM || color == Theme.TEXT_FAINT || color == 0 ? Theme.TEXT_DIM : color;
+    }
+
+    /** A state's own shape, for who does not see its colour: a check, a part of a disc, a clock, a triangle... */
     static void mark(Canvas c, Paint p, PlayState s, float cx, float cy, float r, int color) {
         p.setColor(color);
         p.setStyle(Paint.Style.FILL);
@@ -550,15 +578,22 @@ final class ShelvesView extends View {
         switch (s) {
         case READY:
             c.drawCircle(cx, cy, r, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(Theme.BG_BOTTOM);
+            p.setStrokeWidth(r * 0.27f);
+            c.drawLine(cx - r * 0.45f, cy + r * 0.02f, cx - r * 0.12f, cy + r * 0.36f, p);
+            c.drawLine(cx - r * 0.2f, cy + r * 0.36f, cx + r * 0.46f, cy - r * 0.34f, p);
             break;
         case PREPARING:
-            c.drawArc(cx - r, cy - r, cx + r, cy + r, -90, 180, true, p);
+            c.drawArc(cx - r * 0.7f, cy - r * 0.7f, cx + r * 0.7f, cy + r * 0.7f, -90, 120, true, p);
             p.setStyle(Paint.Style.STROKE);
             c.drawCircle(cx, cy, r - 1.75f, p);
             break;
         case TO_PREPARE:
             p.setStyle(Paint.Style.STROKE);
             c.drawCircle(cx, cy, r - 1.75f, p);
+            c.drawLine(cx, cy - r * 0.5f, cx, cy + r * 0.15f, p);
+            c.drawLine(cx, cy, cx + r * 0.45f, cy, p);
             break;
         case BOOTS_ONLY:
             Path t = new Path();

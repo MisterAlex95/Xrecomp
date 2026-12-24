@@ -395,6 +395,26 @@ public class SecondScreenTest {
         public boolean menuOpen() {
             return open;
         }
+
+        @Override
+        public Bitmap picture() {
+            return GamePageTest.scene(640, 480, 210);
+        }
+
+        @Override
+        public String title() {
+            return NAMES[0];
+        }
+
+        @Override
+        public int hue() {
+            return 210;
+        }
+
+        @Override
+        public long playedMs() {
+            return 48 * 60_000;
+        }
     }
 
     private GamePanel inGame(FakeGame g, PanelTesting.Sink sink) {
@@ -522,6 +542,11 @@ public class SecondScreenTest {
             t.tap(PanelTesting.centre(p.button(GamePanel.CLOSE)));
             idle(CompanionPanel.GAME_DIM_MS + 1000);
             shot(p, "game-dimmed-" + l);
+            g.states = false;
+            p.wake();
+            p.tickNow();
+            assertTrue("its menu is then the main action", p.button(CompanionPanel.MENU).accent);
+            shot(p, "game-no-states-" + l);
         }
     }
 }

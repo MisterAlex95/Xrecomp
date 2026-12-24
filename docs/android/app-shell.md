@@ -1922,11 +1922,17 @@ With it on:
 - **Library in rows** (`ShelvesView`, `LibraryShelves`): « Continue », then a row per state, per console or by name
   (L1 / R1). A long row is crossed letter by letter (L2 / R2, held to go on, or the letters under the finger); Y
   searches; Options › View has the grid, with a filter by state. One view draws what is on screen only. A game without
-  a picture gets a poster drawn from its name (`Poster`).
+  a picture gets a poster drawn from its name (`Poster`). Each card says its state in words, with a mark and a colour;
+  a white frame goes round the selected card, its name and its state. While a game is prepared, its percentage is in the
+  top right corner.
 - **A game's page** (`LauncherActivity.pageHero`, `pageSections`): its picture behind its name and its buttons, its
   saved games with their pictures (`SlotFile` reads the header and the picture of `files/save/<key>/*.st`, nothing
-  else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal.
-- **Game settings**: Profile, Settings (the few that matter), Expert (all the others), This game. The three profiles
+  else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal. A game
+  not prepared yet has the four stages of its preparation in place of its saved games. Y opens the game's settings.
+- **Game settings**: Settings, Expert (all the options), This game. Settings is one screen (`Widgets.Mosaic`): the
+  before / after picture, the three profiles beside it, then a tile for each of the few options that matter (A goes to
+  its next value) and one to Expert. The resolution is in Expert; « As in Settings » and « Your own settings » are in
+  This game. What the focused tile does is said at the right of the footer. The three profiles
   (`GameProfile`: Battery saver, Balanced, Best picture) are one key of the game's file, `XRECOMP_PROFILE`, read by
   `ShellActivity` and the in-game menu: their values go between the game's own and Settings', and are never written.
   What the player set for the game always wins and is named; so is a value of Settings that the profile replaces in this
@@ -1935,8 +1941,9 @@ With it on:
 - **Before / after** (`CompareView`): the console's own resolution on the left, the choice on the right, on a picture of
   the game (a kept frame, a saved game's, its cover) or on an example that says it is one. A simulation, not a render.
 - **In-game menu** (`GameMenu.band`): a band at the bottom, the game in sight above it. Its actions are side by side
-  (left / right, A), the same ones as the drawer's; Save state and Load state show each slot's picture large; Settings
-  and the other pages are lists, whose values left / right step as before.
+  (left / right, A): Resume, Save, Load, Fast forward, Picture, Sound, More, Quit. Picture and Sound open the settings
+  at their row; More has all the drawer's other pages. The saved games are in sight under the actions, with their
+  pictures. Settings and the other pages are lists, whose values left / right step as before.
 - **Second screen on the library** (`RowsPanel`): the selected game and its action, the plan of the rows (a tap goes to
   one), the game being prepared. The other screens, and the panel in a game, are unchanged.
 
@@ -3664,8 +3671,11 @@ With the new interface (`GameStore.newUi`), every screen has its panel, in the n
 | Settings of the app or of a game | `ExplainPanel`: the setting's name, value (− / +), explanation, before / after picture |
 | In game, menu open or not | `GamePanel`: save, load, fast forward, screenshot, sound, menu, launcher, performance, log, quit |
 
-- `GamePanel` extends `CompanionPanel`: the console's own touch buttons, the figures and the dimming are unchanged. Save
-  and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
+- One composition for all: the game's picture over the width (`BoardPanel.backdrop`), one main action as a wide pill,
+  the rest as round buttons, large figures. A row of the library shows its first game's picture.
+- `GamePanel` extends `CompanionPanel`: the console's own touch buttons stay under the same thumbs and the dimming is
+  unchanged; the middle shows the last saved picture (else the cover), the time played, Save as the main action (Menu for
+  a game without save states). Save and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
   game does not have says so instead of doing nothing.
 - Nothing is only on the bottom screen: each action is also on the top one. The window is not focusable, so the pad
   stays on the top screen; an action taken below closes an open sheet first (`LauncherActivity.fromPanel`).

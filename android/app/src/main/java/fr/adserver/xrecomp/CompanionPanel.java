@@ -231,7 +231,7 @@ class CompanionPanel extends BoardPanel {
     }
 
     /** A pad button: the Xbox glyph (a white or black disc, a small oval for Back and Start), its name, its key. */
-    private void drawPad(Canvas c, Button b, boolean dimmed) {
+    protected void drawPad(Canvas c, Button b, boolean dimmed) {
         RectF r = b.r;
         float cx = r.centerX(), gy = r.centerY() - 78;
         if (dimmed) {

@@ -3,8 +3,6 @@ package fr.adserver.xrecomp;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Path;
-import android.graphics.RectF;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,7 +14,8 @@ import java.util.List;
  */
 final class PagePanel extends BoardPanel {
     static final int PLAY = 1, TILE = 100, MOST = 8;
-    private static final float TILES_Y = 344, GAP = 20, TALLEST = 200;
+    private static final int PILLS = 3;
+    private static final float GAP = 16;
 
     /** One tile: what it is called on the page, and what it does there. */
     static final class Tile {
@@ -33,20 +32,17 @@ final class PagePanel extends BoardPanel {
     }
 
     private final Runnable play;
-    private final Poster poster = new Poster();
-    private final RectF art = new RectF(60, 60, 380, 300);
-    private final Path artClip = new Path();
     private String title = "", status = "";
     private int statusColor, hue;
-    private float down;
     private Bitmap picture;
     private List<Tile> tiles = Collections.emptyList();
 
     PagePanel(Context c, Runnable play) {
         super(c, DIM_MS);
         this.play = play;
-        artClip.addRoundRect(art, 24, 24, Path.Direction.CW);
-        buttons.add(new Button(PLAY, Kind.TAP, 420, 190, 860, 300, null, "", null));
+        Button b = new Button(PLAY, Kind.TAP, 60, 624, W - 60, 774, null, "", null);
+        b.accent = true;
+        buttons.add(b);
     }
 
     void game(String title, String status, int statusColor, Bitmap picture, int hue, String action) {
@@ -77,23 +73,13 @@ final class PagePanel extends BoardPanel {
         invalidate();
     }
 
-    @Override
-    void preparing(String line) {
-        super.preparing(line);
-        place();
-    }
-
-    /** The tiles fill the height left under the picture (less the preparing line); few of them: the whole is centred. */
+    /** A row of round buttons under the main one; three or fewer (a grid, a failure): pills. */
     private void place() {
-        int n = tiles.size(), rows = (n + 1) / 2;
-        float bottom = preparingForTest() == null ? H - 44 : STRIP_Y - 58, room = bottom - TILES_Y;
-        float h = rows == 0 ? 0 : Math.min(TALLEST, (room - GAP * (rows - 1)) / rows);
-        down = rows == 0 ? 0 : (room - rows * h - GAP * (rows - 1)) / 2;
-        button(PLAY).r.set(420, 190 + down, 860, 300 + down);
+        int n = tiles.size();
+        float w = n == 0 ? 0 : (W - 120 + GAP) / n;
         for (int i = 0; i < n; i++) {
-            float l = 60 + i % 2 * 570, t = TILES_Y + down + i / 2 * (h + GAP);
-            boolean last = i == n - 1 && i % 2 == 0;   // alone on its row: the whole width
-            button(TILE + i).r.set(l, t, last ? W - 60 : l + 550, t + h);
+            float l = 60 + i * w;
+            button(TILE + i).r.set(l, n > PILLS ? 806 : 850, l + w - GAP, n > PILLS ? 1050 : 980);
         }
     }
 
@@ -121,29 +107,21 @@ final class PagePanel extends BoardPanel {
     protected void drawPanel(Canvas c, boolean dimmed) {
         if (dimmed) {   // the name alone, faint, on black (burn-in)
             words(44, Theme.alpha(dimInk(Theme.TEXT), 0.28f));
-            c.drawText(fit(title, 760), 420, 128 + down, text);
+            c.drawText(fit(title, W - 120), 60, 510, text);
             return;
         }
-        c.save();
-        c.translate(0, down);
-        String name = title.isEmpty() ? getContext().getString(R.string.PANEL_NO_GAME) : title;
-        if (!title.isEmpty()) {
-            c.save();
-            c.clipPath(artClip);
-            poster.draw(c, art, picture, hue, TitleArt.initials(title));
-            c.restore();
-        }
-        float x = title.isEmpty() ? 60 : 420;
-        words(52, Theme.TEXT);
-        c.drawText(fit(name, W - 60 - x), x, 110, text);
-        words(34, statusColor);
-        c.drawText(fit(status, W - 60 - x), x, 162, text);
-        c.restore();
+        ground(c);
+        if (!title.isEmpty())
+            backdrop(c, picture, hue, TitleArt.initials(title), 220, 640);
+        sized(c, title.isEmpty() ? getContext().getString(R.string.PANEL_NO_GAME) : title, 60, 520, W - 120, 92,
+              Theme.TEXT, false);
+        words(40, statusColor);
+        c.drawText(fit(status, W - 120), 60, 584, text);
         for (Button b : buttons)
-            if (b.id != PLAY)
-                drawTile(c, b);
-            else if (b.enabled)
-                drawPrimary(c, b);
-        drawStrip(c);
+            if (b.id == PLAY ? b.enabled : tiles.size() <= PILLS)
+                drawPill(c, b, b.id == PLAY ? 60 : 38);
+            else if (b.id != PLAY)
+                drawRound(c, b, 58);
+        drawChip(c, 48);
     }
 }

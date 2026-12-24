@@ -280,13 +280,17 @@ final class GameMenu {
     static final int VOLUME_STEP = 10;
 
     enum Page { MAIN, SETTINGS, CONTROLS, DISCS, SAVE_SLOTS, LOAD_SLOTS, GAME_SETTINGS, CHEATS, CHEATS_DELETE, REPORT,
-                BENCH, BENCH_RESULT }
+                BENCH, BENCH_RESULT,
+                /** The new interface: what its line of actions leaves out. */
+                MORE }
 
     enum Item { RESUME, SETTINGS, CONTROLS, SCREENSHOT, SHARE_LOG, LAUNCHER, QUIT, PERF, VOLUME, BOTTOM, LANGUAGE,
                 WIDESCREEN, P480, TOUCH, BACK, DISC, SCALE, FILTER, UPSCALE, VK_DRIVER, STATE_SAVE, STATE_LOAD,
                 FAST_FORWARD, AUTO_RESUME, GAME_SETTINGS, GS_RESET, CHEATS, CHEAT_ADD, CHEAT_DELETE, SHADER,
                 TOUCH_EDIT, RESTART, REPORT, REPORT_TEXT, REPORT_SHOT, REPORT_SEND, BENCH, BENCH_START, BENCH_COMPARE, BENCH_STOP,
-                BENCH_SEND }
+                BENCH_SEND,
+                /** The new interface's own: the settings opened on the picture or on the sound, and the MORE page. */
+                PICTURE, SOUND, MORE }
 
     private final Activity activity;
     private final Host host;
@@ -301,7 +305,9 @@ final class GameMenu {
     final Widgets.Glide glide;
     /** The rows of the page: upright, or side by side in the new interface's band (cards()). */
     private LinearLayout list;
-    private final LinearLayout listV, listH;
+    private final LinearLayout listV, listH, listS;
+    /** The saved games under the actions (the new interface). */
+    private final android.widget.HorizontalScrollView scrollS;
     private final ScrollView scroll;
     private final android.widget.HorizontalScrollView scrollH;
     /** The new interface: a band at the bottom, the game in sight above it, instead of the drawer on the left. */
@@ -445,8 +451,9 @@ final class GameMenu {
                 : new FrameLayout.LayoutParams(DRAWER_W + HIDDEN, ViewGroup.LayoutParams.MATCH_PARENT);
         dlp.leftMargin = -HIDDEN;
         if (band) {
-            drawer.setPadding(Theme.MARGIN_X, Theme.S2, Theme.MARGIN_X, Theme.S4);
-            scrim.setBackgroundColor(0x33000000);
+            drawer.setPadding(Theme.MARGIN_X, Theme.S3, Theme.MARGIN_X, footPad());
+            drawer.setBackground(new Ground());
+            scrim.setBackgroundColor(0x22000000);
         }
         drawer.setVisibility(View.GONE);
         content.addView(drawer, dlp);
@@ -457,8 +464,8 @@ final class GameMenu {
         drawer.addView(col, match());
 
         // The header: the game's title, then « Paused · 0:42 played ».
-        titleV = Theme.oneLine(Theme.text(activity, Theme.T_ROW, Theme.MEDIUM, Theme.TEXT));
-        sessionV = Theme.oneLine(Theme.text(activity, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM));
+        titleV = Theme.oneLine(Theme.text(activity, band ? Theme.T_TITLE : Theme.T_ROW, band ? Theme.BOLD : Theme.MEDIUM, Theme.TEXT));
+        sessionV = Theme.oneLine(Theme.text(activity, band ? Theme.T_ROW - 2 : Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM));
         pageV = Theme.oneLine(Theme.label(activity, ""));
         LinearLayout head = new LinearLayout(activity);
         if (band) {   // one line: the title, the page or the time played, the hints
@@ -470,8 +477,7 @@ final class GameMenu {
                 p.leftMargin = Theme.S4;
                 head.addView(t, p);
             }
-            head.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
-            col.addView(head, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
+            col.addView(head, new LinearLayout.LayoutParams(-1, HEAD_H));
         } else {
             col.addView(titleV, new LinearLayout.LayoutParams(-1, -2));
             col.addView(sessionV, lpTop(-1, -2, Theme.S2));
@@ -522,6 +528,22 @@ final class GameMenu {
             drawer.setClipChildren(false);
             col.addView(scrollH, hl);
         }
+        listS = new LinearLayout(activity);
+        listS.setClipChildren(false);
+        scrollS = new android.widget.HorizontalScrollView(activity);
+        scrollS.setHorizontalScrollBarEnabled(false);
+        scrollS.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scrollS.setClipChildren(false);
+        scrollS.setClipToPadding(false);
+        scrollS.setPadding(0, 0, Theme.MARGIN_X, 0);
+        scrollS.setFocusable(false);
+        scrollS.addView(listS, new FrameLayout.LayoutParams(-2, -1));
+        if (band) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, SLOT_H);
+            p.topMargin = Theme.S2;
+            p.rightMargin = -Theme.MARGIN_X;
+            col.addView(scrollS, p);
+        }
 
         hints = new LinearLayout(activity);
         hints.setOrientation(LinearLayout.HORIZONTAL);
@@ -530,10 +552,7 @@ final class GameMenu {
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2);
         hlp.leftMargin = Theme.S4;
         hints.addView(new Widgets.Hint(activity, "B", s(R.string.MENU_RESUME), v -> back()), hlp);
-        if (band)
-            head.addView(hints, new LinearLayout.LayoutParams(-2, -1));
-        else
-            col.addView(hints, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
+        col.addView(hints, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
 
         glide = new Widgets.Glide(activity);
         content.addView(glide, match());
@@ -542,6 +561,10 @@ final class GameMenu {
         perfV = Theme.text(activity, Theme.T_SMALL, Theme.MEDIUM, Theme.TEXT);
         perfV.setBackground(pill());
         perfV.setPadding(22, 12, 22, 12);
+        if (band) {
+            perfV.setTypeface(Theme.BOLD);
+            perfV.setPadding(36, 16, 36, 16);
+        }
         perfV.setVisibility(View.GONE);
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         flp.topMargin = 28;
@@ -978,9 +1001,16 @@ final class GameMenu {
     }
 
     private void navStep(int d) {
-        if (list == listH) {   // side by side
+        if (list != listV) {   // side by side
+            Widgets.MenuRow f = focused();
             if (d >= 3)
                 move(d == 3 ? -1 : 1);
+            else if (d == 1 && list == listS)
+                back();
+            else if (d == 2 && page == Page.MAIN && f != null && f == rows.get(Item.STATE_SAVE))
+                onItem(Item.STATE_SAVE);
+            else if (d == 2 && page == Page.MAIN && f != null && f == rows.get(Item.STATE_LOAD))
+                onItem(Item.STATE_LOAD);
             return;
         }
         if (d == 1)
@@ -1079,8 +1109,10 @@ final class GameMenu {
             }
             Item from = page == Page.SETTINGS ? Item.SETTINGS : page == Page.DISCS ? Item.DISC
                         : page == Page.SAVE_SLOTS ? Item.STATE_SAVE : page == Page.LOAD_SLOTS ? Item.STATE_LOAD
-                        : page == Page.CHEATS ? Item.CHEATS : page == Page.REPORT ? Item.REPORT : Item.CONTROLS;
-            showPage(Page.MAIN, from);
+                        : page == Page.CHEATS ? Item.CHEATS : page == Page.REPORT ? Item.REPORT
+                        : page == Page.MORE ? Item.MORE
+                        : band && (page == Page.BENCH || page == Page.BENCH_RESULT) ? Item.BENCH : Item.CONTROLS;
+            home(from);
             return;
         }
         close();
@@ -1094,8 +1126,33 @@ final class GameMenu {
             hints.removeViewAt(1);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2);
         hlp.leftMargin = Theme.S4;
-        hints.addView(new Widgets.Hint(activity, "B", s(label), v -> back()), hlp);
+        hints.addView(new Widgets.Hint(activity, "B", s(label), v -> back()), 1, hlp);
+        if (!band)
+            return;
+        if (hints.getChildCount() > 2)
+            hints.removeViewAt(2);
+        if (page != Page.MAIN) {
+            hlp = new LinearLayout.LayoutParams(-2, -2);
+            hlp.leftMargin = Theme.S4;
+            hints.addView(new Widgets.Hint(activity, "START", s(R.string.MENU_RESUME), v -> close()), hlp);
+        }
     }
+
+    /** Back to the page the item is on: the actions, or in the new interface MORE for what they leave out. */
+    private void home(Item item) {
+        if (!band) {
+            showPage(Page.MAIN, item);
+            return;
+        }
+        if (page == Page.SETTINGS && settingsFrom != null)
+            item = settingsFrom;
+        boolean main = item == Item.STATE_SAVE || item == Item.STATE_LOAD || item == Item.MORE || item == Item.PICTURE
+                       || item == Item.SOUND;
+        showPage(main ? Page.MAIN : Page.MORE, item);
+    }
+
+    /** The new interface: which action opened the settings. */
+    private Item settingsFrom;
 
     /** The B hint's label (tests). */
     /** The rows of the page shown, in order (tests). */
@@ -1118,8 +1175,28 @@ final class GameMenu {
         disarmRestart();
         setBackHint(p == Page.MAIN ? R.string.MENU_RESUME : R.string.MENU_HINT_BACK);
         switch (p) {
+        case MORE:
+            pageV.setText(s(R.string.BAND_MORE));
+            pageV.setVisibility(View.VISIBLE);
+            row(Item.SETTINGS, s(R.string.MENU_SETTINGS));
+            if (cheatsSupported())
+                row(Item.CHEATS, s(R.string.CHEATS));
+            row(Item.CONTROLS, s(R.string.MENU_CONTROLS));
+            row(Item.SCREENSHOT, s(R.string.MENU_SCREENSHOT));
+            if (discs().size() >= 2)
+                row(Item.DISC, s(R.string.MENU_DISC));
+            if (CrashReport.available(activity))
+                row(Item.REPORT, s(R.string.REPORT_PROBLEM));
+            if (AutoReports.possible(activity))
+                row(Item.BENCH, s(R.string.BENCH));
+            row(Item.LAUNCHER, s(TitleApp.ownTitleId(activity) != null ? R.string.MENU_LEAVE : R.string.MENU_LAUNCHER));
+            break;
         case MAIN:
             pageV.setVisibility(View.GONE);
+            if (band) {
+                actions(null);
+                break;
+            }
             row(Item.RESUME, s(R.string.MENU_RESUME));
             boolean states = statesSupported();
             if (states) {   // XBA-182 / XBA-183: a GBA, PS1 or N64 game
@@ -1146,8 +1223,7 @@ final class GameMenu {
             // A game's own app has no launcher to go back to: the row leaves to Android's home screen (the game
             // waits there as it would behind the launcher; the « Launcher » app shortcut still opens the settings).
             row(Item.LAUNCHER, s(TitleApp.ownTitleId(activity) != null ? R.string.MENU_LEAVE : R.string.MENU_LAUNCHER));
-            if (!band)
-                list.addView(new View(activity), new LinearLayout.LayoutParams(-1, Theme.S3));   // Quit stands apart
+            list.addView(new View(activity), new LinearLayout.LayoutParams(-1, Theme.S3));   // Quit stands apart
             row(Item.QUIT, s(R.string.MENU_QUIT));
             break;
         case SETTINGS: {
@@ -1317,6 +1393,10 @@ final class GameMenu {
             break;
         case SAVE_SLOTS:
         case LOAD_SLOTS:
+            if (band) {
+                actions(p);
+                break;
+            }
             pageV.setText(s(p == Page.SAVE_SLOTS ? R.string.MENU_STATE_SAVE : R.string.MENU_STATE_LOAD));
             pageV.setVisibility(View.VISIBLE);
             if (p == Page.LOAD_SLOTS && host.stateTime(AUTO_SLOT) > 0)   // « Where you left off », when there is one
@@ -1328,6 +1408,7 @@ final class GameMenu {
         }
         scroll.scrollTo(0, 0);
         scrollH.scrollTo(0, 0);
+        scrollS.scrollTo(0, 0);
         if (hadFocus || focusItem != null) {
             Widgets.MenuRow target = focusItem != null ? rows.get(focusItem) : null;
             if (target == null) {
@@ -1345,39 +1426,117 @@ final class GameMenu {
         r.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, r);
         r.setOnClickListener(v -> onItem(item));
         rows.put(item, r);
-        if (list == listH)
+        if (list == listH && page == Page.MORE)
             r.setCard(icon(item));
+        else if (list == listH)
+            r.setAction(icon(item), item == Item.QUIT);
         list.addView(r, rowParams());
-        if (list == listH && item == Item.BACK)
-            r.getLayoutParams().width = CARD_W;
         return r;
     }
 
     // ---- The band (the new interface) --------------------------------------------------------------------------
 
-    /** The band's heights: its actions, the saves with their pictures, the pages that are lists. */
-    static final int BAND_MAIN = 330, BAND_SAVES = 500, BAND_LIST = 700;
-    static final int CARD_W = 212, SAVE_W = 372;
+    /** The band's parts: the title's line, the actions, the saved games under them, MORE's cards, a list. */
+    static final int HEAD_H = 76, ACTION_H = 128, SLOT_H = 160, CARD_H = 190, LIST_H = 560, CARD_W = 208, SLOT_W = 330;
+    static final int BAND_MAIN = HEAD_H + ACTION_H + SLOT_H;
     private int bandH = BAND_MAIN;
 
+    private static int footPad() {
+        return Math.max(0, (112 - Theme.FOOTER_H) / 2);
+    }
+
+    private static int stageW(Activity a) {
+        return Widgets.Stage.designWidth(a) - 2 * Theme.MARGIN_X;
+    }
+
+    /** The band's ground: the game's picture melts into it, no edge. */
+    private static final class Ground extends Widgets.SimpleDrawable {
+        private final android.graphics.Paint p = new android.graphics.Paint();
+
+        @Override
+        protected void onBoundsChange(android.graphics.Rect b) {
+            int g = Theme.BG_BOTTOM;
+            p.setShader(new android.graphics.LinearGradient(0, b.top, 0, b.top + 110,
+                    new int[] { Theme.alpha(g, 0), Theme.alpha(g, 0.72f), Theme.alpha(g, 0.95f) },
+                    new float[] { 0, 0.55f, 1 }, android.graphics.Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(android.graphics.Canvas c) {
+            c.drawRect(getBounds(), p);
+        }
+    }
+
+    /**
+     * The new interface's main page: one line of actions, and under it the saved games with their pictures. Save and
+     * Load (A, or down) go to the places, which stay in sight the whole time; slots: the page whose places are chosen
+     * from, null on the main one, where a touched place only opens Load on it.
+     */
+    private void actions(Page slots) {
+        boolean states = statesSupported();
+        row(Item.RESUME, s(R.string.MENU_RESUME));
+        if (states) {
+            row(Item.STATE_SAVE, s(R.string.BAND_SAVE)).setLit(slots == Page.SAVE_SLOTS);
+            row(Item.STATE_LOAD, s(R.string.BAND_LOAD)).setLit(slots == Page.LOAD_SLOTS);
+        }
+        if (states || fastForwardSupported()) {
+            row(Item.FAST_FORWARD, s(R.string.BAND_FAST)).cycler = dir -> toggleFastForward();
+            updateValues();
+        }
+        row(Item.PICTURE, s(R.string.BAND_PICTURE));
+        row(Item.SOUND, s(R.string.BAND_SOUND));
+        row(Item.MORE, s(R.string.BAND_MORE));
+        row(Item.QUIT, s(R.string.BAND_QUIT));
+        int n = listH.getChildCount(), w = stageW(activity) / Math.max(6, n);
+        for (int i = 0; i < n; i++) {
+            listH.getChildAt(i).getLayoutParams().width = w;
+            ((Widgets.MenuRow)listH.getChildAt(i)).setStacked(w < 200);   // a narrow stage: all the names under their icons
+        }
+        if (!states)
+            return;
+        list = listS;
+        if (slots != Page.SAVE_SLOTS && host.stateTime(AUTO_SLOT) > 0)
+            slotRow(AUTO_SLOT, false);
+        for (int slot = 1; slot <= SLOTS; slot++)
+            slotRow(slot, slots == Page.SAVE_SLOTS);
+        if (slots == null) {
+            for (int i = 0; i < listS.getChildCount(); i++) {
+                View v = listS.getChildAt(i);
+                int at = i;
+                v.setFocusable(false);
+                v.setOnClickListener(x -> {
+                    showPage(Page.LOAD_SLOTS, null);
+                    focus(listS.getChildAt(at));
+                });
+            }
+            list = listH;
+        }
+    }
+
     private void arrange(Page p) {
-        boolean saves = p == Page.SAVE_SLOTS || p == Page.LOAD_SLOTS, cards = saves || p == Page.MAIN;
+        boolean main = p == Page.MAIN || p == Page.SAVE_SLOTS || p == Page.LOAD_SLOTS, cards = main || p == Page.MORE;
+        boolean slots = main && statesSupported();
         list = cards ? listH : listV;
         listV.removeAllViews();
         listH.removeAllViews();
+        listS.removeAllViews();
         scroll.setVisibility(cards ? View.GONE : View.VISIBLE);
         scrollH.setVisibility(cards ? View.VISIBLE : View.GONE);
-        sessionV.setVisibility(p == Page.MAIN ? View.VISIBLE : View.GONE);
-        bandH = Theme.FOOTER_H - 72 + (saves ? BAND_SAVES : cards ? BAND_MAIN : BAND_LIST);
+        scrollS.setVisibility(slots ? View.VISIBLE : View.GONE);
+        sessionV.setVisibility(main ? View.VISIBLE : View.GONE);
+        bandH = drawer.getPaddingTop() + footPad() + Theme.FOOTER_H + HEAD_H + 2 * Theme.S2
+                + (main ? ACTION_H + (slots ? SLOT_H : 0) : cards ? CARD_H : LIST_H);
         drawer.getLayoutParams().height = bandH;
         drawer.requestLayout();
     }
 
     private LinearLayout.LayoutParams rowParams() {
-        if (list != listH)
+        if (list == listV)
             return new LinearLayout.LayoutParams(-1, band ? Theme.ROW_H : ROW_H);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(page == Page.MAIN ? CARD_W : SAVE_W, -1);
-        p.rightMargin = Theme.S2;
+        int slots = SLOTS + (page != Page.SAVE_SLOTS && host.stateTime(AUTO_SLOT) > 0 ? 1 : 0);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                list == listS ? Math.max(SLOT_W, (stageW(activity) - (slots - 1) * Theme.S2) / slots) : CARD_W, -1);
+        p.rightMargin = list == listS || page == Page.MORE ? Theme.S2 : 0;
         return p;
     }
 
@@ -1386,11 +1545,17 @@ final class GameMenu {
         case RESUME:
             return Widgets.Icon.PLAY;
         case STATE_SAVE:
-            return Widgets.Icon.COPY;
+            return Widgets.Icon.SAVE;
         case STATE_LOAD:
-            return Widgets.Icon.FOLDER;
+            return Widgets.Icon.LOAD;
         case FAST_FORWARD:
-            return Widgets.Icon.ARROW;
+            return Widgets.Icon.FAST;
+        case PICTURE:
+            return Widgets.Icon.PICTURE;
+        case SOUND:
+            return Widgets.Icon.SOUND;
+        case MORE:
+            return Widgets.Icon.MORE;
         case CHEATS:
             return Widgets.Icon.KEY;
         case SETTINGS:
@@ -1697,7 +1862,7 @@ final class GameMenu {
         reportShot = null;
         reportPreviewBitmap = null;
         Log.i(LauncherActivity.TAG, "shell: menu: report a problem: sending" + (r.image != null ? " with a screenshot" : ""));
-        showPage(Page.MAIN, Item.REPORT);
+        home(Item.REPORT);
         flash(s(R.string.REPORT_SENDING), true);
         reportWork.execute(() -> {
             boolean ok = r.send(activity);
@@ -2010,7 +2175,7 @@ final class GameMenu {
         cmpPlan = null;
         cmpDone.clear();
         String key = titleId(), state = benchState;
-        showPage(Page.MAIN, Item.BENCH);
+        home(Item.BENCH);
         flash(s(R.string.REPORT_SENDING), true);
         reportWork.execute(() -> {
             boolean ok = true;
@@ -2059,7 +2224,7 @@ final class GameMenu {
     private void slotRow(int slot, boolean save) {
         long when = host.stateTime(slot);
         Widgets.MenuRow r = new Widgets.MenuRow(activity);
-        r.set(slot == AUTO_SLOT ? s(band ? R.string.PAGE_SAVE_AUTO : R.string.MENU_STATE_AUTO) : activity.getString(R.string.MENU_STATE_SLOT, slot),
+        r.set(slot == AUTO_SLOT ? s(band ? R.string.PAGE_SAVE_AUTO : R.string.MENU_STATE_AUTO) : activity.getString(band ? R.string.PAGE_SAVE_N : R.string.MENU_STATE_SLOT, slot),
               null);
         r.setSubtitle(when > 0 ? slotTime(activity, when, System.currentTimeMillis()) : s(R.string.MENU_STATE_EMPTY));
         if (when > 0)
@@ -2073,8 +2238,8 @@ final class GameMenu {
             else
                 loadSlot(slot, when > 0, r);
         });
-        if (list == listH)
-            r.setCard(null);
+        if (list == listS)
+            r.setSlot();
         list.addView(r, rowParams());
     }
 
@@ -2350,7 +2515,25 @@ final class GameMenu {
             close();
             break;
         case SETTINGS:
+            settingsFrom = Item.SETTINGS;
             showPage(Page.SETTINGS, Item.PERF);
+            break;
+        case SOUND:
+            settingsFrom = item;
+            showPage(Page.SETTINGS, Item.VOLUME);
+            break;
+        case PICTURE: {
+            settingsFrom = item;
+            showPage(Page.SETTINGS, Item.PERF);
+            for (Item i : new Item[] { Item.WIDESCREEN, Item.SCALE, Item.UPSCALE, Item.SHADER })
+                if (rows.get(i) != null) {
+                    focus(rows.get(i));
+                    break;
+                }
+            break;
+        }
+        case MORE:
+            showPage(Page.MORE, null);
             break;
         case CONTROLS:
             showPage(Page.CONTROLS, Item.BACK);
@@ -2552,7 +2735,7 @@ final class GameMenu {
         handler.removeCallbacks(quitDisarm);
         Widgets.MenuRow r = rows.get(Item.QUIT);
         if (r != null) {
-            r.setTitle(s(R.string.MENU_QUIT));
+            r.setTitle(s(band ? R.string.BAND_QUIT : R.string.MENU_QUIT));
             if (band)
                 updateSession();
             r.setSubtitle(null);
@@ -2732,7 +2915,13 @@ final class GameMenu {
         boolean on = restartPending();
         if (!on)
             disarmRestart();
+        if (on == (r.getVisibility() == View.VISIBLE))
+            return;
         r.setVisibility(on ? View.VISIBLE : View.GONE);
+        // the row comes or goes above the one selected: that one stays in sight
+        Widgets.MenuRow f = focused();
+        if (f != null)
+            f.post(() -> f.requestRectangleOnScreen(new android.graphics.Rect(0, 0, f.getWidth(), f.getHeight()), true));
     }
 
     /** A second press within {@link #QUIT_ARM_MS} restarts (the automatic slot saved first when resuming applies). */
@@ -2781,7 +2970,7 @@ final class GameMenu {
      * The running game's title ID, read once: a GBA, PS1 or N64 game's library key, else the Xbox game's from its XBE
      * (GameLanguage.runningTitleId, XBA-181); null hides the per-game rows (nothing to key a choice on).
      */
-    private String titleId() {
+    String titleId() {
         if (!titleIdRead) {
             titleIdRead = true;
             titleIdValue = GameLanguage.runningTitleId(activity);
@@ -2941,6 +3130,8 @@ final class GameMenu {
         r = rows.get(Item.FAST_FORWARD);
         if (r != null)
             r.setValue(s(host.fastForward() ? R.string.MENU_ON : R.string.MENU_OFF));
+        if (r != null && band)
+            r.setLit(host.fastForward());
         r = rows.get(Item.AUTO_RESUME);
         if (r != null)
             r.setValue(!resumeSupported() ? null
@@ -2957,7 +3148,11 @@ final class GameMenu {
 
     // ---- Header, overlay, messages -----------------------------------------------------------------------------
 
-    private String gameTitle() {
+    long sessionMs() {
+        return clock.getAsLong() - startedAt;
+    }
+
+    String gameTitle() {
         // A GBA, PS1 or N64 game: its own title. The chosen Xbox game's (chosenTitle) stays remembered while one
         // runs and is not this game's.
         String t = GameStore.launchedRom(activity) != null ? GameStore.launchedRomTitle(activity)

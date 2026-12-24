@@ -95,9 +95,35 @@ public class GameMenuBandTest {
         EnumSet<GameMenu.Item> settings = items();
         build(true);
         menu.open("Back");
-        assertEquals(main, items());
+        EnumSet<GameMenu.Item> now = items();
+        menu.row(GameMenu.Item.MORE).performClick();
+        now.addAll(items());
+        now.removeAll(EnumSet.of(GameMenu.Item.PICTURE, GameMenu.Item.SOUND, GameMenu.Item.MORE));
+        assertEquals(main, now);
         menu.row(GameMenu.Item.SETTINGS).performClick();
         assertEquals(settings, items());
+    }
+
+    /** « Restart to apply » appears above the setting just changed: that one stays in sight. */
+    @Test
+    public void theChangedSettingStaysInSight() throws Exception {
+        android.app.Application app = RuntimeEnvironment.getApplication();
+        java.io.File dir = new java.io.File(app.getFilesDir(), "video-game");
+        TestSupport.write(new java.io.File(dir, "default.xbe"), TestSupport.xbe(0x58420001, "Game"));
+        GameStore.remember(app, dir.getPath(), "Game");
+        build(true);
+        menu.open("Back");
+        menu.row(GameMenu.Item.MORE).performClick();
+        menu.row(GameMenu.Item.SETTINGS).performClick();
+        Widgets.MenuRow r = menu.row(GameMenu.Item.P480);
+        for (int i = 0; i < 30 && menu.focusedRow() != r; i++)
+            press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertSame(r, menu.focusedRow());
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertEquals(View.VISIBLE, menu.row(GameMenu.Item.RESTART).getVisibility());
+        View list = (View)r.getParent(), window = (View)list.getParent();
+        int top = r.getTop() - window.getScrollY();
+        assertTrue("in the list: " + top, top >= 0 && top + r.getHeight() <= window.getHeight());
     }
 
     @Test
@@ -139,6 +165,7 @@ public class GameMenuBandTest {
     public void settingsStep() {
         build(true);
         menu.open("Back");
+        menu.row(GameMenu.Item.MORE).performClick();
         menu.row(GameMenu.Item.SETTINGS).performClick();
         idle();
         menu.row(GameMenu.Item.VOLUME).requestFocusFromTouch();
@@ -146,6 +173,14 @@ public class GameMenuBandTest {
         assertEquals(90, menu.volume());
         press(KeyEvent.KEYCODE_BUTTON_B);
         assertSame(menu.row(GameMenu.Item.SETTINGS), menu.focusedRow());
+        press(KeyEvent.KEYCODE_BUTTON_B);
+        assertSame(menu.row(GameMenu.Item.MORE), menu.focusedRow());
+        press(KeyEvent.KEYCODE_DPAD_LEFT);
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        assertSame("Sound opens the settings on the volume", menu.row(GameMenu.Item.VOLUME), menu.focusedRow());
+        press(KeyEvent.KEYCODE_BUTTON_B);
+        assertSame(menu.row(GameMenu.Item.SOUND), menu.focusedRow());
+        assertTrue(menu.isOpen());
     }
 
     @Test
@@ -155,13 +190,43 @@ public class GameMenuBandTest {
         menu.row(GameMenu.Item.STATE_LOAD).performClick();
         idle();
         List<Widgets.MenuRow> l = menu.rowsForTest();
-        assertEquals(6, l.size());
+        assertEquals("where they were, and the four places", 5, l.size());
         assertNotNull(l.get(0).thumb);
-        assertTrue("large", l.get(0).getWidth() >= 340 && l.get(0).getHeight() >= 300);
+        assertTrue("the actions stay, Load marked", menu.row(GameMenu.Item.STATE_LOAD).litForTest());
+        press(KeyEvent.KEYCODE_DPAD_UP);
+        assertSame(menu.row(GameMenu.Item.STATE_LOAD), menu.focusedRow());
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertSame(menu.rowsForTest().get(0), menu.focusedRow());
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         press(KeyEvent.KEYCODE_BUTTON_A);
         assertEquals(List.of(1), host.loaded);
         assertFalse(menu.isOpen());
+    }
+
+    /** From the actions, a finger on a saved game never loads it at once: it opens Load on it. */
+    @Test
+    public void touchedPlace() {
+        build(true);
+        menu.open("swipe");
+        idle();
+        List<Widgets.MenuRow> l = new java.util.ArrayList<>();
+        slots(menu.root, l);
+        assertEquals(5, l.size());
+        l.get(2).performClick();
+        idle();
+        assertTrue(host.loaded.isEmpty());
+        assertTrue(menu.isOpen());
+        assertSame(menu.rowsForTest().get(2), menu.focusedRow());
+        menu.focusedRow().performClick();
+        assertEquals(List.of(2), host.loaded);
+    }
+
+    private static void slots(View v, List<Widgets.MenuRow> out) {
+        if (v instanceof Widgets.MenuRow && ((Widgets.MenuRow)v).subtitle != null)
+            out.add((Widgets.MenuRow)v);
+        if (v instanceof android.view.ViewGroup)
+            for (int i = 0; i < ((android.view.ViewGroup)v).getChildCount(); i++)
+                slots(((android.view.ViewGroup)v).getChildAt(i), out);
     }
 
     @Test
@@ -178,6 +243,9 @@ public class GameMenuBandTest {
             idle();
             TestSupport.screenshot(activity.getWindow().getDecorView(), "band-" + s[0] + "-saves");
             press(KeyEvent.KEYCODE_BUTTON_B);
+            menu.row(GameMenu.Item.MORE).performClick();
+            idle();
+            TestSupport.screenshot(activity.getWindow().getDecorView(), "band-" + s[0] + "-more");
             menu.row(GameMenu.Item.SETTINGS).performClick();
             idle();
             TestSupport.screenshot(activity.getWindow().getDecorView(), "band-" + s[0] + "-settings");

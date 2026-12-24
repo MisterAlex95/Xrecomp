@@ -1170,6 +1170,38 @@ public class ShellActivity extends SDLActivity {
         public boolean menuOpen() {
             return menu.isOpen();
         }
+
+        @Override
+        public android.graphics.Bitmap picture() {
+            long last = 0;
+            int at = 0;
+            for (int i = 0; i <= GamePanel.SLOTS; i++) {
+                long t = host.stateTime(i);
+                if (t > last) {
+                    last = t;
+                    at = i;
+                }
+            }
+            android.graphics.Bitmap b = last > 0 ? GameMenu.thumbBitmap(host.stateThumb(at)) : null;
+            String key = menu.titleId();
+            return b != null || key == null ? b : CoverArt.load(getFilesDir(), key, 640);
+        }
+
+        @Override
+        public String title() {
+            return menu.gameTitle();
+        }
+
+        @Override
+        public int hue() {
+            String key = menu.titleId();
+            return Poster.hue(key == null ? menu.gameTitle() : key);
+        }
+
+        @Override
+        public long playedMs() {
+            return menu.sessionMs();
+        }
     }
 
     private final class NativeSink implements CompanionPanel.Sink {
