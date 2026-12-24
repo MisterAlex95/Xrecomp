@@ -2915,7 +2915,13 @@ final class GameMenu {
         boolean on = restartPending();
         if (!on)
             disarmRestart();
+        if (on == (r.getVisibility() == View.VISIBLE))
+            return;
         r.setVisibility(on ? View.VISIBLE : View.GONE);
+        // the row comes or goes above the one selected: that one stays in sight
+        Widgets.MenuRow f = focused();
+        if (f != null)
+            f.post(() -> f.requestRectangleOnScreen(new android.graphics.Rect(0, 0, f.getWidth(), f.getHeight()), true));
     }
 
     /** A second press within {@link #QUIT_ARM_MS} restarts (the automatic slot saved first when resuming applies). */

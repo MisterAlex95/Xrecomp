@@ -104,6 +104,28 @@ public class GameMenuBandTest {
         assertEquals(settings, items());
     }
 
+    /** « Restart to apply » appears above the setting just changed: that one stays in sight. */
+    @Test
+    public void theChangedSettingStaysInSight() throws Exception {
+        android.app.Application app = RuntimeEnvironment.getApplication();
+        java.io.File dir = new java.io.File(app.getFilesDir(), "video-game");
+        TestSupport.write(new java.io.File(dir, "default.xbe"), TestSupport.xbe(0x58420001, "Game"));
+        GameStore.remember(app, dir.getPath(), "Game");
+        build(true);
+        menu.open("Back");
+        menu.row(GameMenu.Item.MORE).performClick();
+        menu.row(GameMenu.Item.SETTINGS).performClick();
+        Widgets.MenuRow r = menu.row(GameMenu.Item.P480);
+        for (int i = 0; i < 30 && menu.focusedRow() != r; i++)
+            press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertSame(r, menu.focusedRow());
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertEquals(View.VISIBLE, menu.row(GameMenu.Item.RESTART).getVisibility());
+        View list = (View)r.getParent(), window = (View)list.getParent();
+        int top = r.getTop() - window.getScrollY();
+        assertTrue("in the list: " + top, top >= 0 && top + r.getHeight() <= window.getHeight());
+    }
+
     @Test
     public void leftAndRight() {
         build(true);
