@@ -6341,18 +6341,18 @@ gathered:
 #define PV_TRI(x, y, z) do { s_pv.tris[t++] = s_pv.slot[x]; s_pv.tris[t++] = s_pv.slot[y]; \
                              s_pv.tris[t++] = s_pv.slot[z]; } while (0)
     switch (s_gpu.prim) {
-    case NV_PRIM_TRIANGLES:
-        for (i = 0; i + 2 < n; i += 3)
-            PV_TRI(i, i + 1, i + 2);
+    case NV_PRIM_TRIANGLES:                 /* already in order */
+        t = n / 3 * 3;
+        memcpy(s_pv.tris, s_pv.slot, t * sizeof *s_pv.tris);
         break;
-    case NV_PRIM_TRIANGLE_STRIP:
+    case NV_PRIM_TRIANGLE_STRIP: {
+        uint32_t odd = strip_alt_winding() ? 1 : 0;
         for (i = 0; i + 2 < n; i++) {
-            if ((i & 1) && strip_alt_winding())
-                PV_TRI(i + 1, i, i + 2);
-            else
-                PV_TRI(i, i + 1, i + 2);
+            uint32_t s = i & odd;           /* 1: this one's first two swapped */
+            PV_TRI(i + s, i + 1 - s, i + 2);
         }
         break;
+    }
     case NV_PRIM_TRIANGLE_FAN:
     case NV_PRIM_POLYGON:
         for (i = 1; i + 1 < n; i++)
