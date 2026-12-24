@@ -30,7 +30,8 @@ identifiers against the target's C headers, so the arm64 job also runs it with `
 
 ## The arm64 failures
 
-By hand since 0.19.12: the CI job is gone. The list is in
+By hand since 0.19.12: CI keeps 12 of the projects only (`arm64-checks`, target `android-checks` of the same
+Dockerfile, no failure allowed). The list is in
 [`tools/ci/arm64-expected.txt`](../../tools/ci/arm64-expected.txt) (XBA-53): the run is red on any other failure, and on
 a listed test that no longer fails. Change the file and this table together. How it is checked: [toolchain.md « CI gating »](toolchain.md#ci-gating).
 

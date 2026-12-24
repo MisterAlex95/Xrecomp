@@ -50,9 +50,10 @@ Every push to `main` and every PR runs `.gitea/workflows/ci.yml`, which builds
 3. `pytest tools/` passes (clang on the PATH: the lifter tests compile with it, as the NDK does).
 
 PRs that touch the toolkit also compile it with the NDK. The whole gating, Android jobs included:
-[toolchain.md « CI gating »](toolchain.md#ci-gating). No CI job runs the code on arm64 since 0.19.12: by hand, before a
-change to code only arm64 has, build `tools/docker/linux-arm64.Dockerfile`, which cross-compiles everything and runs the
-tests under qemu-user ([baseline-arm64.md](baseline-arm64.md)).
+[toolchain.md « CI gating »](toolchain.md#ci-gating). On `main`, `arm64-checks` runs the 12 test
+projects whose code differs on arm64 under qemu-user; it gates nothing and is red on a failure. The whole suite on arm64
+is by hand since 0.19.12: build `tools/docker/linux-arm64.Dockerfile` before a change to code only arm64 has
+([baseline-arm64.md](baseline-arm64.md)).
 
 Locally:
 

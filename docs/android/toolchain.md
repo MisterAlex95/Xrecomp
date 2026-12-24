@@ -305,7 +305,7 @@ is chosen to keep that host up (on 2026-11-09, heavy jobs in parallel took Gitea
 |---|---|---|
 | Every PR from a branch of this repository | `tests`, then `android-toolkit` | a test fails; the toolkit does not build with the NDK |
 | A PR from a fork | nothing (XBA-100: someone else's code never drives the host's Docker); a maintainer pushes the branch here to test it | |
-| Push to `main`, or by hand | `tests`, then `android-image` (publishes `shell-latest`), then `android-toolchain` (builds only on a key miss), then `android-apk` (publishes `xrecomp-latest`); then `homebrew` (XBA-269: the APK chain takes the heavy-job lock first) | a test fails; the image, the toolkit or the shell APK does not build; the toolchain does not build or check; the XRecomp APK does not build or lacks a toolchain file or a licence |
+| Push to `main`, or by hand | `tests`, then `android-image` (publishes `shell-latest`), then `android-toolchain` (builds only on a key miss), then `android-apk` (publishes `xrecomp-latest`); then `homebrew` and `arm64-checks` (XBA-269: the APK chain takes the heavy-job lock first; neither gates it) | a test fails; the image, the toolkit or the shell APK does not build; the toolchain does not build or check; the XRecomp APK does not build or lacks a toolchain file or a licence; an arm64 check fails or is skipped |
 | Monday 02:30 (server time), or by hand with `device_tests` | `tests`, then `device-tests` | a test project that should build for Android does not |
 
 - **`android-toolkit`** builds the `toolkit` target of `android.Dockerfile` (compile only, `JOBS=4`) when the PR

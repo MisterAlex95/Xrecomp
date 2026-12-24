@@ -1,9 +1,9 @@
 # The Android app's CI: the shared code's tests, then the APK. Nothing else is built or published since 2026-12-24
-# (Android only): no macOS, Linux or Windows download, no arm64 Linux run, nothing on the maintainer's Mac.
+# (Android only): no macOS, Linux or Windows download, nothing on the maintainer's Mac.
 # The tests run on the Linux host (tools/docker/linux.Dockerfile): the toolkit builds, every C test project under tests/
 # and consoles/*/tests/ passes or skips (exit 77), and the Python suite passes (pytest tools/ consoles/). Most of that
-# code is what the APK holds, or what its Prepare runs on the device. By hand, for what only an arm64 CPU shows:
-# tools/docker/linux-arm64.Dockerfile (docs/android/baseline-arm64.md).
+# code is what the APK holds, or what its Prepare runs on the device. The arm64-checks job
+# runs what only an arm64 CPU shows, under qemu; the whole suite on arm64 is by hand (docs/android/baseline-arm64.md).
 # Runs on the Coolify host's Docker (job container with the Docker CLI only), like Table Factory's CI; the host's
 # layer cache keeps the apt / pip layers between runs. The last step prints the C test report.
 #
@@ -15,6 +15,7 @@
 #                  lock frees itself when the cancelled holder's container is gone).
 #   both           homebrew after tests (on main after the APK chain) (XBA-149: the GBA / PS1 / N64 test corpus, then
 #                  the GBA programs as recompiled packs with screenshots, XBA-180; on PRs only when it is touched)
+#   push to main   arm64-checks after tests and the APK chain: gates nothing, red when a check fails
 #   weekly         tests, then device-tests (the device test bundle; fails when a project stops building)
 # Heavy jobs (everything but tests) take tools/ci/heavy_lock.sh: one at a time on the shared host, queued, never
 # cancelled. Gitea's `concurrency:` keeps one pending job per group and cancels the others, hence the lock.
@@ -363,6 +364,36 @@ jobs:
         run: |
           rm -rf out
           sh tools/ci/heavy_lock.sh release || true
+
+  # The 12 test projects whose code differs on arm64, the APK's CPU, cross-built and run under qemu-user (target
+  # android-checks). After the APK and not a gate for it: nothing needs this job, but a failure shows red on main.
+  arm64-checks:
+    needs: [tests, android-apk]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    runs-on: ubuntu-latest
+    container:
+      image: docker:29.8.1-cli
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          apk add --no-cache git >/dev/null
+          git init -q .
+          git fetch -q --depth 1 "$(printf '%s' "$GITHUB_SERVER_URL" | sed "s#://#://ci:$TOKEN@#")/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      # One heavy job at a time on the shared host (XBA-53): waits here, never cancelled.
+      - name: Wait for the heavy-job lock
+        run: sh tools/ci/heavy_lock.sh acquire
+
+      # No image is kept: the report is in the build log.
+      - name: Cross-build and test under qemu (Docker)
+        run: docker build -f tools/docker/linux-arm64.Dockerfile --target android-checks --progress=plain --output type=cacheonly .
+
+      - name: Clean up
+        if: always()
+        run: sh tools/ci/heavy_lock.sh release || true
 
   # The Android toolchain image (docs/android/toolchain.md) builds, and its NDK builds SDL2 for arm64-v8a / API 30.
   android-image:

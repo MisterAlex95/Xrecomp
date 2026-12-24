@@ -12,6 +12,27 @@ RUN dpkg --add-architecture arm64 && apt-get update && apt-get install -y --no-i
         libavcodec-dev:arm64 libavformat-dev:arm64 libavutil-dev:arm64 libswscale-dev:arm64 \
     && rm -rf /var/lib/apt/lists/*
 
+# The CI's arm64 job (main only): what the Android app runs that only an arm64 CPU shows, 12 projects of the 'test' target
+# below in a few minutes. A failed or a skipped test fails the build.
+#   docker build -f tools/docker/linux-arm64.Dockerfile --target android-checks .
+# In order: trapped MMIO (decoder, USB, network, audio), faults and SEH with the arm64 registers, NEON, LZ4 and SHA-256
+# of the packs, one guest core and its memory ordering, stacks and save states, the guest memory layout.
+FROM deps AS android-checks
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+WORKDIR /src
+COPY . .
+ARG JOBS=4
+ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} RECOMP_GUEST_WINDOW=1 \
+    XBR_CMAKE_ARGS="-DCMAKE_TOOLCHAIN_FILE=/src/cmake/toolchains/linux-aarch64-cross.cmake" \
+    XBR_PROJECTS="mmio_decode_a64 usb_ohci_posix nic_posix ac97_trap_posix seh_fault_regs seh_dispatch xmm_helpers \
+recomp_pack kernel_guest_cpu park_resume memory_layout_posix kernel_memory_bridge_posix" \
+    CCACHE_DIR=/ccache CCACHE_MAXSIZE=2G CCACHE_BASEDIR=/ CCACHE_NOHASHDIR=1
+RUN --mount=type=cache,id=xba-ccache-arm64,target=/ccache mkdir -p /work /reports \
+    && trap 'rm -rf /work; find /tmp -mindepth 1 -delete' EXIT && export TMPDIR=/work TMP=/work TEMP=/work \
+    && { rc=0; tools/run_c_tests.sh /work/build/c-tests /reports/c-tests.md || rc=$?; cat /reports/c-tests.md; \
+         [ "$rc" -eq 0 ] || for p in $XBR_PROJECTS; do echo "=== $p (log tail)"; tail -n 40 "/work/build/c-tests/$p.log"; done; \
+         exit "$rc"; }
+
 FROM deps AS test
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The expected-failures checker (tools/ci/check_expected.py) and capstone for the lifter test below. Its own layer, so
