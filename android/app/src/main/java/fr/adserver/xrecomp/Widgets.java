@@ -2181,7 +2181,7 @@ final class Widgets {
             setOnClickListener(v -> onClose.run());
             panel = new android.widget.LinearLayout(c);
             panel.setOrientation(android.widget.LinearLayout.VERTICAL);
-            panel.setBackground(new Panel(0));
+            panel.setBackgroundColor(GamePalette.over(Theme.PANEL, (Theme.PANEL >>> 24) / 255.0, Theme.BG_BOTTOM));   // nothing shows through
             panel.setClickable(true);   // a tap on the sheet is not one on the scrim
             panel.setPadding(Theme.S5, Theme.MARGIN_TOP, Theme.S5, Theme.MARGIN_BOTTOM);
             android.widget.TextView t = Theme.oneLine(Theme.text(c, Theme.T_TITLE, Theme.MEDIUM, Theme.TEXT, title));

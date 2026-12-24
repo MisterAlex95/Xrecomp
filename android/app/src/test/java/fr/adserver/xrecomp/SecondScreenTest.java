@@ -248,6 +248,56 @@ public class SecondScreenTest {
         assertFalse(GameStore.autoStart(app));
     }
 
+    /** Settings › Bottom screen panels: on, off, three at most, their order, with the pad. */
+    @Test
+    public void thePanelsAreChosenInSettings() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1920dp-h1080dp-land-mdpi");
+            PanelChoice.save(app, PanelChoice.all.subList(0, 3));
+            bottom();
+            LauncherActivity a = launch();
+            go(a, LauncherActivity.Screen.SETTINGS);
+            Widgets.MenuRow row = null;
+            for (View v : views(a.getWindow().getDecorView()))
+                if (v instanceof Widgets.MenuRow && a.getString(R.string.GALLERY_ROW).equals(((Widgets.MenuRow)v).title))
+                    row = (Widgets.MenuRow)v;
+            assertNotNull(row);
+            row.requestFocus();
+            idle(300);
+            TestSupport.screenshot(a.getWindow().getDecorView(), "gallery-settings-" + lang);
+            key(a, KeyEvent.KEYCODE_BUTTON_A);
+            assertNotNull(a.sheetForTest());
+            assertEquals(PanelChoice.all.size(), a.sheetForTest().rows.getChildCount());
+            key(a, KeyEvent.KEYCODE_DPAD_RIGHT);
+            assertEquals("the first one is second now", PanelChoice.all.get(0), PanelChoice.chosen(app).get(1));
+            a.sheetForTest().rows.getChildAt(3).requestFocus();
+            key(a, KeyEvent.KEYCODE_BUTTON_A);
+            assertFalse("a fourth one: said, not done", PanelChoice.chosen(app).contains(PanelChoice.all.get(3)));
+            assertNotNull("the sheet stays", a.sheetForTest());
+            a.sheetForTest().rows.getChildAt(2).requestFocus();
+            key(a, KeyEvent.KEYCODE_BUTTON_A);
+            assertEquals(2, PanelChoice.chosen(app).size());
+            a.sheetForTest().rows.getChildAt(3).requestFocus();
+            key(a, KeyEvent.KEYCODE_BUTTON_A);
+            assertEquals(PanelChoice.all.get(3), PanelChoice.chosen(app).get(2));
+            TestSupport.screenshot(a.getWindow().getDecorView(), "gallery-sheet-" + lang);
+            key(a, KeyEvent.KEYCODE_BUTTON_B);
+            assertNull(a.sheetForTest());
+            assertTrue(row.value.endsWith(a.getString(PanelChoice.all.get(3).label)));
+            a.finish();
+            ShadowDisplayManager.removeDisplay(display);
+        }
+    }
+
+    private static List<View> views(View v) {
+        List<View> l = new ArrayList<>();
+        l.add(v);
+        if (v instanceof android.view.ViewGroup)
+            for (int i = 0; i < ((android.view.ViewGroup)v).getChildCount(); i++)
+                l.addAll(views(((android.view.ViewGroup)v).getChildAt(i)));
+        return l;
+    }
+
     /** A Prepare: its step and time below, « Keep browsing » leaves it running, and its line follows everywhere. */
     @Test
     public void preparingThenBrowsing() throws Exception {
@@ -335,7 +385,7 @@ public class SecondScreenTest {
 
     // ---- In a game -------------------------------------------------------------------------------------------------
 
-    private static final class FakeGame implements GamePanel.Game {
+    static final class FakeGame implements GamePanel.Game {
         final List<String> calls = new ArrayList<>();
         final long[] times = { 0, 1, 0, 0, 0 };
         boolean states = true, fasts = true, fast, open;
@@ -396,6 +446,44 @@ public class SecondScreenTest {
             return open;
         }
 
+        Console console = Console.GBA;
+        String filter = "none";
+        int frames;
+
+        @Override
+        public String[] filters() {
+            return FilterPictures.of(console);
+        }
+
+        @Override
+        public String filter() {
+            return filter;
+        }
+
+        @Override
+        public void filter(String name) {
+            filter = name;
+        }
+
+        @Override
+        public <T> void frame(java.util.function.Function<Bitmap, T> work, java.util.function.Consumer<T> done) {
+            frames++;
+            T made = work.apply(GamePageTest.scene(640, 480, 250));
+            new android.os.Handler(Looper.getMainLooper()).post(() -> done.accept(made));
+        }
+
+        final PadWatch pad = new PadWatch();
+
+        @Override
+        public PadWatch pad() {
+            return pad;
+        }
+
+        @Override
+        public void pause() {
+            open = !open;
+        }
+
         @Override
         public Bitmap picture() {
             return GamePageTest.scene(640, 480, 210);
@@ -414,6 +502,20 @@ public class SecondScreenTest {
         @Override
         public long playedMs() {
             return 48 * 60_000;
+        }
+
+        Bitmap frame = GamePageTest.scene(1920, 1080, 250);
+        int copies;
+
+        @Override
+        public void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done) {
+            copies++;
+            int w = frame.getWidth(), h = frame.getHeight();
+            new android.graphics.Canvas(into).drawBitmap(frame,
+                    new android.graphics.Rect((int)(part.left * w), (int)(part.top * h), (int)(part.right * w), (int)(part.bottom * h)),
+                    new android.graphics.Rect(0, 0, into.getWidth(), into.getHeight()),
+                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+            new android.os.Handler(Looper.getMainLooper()).post(() -> done.accept(true));
         }
     }
 

@@ -40,6 +40,9 @@ import java.util.concurrent.TimeUnit;
 public class ShellActivity extends SDLActivity {
     private CompanionScreen companion;
     private CompanionPanel panel;
+    /** The new interface's pages of the bottom screen, panel being the first one (docs « The gallery »). */
+    private Gallery gallery;
+    private final PadWatch padWatch = new PadWatch();
     private GameMenu menu;
     /** The overlay pad both the companion panel and the on-screen pad drive (XBA-42). */
     private final OverlayMixer mixer = new OverlayMixer(new NativeOverlay(this));
@@ -143,9 +146,11 @@ public class ShellActivity extends SDLActivity {
         touch.attach();   // under the menu
         menu.attach();
         companion = new CompanionScreen(this, "shell", ctx -> {
-            panel = GameStore.newUi(this) ? new GamePanel(ctx, new NativeSink(), ShellActivity::stats, new PanelGame())
-                                          : new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
-            return panel;
+            if (!GameStore.newUi(this))
+                return panel = new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
+            gallery = new Gallery(ctx, new NativeSink(), ShellActivity::stats, new PanelGame());
+            panel = gallery.tools;
+            return gallery;
         }, new KeyForwarder());
     }
 
@@ -521,8 +526,10 @@ public class ShellActivity extends SDLActivity {
             companion.stop();   // the panel's onDetachedFromWindow releases its buttons
         if (touch != null)
             touch.stop();       // hidden, fingers released
+        padWatch.clear();       // the releases go elsewhere
         overlayOff();           // and again here, whatever happened to the panel
         panel = null;
+        gallery = null;
         super.onStop();
         if (menu != null)
             menu.onStop();      // after SDL's pause: a Back to launcher hands the hold to the background
@@ -586,6 +593,7 @@ public class ShellActivity extends SDLActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (touch != null && touch.editor != null)   // the touch layout editor (XBA-207) takes every key
             return touch.editor.key(e) || super.dispatchKeyEvent(e);
+        padWatch.key(e);
         if (touch != null)
             touch.onKey(e);   // a controller used hides the Auto on-screen pad
         if (menu != null && menu.dispatchKey(e))
@@ -595,6 +603,7 @@ public class ShellActivity extends SDLActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        padWatch.motion(e);
         if (touch != null)
             touch.onMotion(e);
         if (menu != null && menu.dispatchMotion(e))
@@ -666,7 +675,10 @@ public class ShellActivity extends SDLActivity {
                 touch.view.releaseAll();   // the on-screen pad: nothing held, still shown
             if (panel == null)
                 return;   // no panel: its part of the overlay is off already (onStop, onDetachedFromWindow)
-            panel.releaseAll();
+            if (gallery != null)
+                gallery.releaseAll();
+            else
+                panel.releaseAll();
             mixer.panel(0, 0);   // still on (a stand-in pad), nothing held
         }
 
@@ -1172,6 +1184,51 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public String[] filters() {
+            return FilterPictures.of(menu.titleId() == null ? Console.XBOX : Console.ofKey(menu.titleId()));
+        }
+
+        @Override
+        public String filter() {
+            String f = menu.panelFilter();   // one it cannot be drawn with (set for all consoles) is none
+            return java.util.Arrays.asList(filters()).contains(f) ? f : FilterPictures.NONE;
+        }
+
+        @Override
+        public void filter(String name) {
+            menu.panelFilter(name);
+        }
+
+        @Override
+        public <T> void frame(java.util.function.Function<android.graphics.Bitmap, T> work, java.util.function.Consumer<T> done) {
+            Thread t = new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                File bmp = new File(getCacheDir(), "panel-frame.bmp");
+                android.graphics.Bitmap b = null;
+                try {
+                    if (CompanionNative.nativeScreenshot(bmp.getPath()))
+                        b = android.graphics.BitmapFactory.decodeFile(bmp.getPath());
+                } catch (UnsatisfiedLinkError e) {
+                    Log.w(LauncherActivity.TAG, "shell: panel: no native frame", e);
+                }
+                bmp.delete();
+                T made = b == null ? null : work.apply(b);
+                fpsLog.post(() -> done.accept(made));
+            }, "panel-frame");
+            t.start();
+        }
+
+        @Override
+        public PadWatch pad() {
+            return padWatch;
+        }
+
+        @Override
+        public void pause() {
+            menu.toggle("panel");
+        }
+
+        @Override
         public android.graphics.Bitmap picture() {
             long last = 0;
             int at = 0;
@@ -1201,6 +1258,23 @@ public class ShellActivity extends SDLActivity {
         @Override
         public long playedMs() {
             return menu.sessionMs();
+        }
+
+        @Override
+        public void copy(android.graphics.RectF part, android.graphics.Bitmap into, java.util.function.Consumer<Boolean> done) {
+            android.view.SurfaceView s = mSurface;
+            android.graphics.Rect f = s == null ? new android.graphics.Rect() : s.getHolder().getSurfaceFrame();
+            android.graphics.Rect r = new android.graphics.Rect(Math.round(part.left * f.width()), Math.round(part.top * f.height()),
+                                                                Math.round(part.right * f.width()), Math.round(part.bottom * f.height()));
+            if (r.isEmpty() || !s.getHolder().getSurface().isValid()) {
+                fpsLog.post(() -> done.accept(false));
+                return;
+            }
+            try {
+                android.view.PixelCopy.request(s, r, into, ok -> done.accept(ok == android.view.PixelCopy.SUCCESS), fpsLog);
+            } catch (IllegalArgumentException e) {   // the surface went away in between
+                fpsLog.post(() -> done.accept(false));
+            }
         }
     }
 
@@ -1299,7 +1373,7 @@ public class ShellActivity extends SDLActivity {
             runOnUiThread(() -> {
                 String msg = getString(saved ? R.string.PANEL_SHOT_SAVED : R.string.PANEL_SHOT_NONE, name);
                 if (panel != null)
-                    panel.flash(msg);
+                    flashPanel(msg);
                 if (menu != null)
                     menu.flash(msg, saved);
             });
@@ -1329,9 +1403,16 @@ public class ShellActivity extends SDLActivity {
         }, "share-log").start();
     }
 
+    private void flashPanel(String msg) {
+        if (gallery != null)
+            gallery.flash(msg);
+        else
+            panel.flash(msg);
+    }
+
     private void flashBoth(String msg) {
         if (panel != null)
-            panel.flash(msg);
+            flashPanel(msg);
         if (menu != null)
             menu.flash(msg, false);
     }

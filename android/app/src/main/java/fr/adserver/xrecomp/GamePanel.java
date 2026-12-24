@@ -42,6 +42,26 @@ final class GamePanel extends CompanionPanel {
 
         boolean menuOpen();
 
+        /** The picture filters this game can be drawn with. */
+        String[] filters();
+
+        /** The one on now (of filters()), and another one for this game, at once. */
+        String filter();
+
+        void filter(String name);
+
+        /**
+         * The game's last whole frame, before any filter: work runs on a worker with it, done on the UI thread with what
+         * it made, null when there is no frame.
+         */
+        <T> void frame(java.util.function.Function<Bitmap, T> work, java.util.function.Consumer<T> done);
+
+        /** What is pressed on the pad now. */
+        PadWatch pad();
+
+        /** Pauses the game, or goes on: the menu opens or closes above. */
+        void pause();
+
         /** The game's last picture (a saved game's, else its cover), null: its poster. */
         Bitmap picture();
 
@@ -51,6 +71,13 @@ final class GamePanel extends CompanionPanel {
 
         /** How long it has been played since it started. */
         long playedMs();
+
+        /**
+         * Copies a part of the game's picture (fractions of its surface) into a small bitmap, scaled on the graphics
+         * chip; done is called on the UI thread, false when there was nothing to copy. Asked by the gallery's panels
+         * only, one copy at a time each.
+         */
+        void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done);
     }
 
     enum Page { TOOLS, SAVE, LOAD, SOUND }
@@ -101,9 +128,9 @@ final class GamePanel extends CompanionPanel {
     }
 
     /** « 48 min », « 1 h 05 ». */
-    private String minutes(long ms) {
+    static String minutes(Context c, long ms) {
         long m = Math.max(0, ms) / 60_000;
-        return m < 60 ? getContext().getString(R.string.PANEL_MINUTES, m) : fmt("%d h %02d", m / 60, m % 60);
+        return m < 60 ? c.getString(R.string.PANEL_MINUTES, m) : fmt("%d h %02d", m / 60, m % 60);
     }
 
     private String s(int id) {
@@ -212,7 +239,7 @@ final class GamePanel extends CompanionPanel {
         }
         b = button(SOUND);
         String vol = v + " %";
-        String min = minutes(game.playedMs());
+        String min = minutes(getContext(), game.playedMs());
         if (!min.equals(played)) {
             played = min;
             changed = true;
