@@ -652,7 +652,7 @@ public class LauncherActivity extends Activity {
 
     /** A change of the N64 Vulkan driver or internal resolution (of tid, or Settings' when null): a warm-up soon. */
     private void warmupSoon(String tid) {
-        if (XboxOnly.on)
+        if (XboxOnly.on || (tid != null && Console.ofKey(tid) != Console.N64))
             return;
         warmupTid = tid;
         warmupArmed = true;
@@ -3053,8 +3053,9 @@ public class LauncherActivity extends Activity {
         // XBA-181: what every console reads under « All consoles », the Xbox's own under « Xbox only ».
         List<RecompConfig.Option> tab = RecompConfig.tabOptions(shown, section);
         boolean grouped = RecompConfig.grouped(tab, section);
-        // The Vulkan driver row ends « All consoles » (any console's renderer may use it; for now the N64's).
-        boolean vkPending = settingsTab == TAB_GRAPHICS && !XboxOnly.on;
+        // The Vulkan driver row ends « All consoles » (the N64's and the Xbox's renderers
+        // use it); with the Xbox alone, it is under the renderer it belongs to.
+        boolean vkPending = settingsTab == TAB_GRAPHICS;
         for (int oi = 0; oi < tab.size(); oi++) {
             RecompConfig.Option o = tab.get(oi);
             if (vkPending && grouped && oi > 0 && tab.get(oi - 1).shared && !o.shared) {
@@ -3083,6 +3084,10 @@ public class LauncherActivity extends Activity {
             }
             if (o.needsLsfg)
                 lsfgDllRow(list);
+            if (vkPending && XboxOnly.on && o.title == R.string.OPT_GPU) {
+                vkDriverRow(list);
+                vkPending = false;
+            }
         }
         refreshRendererDims();
         if (vkPending)
@@ -3516,7 +3521,8 @@ public class LauncherActivity extends Activity {
         VkDrivers drivers = VkDrivers.of(this);
         VkDrivers.Driver d = drivers.active();
         boolean inherits = vkdInherits();
-        String detail = getString(inherits ? R.string.OPT_VK_DRIVER_DETAIL_GAME_APP : R.string.OPT_VK_DRIVER_DETAIL);
+        String detail = getString(inherits ? R.string.OPT_VK_DRIVER_DETAIL_GAME_APP
+                                           : XboxOnly.text(R.string.OPT_VK_DRIVER_DETAIL));
         MenuRow r = listRow(list, getString(R.string.OPT_VK_DRIVER), detail,
                             inherits ? () -> setNote(getString(R.string.VKD_GAME_APP_NOTE), NOTE_INFO)
                                      : () -> go(Screen.DRIVERS));
@@ -9013,8 +9019,10 @@ public class LauncherActivity extends Activity {
                 MenuRow r = gameOptionRow(list, key, o);
                 if (first == null)
                     first = r;
+                if (con == Console.XBOX && o.title == R.string.OPT_GPU && !vkdInherits())
+                    romVkDriverRow(list, key);   // its Vulkan renderer's, under the choice of the renderer
             }
-            if (tabId == TAB_GRAPHICS && con == Console.N64 && !vkdInherits())   // only the N64 Vulkan renderer
+            if (tabId == TAB_GRAPHICS && con == Console.N64 && !vkdInherits())
                 romVkDriverRow(list, key);
         } else {
             gameControlsRow(list, key, con);
@@ -9216,7 +9224,7 @@ public class LauncherActivity extends Activity {
     /** Y, or « Reset to Settings »: the game's file goes (its N64 Vulkan driver choice too); the screen again. */
     private void resetGameSettings(String key, Console con) {
         boolean ok = GameSettings.reset(getFilesDir(), key);
-        if (con == Console.N64)
+        if (VkDrivers.usedBy(con))
             VkDrivers.of(this).setGameChoice(key, null);
         Log.i(TAG, "launcher: " + key + " game settings reset to Settings" + (ok ? "" : " (failed)"));
         show(screen, 0);   // the theme may change back too (syncTheme)

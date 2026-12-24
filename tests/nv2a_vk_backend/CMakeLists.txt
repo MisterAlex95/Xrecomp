@@ -67,6 +67,24 @@ vk_test(nv2a-vk-visible TEST_SCENE=22)
 # OpenGL takes over: no Vulkan driver at the start, and a device lost between two frames.
 vk_test(nv2a-vk-none TEST_CASE=none VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json)
 vk_test(nv2a-vk-lost TEST_CASE=lost)
+# A driver the player chose (host_vk_open): one that works, one that does not and one that cannot be opened, the last two
+# ending on the system's; the same pixels, and what the app reads afterwards (<id>.status).
+if(NOT APPLE AND NOT ANDROID)
+    add_library(player_driver MODULE player_driver.c)
+    set_target_properties(player_driver PROPERTIES PREFIX "" OUTPUT_NAME libxba_vkdriver SUFFIX ".so"
+                          LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/player_driver)
+    target_link_libraries(player_driver PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(nv2a-vk-backend-test player_driver)
+    function(driver_test name id status)
+        set(dir ${CMAKE_CURRENT_BINARY_DIR}/vk_drivers/${id})
+        file(WRITE ${dir}/vulkan.test.so "")
+        vk_test(${name} TEST_SCENE=0-3 RECOMP_VK_DRIVER_DIR=${dir} TEST_DRIVER=${id} TEST_DRIVER_STATUS=${status}
+                LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/player_driver ${ARGN})
+    endfunction()
+    driver_test(nv2a-vk-driver works ok RECOMP_VK_DRIVER_LIB=vulkan.test.so)
+    driver_test(nv2a-vk-driver-useless useless unsupported RECOMP_VK_DRIVER_LIB=vulkan.test.so)
+    driver_test(nv2a-vk-driver-missing missing open_failed RECOMP_VK_DRIVER_LIB=vulkan.gone.so)
+endif()
 # Shaders and pipelines kept on disk and made by the worker.
 vk_test(nv2a-vk-kept TEST_CASE=kept)
 # Compare's change of renderer between two frames.

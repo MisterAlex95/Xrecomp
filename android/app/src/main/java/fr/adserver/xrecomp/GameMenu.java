@@ -1128,16 +1128,8 @@ final class GameMenu {
                     r.setChoices(consoleLabels(ConsoleVideo.Setting.UPSCALE));
                     r.cycler = dir -> stepConsoleVideo(ConsoleVideo.Setting.UPSCALE, dir);
                 }
-                if (vkDriverShown()) {   // the N64 Vulkan renderer's driver, this game's own (VkDrivers)
-                    r = row(Item.VK_DRIVER, s(R.string.MENU_VK_DRIVER));
-                    VkDrivers drivers = VkDrivers.of(activity);
-                    List<String> choices = VkDriverStore.gameChoices(drivers.list());
-                    String[] labels = new String[choices.size()];
-                    for (int i = 0; i < labels.length; i++)
-                        labels[i] = VkDriverStore.gameChoiceLabel(activity, drivers, choices.get(i));
-                    r.setChoices(labels);
-                    r.cycler = this::stepVkDriver;
-                }
+                if (vkDriverShown())
+                    vkDriverRow();
             } else if (titleId() != null) {   // the Xbox's own settings: none of them means anything to a console
                 r = row(Item.LANGUAGE, s(R.string.MENU_LANGUAGE));
                 String[] labels = new String[GameLanguage.MENU_ORDER.length + 1];
@@ -1158,6 +1150,8 @@ final class GameMenu {
                 r = row(Item.UPSCALE, s(R.string.MENU_UPSCALE));
                 r.setChoices(consoleLabels(ConsoleVideo.Setting.UPSCALE));
                 r.cycler = dir -> stepConsoleVideo(ConsoleVideo.Setting.UPSCALE, dir);
+                if (vkDriverShown())
+                    vkDriverRow();
             }
             if (titleId() != null) {
                 // XBA-206: the picture shader (XBA-195 / XBA-203: every console's window and the Xbox presenter), this
@@ -2642,12 +2636,24 @@ final class GameMenu {
         afterChange();
     }
 
-    /** An N64 game in XRecomp (a game's own app follows XRecomp's choice, VkDriverShare: no row there). */
+    /** An N64 or Xbox game in XRecomp (a game's own app follows XRecomp's choice, VkDriverShare: no row there). */
     private boolean vkDriverShown() {
-        return titleId() != null && Console.ofKey(titleId()) == Console.N64 && TitleApp.ownTitleId(activity) == null;
+        return titleId() != null && VkDrivers.usedBy(Console.ofKey(titleId())) && TitleApp.ownTitleId(activity) == null;
     }
 
-    /** This N64 game's Vulkan driver (VkDrivers.setGameChoice): remembered per game, after « Restart to apply ». */
+    /** « Vulkan driver »: the driver of this game's Vulkan renderer, its own or as in Settings. */
+    private void vkDriverRow() {
+        Widgets.MenuRow r = row(Item.VK_DRIVER, s(R.string.MENU_VK_DRIVER));
+        VkDrivers drivers = VkDrivers.of(activity);
+        List<String> choices = VkDriverStore.gameChoices(drivers.list());
+        String[] labels = new String[choices.size()];
+        for (int i = 0; i < labels.length; i++)
+            labels[i] = VkDriverStore.gameChoiceLabel(activity, drivers, choices.get(i));
+        r.setChoices(labels);
+        r.cycler = this::stepVkDriver;
+    }
+
+    /** This game's Vulkan driver (VkDrivers.setGameChoice): remembered per game, after « Restart to apply ». */
     private void stepVkDriver(int dir) {
         String v = VkDriverStore.stepGameChoice(VkDrivers.of(activity), titleId(), dir);
         crumbs.named("renderer", "vk_driver", v == null ? null : "other");   // never the driver's name

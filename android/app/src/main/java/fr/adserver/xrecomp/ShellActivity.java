@@ -286,22 +286,26 @@ public class ShellActivity extends SDLActivity {
     }
 
     /**
-     * The custom Vulkan driver for the N64 Vulkan RDP ({@link VkDrivers}): for an N64 game whose driver (its own choice
+     * The custom Vulkan driver for the Vulkan renderers of the N64 (its RDP) and the Xbox ({@link VkDrivers}): for a
+     * game of either whose driver (its own choice
      * in its Options, else Settings' choice, else the system driver: VkDrivers.resolve) is a still installed one,
      * RECOMP_VK_DRIVER_DIR / _LIB / _ID and RECOMP_VK_HOOK_DIR; otherwise all four unset, also
      * clearing what a previous game of this process had. RECOMP_VK_DRIVER=system in recomp.cfg still wins natively.
+     * An Xbox game gets them whatever its renderer, which reads them only when it is Vulkan (« Compare » changes the
+     * renderer without a new start of the app); its shader cache is its own (RECOMP_GPU_SHADER_CACHE).
      * For every N64 game RECOMP_VK_CACHE_DIR too (VkDrivers.cacheEnv, under getCacheDir()): the compiled shaders of
      * the last start, so the next one does not compile them again.
      * A game's own app uses its own files/vk_drivers (the driver it took from XRecomp).
      */
     private void applyVkDriver(boolean romLaunch) {
-        String tid = romLaunch ? GameStore.launchedTitleId(this) : null;
-        boolean n64 = tid != null && Console.ofKey(tid) == Console.N64;
-        if (n64 && gameApp())   // XRecomp's choice as it is now (VkDriverShare); unchanged: nothing written
+        String tid = romLaunch ? GameStore.launchedTitleId(this) : GameLanguage.runningTitleId(this);
+        boolean n64 = romLaunch && tid != null && Console.ofKey(tid) == Console.N64;
+        boolean uses = tid != null && VkDrivers.usedBy(Console.ofKey(tid));
+        if (uses && gameApp())   // XRecomp's choice as it is now (VkDriverShare); unchanged: nothing written
             VkDriverShare.sync(this);
         VkDrivers drivers = VkDrivers.of(this);
-        VkDrivers.Driver d = n64 ? drivers.resolve(tid) : null;
-        String own = n64 ? drivers.gameChoice(tid) : null;
+        VkDrivers.Driver d = uses ? drivers.resolve(tid) : null;
+        String own = uses ? drivers.gameChoice(tid) : null;
         List<String[]> env = new ArrayList<>(VkDrivers.runEnv(d, getApplicationInfo().nativeLibraryDir));
         env.add(VkDrivers.cacheEnv(d, n64 ? getCacheDir() : null));
         for (String[] kv : env) {
@@ -314,7 +318,7 @@ public class ShellActivity extends SDLActivity {
                 Log.w(LauncherActivity.TAG, "shell: cannot set " + kv[0], e);
             }
         }
-        if (n64)
+        if (uses)
             Log.i(LauncherActivity.TAG, "shell: vulkan driver " + (d == null ? "system"
                                         : d.name + " (" + d.id + ")"
                                           + (drivers.failedLastStart(d.id) ? ", failed at the last start" : ""))

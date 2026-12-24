@@ -24,4 +24,6 @@
     <string name="OPT_RUMBLE_DETAIL_XBOX_ONLY">On: the controller vibrates when the game asks for it. Off: never. Applies the next time a game starts. (RECOMP_RUMBLE)</string>
     <string name="CTL_TOUCH_EDIT_DETAIL_XBOX_ONLY">Move, resize or hide the on-screen pad\'s controls; A opens the editor. Your layout keeps its place at any screen resolution; until you save one, the usual layout stays.</string>
     <string name="CTL_TOUCH_RESET_DETAIL_XBOX_ONLY">Removes every saved on-screen pad layout, for every game: the usual layout comes back.</string>
+    <string name="OPT_VK_DRIVER_DETAIL_XBOX_ONLY">The driver games use when Renderer, just above, is Vulkan (it does nothing with the others): the device\'s own, or a Mesa Turnip driver you download or import. Another driver can be faster, slower, or show faults. A game can have its own in its Options. If the chosen driver does not work, the game falls back to the device\'s driver, then to OpenGL ES.</string>
+    <string name="VKD_LAST_UNSUPPORTED_XBOX_ONLY">Not compatible with the Vulkan renderer: at its last start this driver loaded, but games cannot be drawn with it. The system driver was used.</string>
 </resources>

@@ -1741,6 +1741,28 @@ static int kept(void)
     return s_fail;
 }
 
+/* What host_vk_open left for the app about the driver the player chose, in dir: <dir>.status, and no mark of a start
+ * that did not end. */
+static void driver_status(const char *dir, const char *want)
+{
+    char path[1024], got[32] = "";
+    FILE *f;
+
+    snprintf(path, sizeof path, "%s.status", dir);
+    f = fopen(path, "r");
+    if (f && fgets(got, sizeof got, f))
+        got[strcspn(got, "\n")] = 0;
+    if (f)
+        fclose(f);
+    printf("the player's driver: %s\n", got);
+    CHECK(strcmp(got, want) == 0);
+    snprintf(path, sizeof path, "%s/../trying", dir);
+    CHECK((f = fopen(path, "r")) == NULL);
+    remove(path);
+    snprintf(path, sizeof path, "%s.status", dir);
+    remove(path);
+}
+
 int main(void)
 {
     const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES"), *only = getenv("TEST_SCENE");
@@ -1801,6 +1823,8 @@ int main(void)
         first[SCENES] = s_npic[s_side];
     }
     CHECK(s_npic[0] == s_npic[1]);
+    if (getenv("TEST_DRIVER_STATUS"))
+        driver_status(getenv("RECOMP_VK_DRIVER_DIR"), getenv("TEST_DRIVER_STATUS"));
 #ifdef IMAGES
     if (s_win) {
         printf("%u frames went to the window as images\n", s_images);

@@ -40,7 +40,7 @@ with the plain shell, use `fr.adserver.xrecomp.dev` in their `adb` paths and `ru
 
 The launcher shows the original Xbox only for now (Alex, 2026-12-24). `XboxOnly.DEFAULT = false` brings every console back.
 - Hidden: the other consoles' games (library, network sources, first start), their saved files in Storage, the settings
-  and touch layouts only they read, the Vulkan driver row (the N64's), the N64 shader warm-up. Texts that name them have an
+  and touch layouts only they read, the N64 shader warm-up. Texts that name them have an
   Xbox wording (`strings_xbox_only.xml`, `XboxOnly.text`).
 - Kept: their runtimes in the APK, their games in the index, their saves, packs and records; Saves › Export and the cloud
   sync still take them. A console game's own app keeps working.
@@ -1470,20 +1470,21 @@ Device check: [framegen.md](../technical/framegen.md) and the Device checklist o
 
 ### Vulkan drivers
 
-The N64 Vulkan RDP can run on a Mesa Turnip driver instead of the system one (only the N64 Vulkan renderer, for
-now). **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
+The N64 Vulkan RDP and the Xbox's Vulkan renderer (`RECOMP_GPU=vulkan`, through `src/vk/host_vk_dev.c`) can run on a
+Mesa Turnip driver instead of the system one; OpenGL ES always uses the system's. **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
 zip), and it is downloaded into the app's own storage. `VkDriverIndex` makes the list and the download, `VkDrivers`
 keeps the drivers and the choice, `VkDriverStore` joins them (the `VkDriverIndex.Store` adapter, the readable
 texts), `LauncherActivity` draws the screen, `VkDriverShare` / `VkDriverProvider` hand the choice to a game's own
 app.
 
-**Settings › Graphics › Vulkan driver** (the last row of « All consoles »). The value is the default driver, the one
+**Settings › Graphics › Vulkan driver** (the last row of « All consoles »; under Renderer while the
+app shows the Xbox only). The value is the default driver, the one
 every game uses unless it has its own: **System** (the default), or its name and version (« Turnip … (Mesa 26.3.0) »);
-the description says it applies to the N64 Vulkan renderer for now, that a game can override it in its Options, and
-that a driver that does not work falls back to the device's driver, then the software renderer; when the default
+the description says which renderers use it, that a game can override it in its Options, and that a driver that does
+not work falls back to the device's driver, then the other renderer (Xbox: OpenGL ES; N64: software); when the default
 driver's last start went wrong, the description says how (below). A opens the Drivers screen.
 
-**A game's own driver** (per game, N64 games only for now): its Home › Options › **Vulkan driver** and the in-game
+**A game's own driver** (per game, N64 and Xbox games; an Xbox game has the row under Renderer): its Home › Options › **Vulkan driver** and the in-game
 menu › Settings › **Vulkan driver** cycle through « As in Settings (<the default's name>) » (the
 default), **System** (the device's driver whatever Settings says), and each installed driver. Saved at once in
 `files/settings/vk_driver_<KEY>` (the library key upper case, as `n64_pak_<KEY>`: a driver id, `system`, or
@@ -1513,7 +1514,7 @@ made while a game runs applies at its next start (the note says so). When the sc
 older than 24 h (or missing), the list is asked once by itself; nothing else is fetched.
 
 Last start (the native runtime's `vk_drivers/trying`, `vk_drivers/<id>.status` and `vk_drivers/last_start`,
-[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp)). Per driver: the runtime
+[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp-xbox-vulkan-renderer)). Per driver: the runtime
 writes each start's status both to `last_start` (`<id> <status>`, the last start with any driver) and to
 `<id>.status` (that driver's own); the app reads `<id>.status` first, else `last_start` when its line names the driver
 (a file from an older runtime). With per-game choices two games can use two drivers, and `last_start` alone would

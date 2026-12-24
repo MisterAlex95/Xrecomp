@@ -377,18 +377,18 @@ Only in a build configured with `-DXBOXRECOMP_LSFG=ON` (POSIX hosts); see [Frame
 | `RECOMP_LSFG_FP16=auto\|0\|1` | auto | Embedded FP16 SPIR-V when the DLL has it and the device has `shaderFloat16` (translated DXBC is always full precision). | `lsfg_generator.c` |
 | `RECOMP_LSFG_GPU=<index>` | best device | Vulkan physical device index for the bridge. | `src/framegen/lsfg_bridge.cpp` |
 
-## Custom Vulkan driver (N64 RDP)
+## Custom Vulkan driver (N64 RDP, Xbox Vulkan renderer)
 
-A Vulkan driver the player supplied (Mesa Turnip on an Adreno) for the N64 Vulkan RDP, opened through libadrenotools
+A Vulkan driver the player supplied (Mesa Turnip on an Adreno) for the N64 Vulkan RDP and the Xbox's Vulkan renderer (`RECOMP_GPU=vulkan`), opened through libadrenotools
 (`libxba_vkdriver.so`, Android arm64 only; [third_party/adrenotools](../../third_party/adrenotools/README.md)). The app
-sets these before the game starts (`ShellActivity`, N64 games only), from the game's driver: its own choice (its
+sets these before the game starts (`ShellActivity`, N64 and Xbox games), from the game's driver: its own choice (its
 Options or the in-game menu: `files/settings/vk_driver_<KEY>`, a driver id or `system`), else Settings › Graphics ›
 Vulkan driver (`files/settings/vk_driver`), else the system driver; the drivers are installed under
 `files/vk_drivers/<id>/` with their `meta.json` ([app-shell.md « Vulkan drivers »](../android/app-shell.md#vulkan-drivers));
 they can also be written to
 `recomp.cfg` by hand for a test (with a driver chosen in the app its values win; with the system driver chosen the
 app unsets them and such lines would apply, so remove them after the test). Chain:
-custom driver, then the system driver, then the software RDP, each step logged; the start line names the driver
+custom driver, then the system driver, then the software RDP (Xbox: OpenGL ES), each step logged; the start line names the driver
 (`n64: Vulkan RDP on <GPU> (paraLLEl-RDP, <shaders>; driver <driverName> <driverInfo>, custom <id>|system)`).
 See [consoles/README.md](../../consoles/README.md) (N64 RDP) and `consoles/n64/runtime/n64_vk_driver.h`.
 
