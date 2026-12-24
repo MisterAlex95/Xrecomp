@@ -17,4 +17,25 @@
     <string name="LOOK_DARK">Sombre</string>
     <string name="LOOK_LIGHT">Claire</string>
     <string name="LOOK_SYSTEM">Comme Android</string>
+    <string name="TROUBLE_GAME_FILES">Les fichiers du jeu sont illisibles. La copie est peut-être incomplète : copiez-la à nouveau sur l\'appareil, puis réessayez.</string>
+    <string name="TROUBLE_TRANSLATION">XRecomp n\'a pas réussi à traduire ce jeu. Votre fichier n\'est pas forcément en cause. Réessayez une fois ; si cela s\'arrête encore, envoyez un rapport, puis réessayez après la prochaine mise à jour.</string>
+    <string name="TROUBLE_WRITE">Le jeu préparé n\'a pas pu être enregistré sur l\'appareil. Vérifiez la place libre, puis réessayez : ce qui a été fait est gardé.</string>
+    <string name="TROUBLE_NO_SPACE">Il n\'y a plus de place sur l\'appareil (%1$s libres). Libérez de la place, puis réessayez : ce qui a été fait est gardé.</string>
+    <string name="TROUBLE_MEMORY">Android a arrêté la préparation, le plus souvent par manque de mémoire. Fermez les autres applications, puis réessayez : ce qui a été fait est gardé.</string>
+    <string name="TROUBLE_BUSY">Ce jeu est déjà en préparation. Attendez la fin, puis réessayez.</string>
+    <string name="TROUBLE_TOOLS">Une partie de XRecomp manque ou est abîmée. Installez la dernière version par-dessus celle-ci, sans désinstaller : vos jeux et sauvegardes restent.</string>
+    <string name="TROUBLE_UNKNOWN">La préparation s\'est arrêtée sur un problème inattendu. Réessayez ; si cela recommence, envoyez un rapport.</string>
+    <string name="TROUBLE_DETAIL">Détail technique</string>
+    <string name="TROUBLE_DETAIL_HIDE">Masquer le détail</string>
+    <string name="TROUBLE_PREPARE_NOTE">La préparation a échoué. Voyez pourquoi pour savoir quoi faire.</string>
+    <string name="TROUBLE_PREPARE_NOTE_PLAYS">La préparation a échoué. Le jeu reste jouable, plus lentement.</string>
+    <string name="TROUBLE_PREPARE_NOTIF">La préparation a échoué. Ouvrez l\'application pour voir pourquoi.</string>
+    <string name="WHY_SPACE">il n\'y a plus de place sur l\'appareil</string>
+    <string name="WHY_NETWORK">Internet ne répond pas, vérifiez la connexion</string>
+    <string name="WHY_ACCESS">Android a refusé l\'accès au fichier</string>
+    <string name="WHY_MISSING">un fichier manque ou a été déplacé</string>
+    <string name="WHY_CARD">le stockage ou la carte SD n\'a pas pu être lu</string>
+    <string name="LAST_TROUBLE">Dernier problème</string>
+    <string name="LAST_TROUBLE_DETAIL">Le texte exact de la dernière erreur affichée par l\'application, pour un rapport.</string>
+    <string name="TECHNICAL_NAME">Nom technique : %1$s</string>
 </resources>

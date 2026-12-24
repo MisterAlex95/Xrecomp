@@ -17,4 +17,25 @@
     <string name="LOOK_DARK">Dark</string>
     <string name="LOOK_LIGHT">Light</string>
     <string name="LOOK_SYSTEM">Same as Android</string>
+    <string name="TROUBLE_GAME_FILES">The game\'s files cannot be read. The copy may be incomplete: copy it to the device again, then retry.</string>
+    <string name="TROUBLE_TRANSLATION">XRecomp could not translate this game. Your file is not necessarily the cause. Retry once; if it stops again, send a report, then try after the next update.</string>
+    <string name="TROUBLE_WRITE">The prepared game could not be saved on the device. Check the free space, then retry: what was done is kept.</string>
+    <string name="TROUBLE_NO_SPACE">There is no room left on the device (%1$s free). Free some space, then retry: what was done is kept.</string>
+    <string name="TROUBLE_MEMORY">Android stopped the preparation, most often because memory ran short. Close the other apps, then retry: what was done is kept.</string>
+    <string name="TROUBLE_BUSY">This game is already being prepared. Wait for it to finish, then retry.</string>
+    <string name="TROUBLE_TOOLS">A part of XRecomp is missing or damaged. Install the latest version over this one, without uninstalling: your games and saves stay.</string>
+    <string name="TROUBLE_UNKNOWN">The preparation stopped on an unexpected problem. Retry; if it stops again, send a report.</string>
+    <string name="TROUBLE_DETAIL">Technical detail</string>
+    <string name="TROUBLE_DETAIL_HIDE">Hide the detail</string>
+    <string name="TROUBLE_PREPARE_NOTE">The preparation failed. See why to know what to do.</string>
+    <string name="TROUBLE_PREPARE_NOTE_PLAYS">The preparation failed. The game can still be played, more slowly.</string>
+    <string name="TROUBLE_PREPARE_NOTIF">The preparation failed. Open the app to see why.</string>
+    <string name="WHY_SPACE">there is no room left on the device</string>
+    <string name="WHY_NETWORK">no answer from the Internet, check the connection</string>
+    <string name="WHY_ACCESS">Android refused access to the file</string>
+    <string name="WHY_MISSING">a file is missing or was moved</string>
+    <string name="WHY_CARD">the storage or the SD card could not be read</string>
+    <string name="LAST_TROUBLE">Last problem</string>
+    <string name="LAST_TROUBLE_DETAIL">The exact words of the last error the app showed, for a report.</string>
+    <string name="TECHNICAL_NAME">Technical name: %1$s</string>
 </resources>

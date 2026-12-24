@@ -1903,6 +1903,10 @@ With it on:
   screen (`TOUCH_DP`), whatever the stage's scale; text is never under 28 design pixels.
 - **Upright**: the launcher follows the device (`LauncherActivity.orientation`), on a stage 1080 wide
   (`Theme.portrait`): tabs under the title, the description under the list. Games stay landscape.
+- **Errors in plain words** (`Trouble`): a failed Prepare says what happened and what to do; its code and the tool's
+  own message unfold under « Technical detail ». A note gives a readable reason (no room, no Internet, access refused,
+  missing file); the exact words are kept in Settings › Advanced › « Last problem ».
+- **Descriptions** no longer name `RECOMP_*` variables, but on the Advanced tab, on a line of their own.
 
 ## Game library
 

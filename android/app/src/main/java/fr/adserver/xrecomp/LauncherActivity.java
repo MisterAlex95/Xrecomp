@@ -373,6 +373,8 @@ public class LauncherActivity extends Activity {
     private Widgets.Chip prepStatus;
     private Widgets.Meter prepMeter;
     private TextView prepPct, prepMsg, prepEta, prepCaption;
+    /** The error's code and own message, folded under « Technical detail » (new interface). */
+    private TextView prepDetail;
     private View prepProgress;
     private long cancelArmedAt;
     private boolean cancelSent;
@@ -1178,7 +1180,7 @@ public class LauncherActivity extends Activity {
         prepShown = null;
         prepStatus = null;
         prepMeter = null;
-        prepPct = prepMsg = prepEta = prepCaption = null;
+        prepPct = prepMsg = prepEta = prepCaption = prepDetail = null;
         prepProgress = null;
         homePrimary = null;
         homeStatus = null;
@@ -1771,6 +1773,14 @@ public class LauncherActivity extends Activity {
         if (desc == null)
             return;
         desc.removeAllViews();
+        if (Theme.newUi && text != null) {   // the variable's name: for the experts' tab only
+            String name = Trouble.technical(text);
+            text = Trouble.plain(text);
+            if (!name.isEmpty() && settingsTab == TAB_ADVANCED && extra == null) {
+                extra = getString(R.string.TECHNICAL_NAME, name);
+                extraColor = Theme.TEXT_FAINT;
+            }
+        }
         if (text != null && !text.isEmpty())
             desc.addView(Theme.body(this, text), lp(MATCH, WRAP));
         if (extra != null && !extra.isEmpty()) {
@@ -3141,6 +3151,11 @@ public class LauncherActivity extends Activity {
                                           Theme.TEXT_DIM));
             listRow(list, getString(R.string.SHARE_LAST_GAME_LOG), getString(R.string.SHARE_LAST_GAME_LOG_DETAIL),
                     this::shareLastGameLog);
+            String trouble = Trouble.last(this);
+            if (Theme.newUi && !trouble.isEmpty()) {
+                MenuRow last = settingRow(list, getString(R.string.LAST_TROUBLE), getString(R.string.LAST_TROUBLE_DETAIL));
+                onFocus(last, () -> describe(getString(R.string.LAST_TROUBLE_DETAIL), trouble, Theme.TEXT_DIM));
+            }
             if (CrashReport.available(this))
                 listRow(list, getString(R.string.REPORT_LAST_GAME), getString(R.string.REPORT_LAST_GAME_DETAIL),
                         this::reportLastGame);
@@ -3363,7 +3378,7 @@ public class LauncherActivity extends Activity {
             setNote(getString(gameRunning() ? R.string.SETTINGS_SAVED_RUNNING : R.string.SETTINGS_SAVED), NOTE_OK);
         } catch (IOException e) {
             Log.w(TAG, "launcher: cannot save settings", e);
-            setNote(getString(R.string.SETTINGS_SAVE_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.SETTINGS_SAVE_FAILED, Trouble.why(this, e)), NOTE_ERROR);
         }
     }
 
@@ -3498,7 +3513,7 @@ public class LauncherActivity extends Activity {
             X360Key.install(getNoBackupFilesDir(), in);
             setNote(getString(R.string.X360_KEY_SET), NOTE_INFO);
         } catch (IOException | SecurityException ex) {
-            setNote(getString(R.string.X360_KEY_BAD, String.valueOf(ex.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.X360_KEY_BAD, Trouble.why(this, ex)), NOTE_ERROR);
         }
         if (screen == Screen.ROM_HOME)
             refreshKeepingFocus();
@@ -4014,7 +4029,7 @@ public class LauncherActivity extends Activity {
                 workerNote = cancel ? getString(R.string.UPD_CANCELLED)
                                     : ex instanceof AppUpdate.BadApk
                                     ? getString(R.string.UPD_BAD_APK, String.valueOf(ex.getMessage()))
-                                    : getString(R.string.UPD_FAILED, String.valueOf(ex.getMessage()));
+                                    : getString(R.string.UPD_FAILED, Trouble.why(this, ex));
             }
         });
     }
@@ -4292,7 +4307,7 @@ public class LauncherActivity extends Activity {
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "launcher: game app " + TitleApk.packageName(tid) + " failed", e);
                 TitleApp.clean(this);
-                fail(getString(R.string.TITLE_APP_BUILD_FAILED, String.valueOf(e.getMessage())));
+                fail(getString(R.string.TITLE_APP_BUILD_FAILED, Trouble.why(this, e)));
             }
         });
     }
@@ -4441,7 +4456,7 @@ public class LauncherActivity extends Activity {
             } catch (IOException | RuntimeException ex) {
                 Log.w(TAG, "launcher: game app " + TitleApk.packageName(key) + " failed", ex);
                 TitleApp.clean(this);
-                fail(getString(R.string.TITLE_APP_BUILD_FAILED, String.valueOf(ex.getMessage())));
+                fail(getString(R.string.TITLE_APP_BUILD_FAILED, Trouble.why(this, ex)));
             }
         });
     }
@@ -5078,7 +5093,7 @@ public class LauncherActivity extends Activity {
         Log.w(TAG, "launcher: game app: taking the game out failed", err);
         String detail = err instanceof ConsoleApp.NoSpace
                         ? getString(R.string.CONSOLE_APP_NO_SPACE, size(((ConsoleApp.NoSpace)err).need))
-                        : String.valueOf(err == null ? "" : err.getMessage());
+                        : Trouble.why(this, err);
         directFail(getString(R.string.CONSOLE_APP_FAILED), detail, R.string.PLAY, this::consoleDirectStep, false);
     }
 
@@ -5573,7 +5588,7 @@ public class LauncherActivity extends Activity {
                 PrepareProtocol.writeStatus(sf, s);
             } catch (IOException ignored) {
             }
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, e)), NOTE_ERROR);
             return false;
         }
         Log.i(TAG, "launcher: prepare started for " + tid + " (" + dir + ")"
@@ -5634,7 +5649,7 @@ public class LauncherActivity extends Activity {
         cl.topMargin = Theme.S5;
         info.addView(prepCaption, cl);
         prepMsg = Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT, "");
-        prepMsg.setMaxLines(3);
+        prepMsg.setMaxLines(Theme.newUi ? 6 : 3);
         prepMsg.setEllipsize(TextUtils.TruncateAt.END);
         prepMsg.setLineSpacing(0, 1.2f);
         LinearLayout.LayoutParams ml = lp(PREPARE_BAR_W, WRAP);
@@ -5663,6 +5678,8 @@ public class LauncherActivity extends Activity {
                 pill(buttons, null, getString(R.string.REPORT_BUTTON), false, this::reportPrepare);
                 autoReportPrepare();
             }
+            if (Theme.newUi && PrepareProtocol.FAILED.equals(s.state))
+                foldedDetail(info, buttons);
             defaultFocus = retry;
             yAction = this::shareLog;
             addHint("A", R.string.HINT_SELECT, this::clickFocused);
@@ -5671,6 +5688,25 @@ public class LauncherActivity extends Activity {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         paintPrepare(s);
+    }
+
+    /** « Technical detail »: a button that unfolds the error's own words under the buttons, and folds them again. */
+    private void foldedDetail(LinearLayout info, LinearLayout buttons) {
+        prepDetail = Theme.text(this, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM, "");
+        prepDetail.setMaxLines(6);
+        prepDetail.setEllipsize(TextUtils.TruncateAt.END);
+        prepDetail.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dl = lp(PREPARE_BAR_W, WRAP);
+        dl.topMargin = Theme.S4;
+        info.addView(prepDetail, dl);
+        TextView detail = prepDetail;
+        Widgets.PillButton[] b = new Widgets.PillButton[1];
+        b[0] = pill(buttons, null, getString(R.string.TROUBLE_DETAIL), false, () -> {
+            boolean open = detail.getVisibility() != View.VISIBLE;
+            detail.setVisibility(open ? View.VISIBLE : View.GONE);
+            b[0].set(null, getString(open ? R.string.TROUBLE_DETAIL_HIDE : R.string.TROUBLE_DETAIL), false);
+            b[0].requestLayout();
+        });
     }
 
     /** Y on the Preparing screen: back to the menu, the Prepare carries on. */
@@ -5691,8 +5727,8 @@ public class LauncherActivity extends Activity {
         boolean failed = s != null && !running && PrepareProtocol.FAILED.equals(s.state);
         boolean stopped = s != null && !running && !failed;
         if (failed) {
-            prepStatus.set(getString(R.string.PREPARE_FAILED_HEAD) + (s.code.isEmpty() ? "" : " · " + s.code),
-                           Theme.ERROR);
+            prepStatus.set(getString(R.string.PREPARE_FAILED_HEAD)
+                           + (s.code.isEmpty() || Theme.newUi ? "" : " · " + s.code), Theme.ERROR);
             String why = s.msg;
             if (PrepareRunner.KILLED.equals(s.code))
                 why = getString(R.string.PREPARE_HINT_KILLED);
@@ -5703,6 +5739,12 @@ public class LauncherActivity extends Activity {
                       + (why.isEmpty() ? "" : " " + why);
             else if (PrepareRunner.UNSUPPORTED_DISC.equals(s.code))   // XRECOMP-11: a PlayStation 2 disc
                 why = getString(R.string.PREPARE_HINT_PS2_DISC);
+            if (Theme.newUi) {
+                int plain = Trouble.prepare(s.code);
+                why = plain == R.string.TROUBLE_NO_SPACE ? getString(plain, size(internalFree())) : getString(plain);
+                if (prepDetail != null)
+                    prepDetail.setText(Trouble.detail(s));
+            }
             prepMsg.setText(why);
         } else if (stopped) {
             prepStatus.set(getString(R.string.PREPARE_CANCELLED_HEAD), Theme.WARN);
@@ -6314,6 +6356,7 @@ public class LauncherActivity extends Activity {
             setNote(getString(R.string.ROM_PS1_NOTE), NOTE_INFO);
         else if (p == Prep.FAILED)
             setNote(x360 && ps != null && "NO_KEY".equals(ps.code) ? getString(R.string.X360_NO_KEY_NOTE)
+                    : Theme.newUi ? getString(x360 ? R.string.TROUBLE_PREPARE_NOTE : R.string.TROUBLE_PREPARE_NOTE_PLAYS)
                     : getString(x360 ? R.string.ROM_X360_FAILED_NOTE : R.string.ROM_FAILED_NOTE,
                                 ps == null ? "" : ps.code), NOTE_WARN);
         else if (p == Prep.PLAYABLE)
@@ -6385,7 +6428,7 @@ public class LauncherActivity extends Activity {
                 PrepareProtocol.writeStatus(sf, s);
             } catch (IOException ignored) {
             }
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(ex.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, ex)), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: prepare started for " + e.tid + " (" + rom + ")");
@@ -7972,7 +8015,7 @@ public class LauncherActivity extends Activity {
             NetDownloads.enqueue(getFilesDir(), e.remote, System.currentTimeMillis());
         } catch (IOException ex) {
             Log.w(TAG, "launcher: net: cannot queue " + e.tid, ex);
-            setNote(ex.getMessage(), NOTE_ERROR);
+            setNote(Trouble.why(this, ex), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: net: download of " + e.tid + " (" + e.title() + ", " + need + " bytes) queued");
@@ -9933,7 +9976,7 @@ public class LauncherActivity extends Activity {
                     p = drive.poll(dc, System.currentTimeMillis());
                 } catch (IOException e) {
                     Log.w(TAG, "launcher: cloud: sign-in poll", e);
-                    failure = String.valueOf(e.getMessage());
+                    failure = Trouble.why(this, e);
                     break;
                 }
                 if (p.state == GoogleDrive.Poll.SLOW_DOWN)
@@ -10745,7 +10788,7 @@ public class LauncherActivity extends Activity {
             PendingImage.want(workDir(tid), img);
         } catch (IOException e) {
             Log.w(TAG, "launcher: cannot write " + tid + "'s images.want", e);
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, e)), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: prepare " + img + " of " + tid);
@@ -11571,7 +11614,7 @@ public class LauncherActivity extends Activity {
                 work.run();
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "launcher: import failed", e);
-                fail(getString(R.string.IMPORT_FAILED, String.valueOf(e.getMessage())));
+                fail(getString(R.string.IMPORT_FAILED, Trouble.why(this, e)));
             } finally {
                 runOnUiThread(this::onWorkerDone);
             }

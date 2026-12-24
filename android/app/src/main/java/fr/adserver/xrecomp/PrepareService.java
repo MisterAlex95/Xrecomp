@@ -1027,6 +1027,7 @@ public class PrepareService extends Service {
                 .setSmallIcon(ok ? android.R.drawable.stat_sys_download_done : android.R.drawable.stat_notify_error)
                 .setContentTitle(title)
                 .setContentText(ok ? getString(R.string.PREPARE_NOTIF_DONE)
+                                   : GameStore.newUi(this) ? getString(R.string.TROUBLE_PREPARE_NOTIF)
                                    : getString(R.string.PREPARE_NOTIF_FAILED, s.code))
                 .setAutoCancel(true)
                 .setContentIntent(openLauncher())
