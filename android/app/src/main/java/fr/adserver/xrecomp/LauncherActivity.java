@@ -418,6 +418,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        XboxOnly.start(this);
         ArtCache.bind(getFilesDir());   // art cached by an earlier activity is read again when next drawn
         if (savedInstanceState != null)
             exportKeys = savedInstanceState.getStringArrayList(STATE_EXPORT_KEYS);
@@ -631,7 +632,7 @@ public class LauncherActivity extends Activity {
         poller.removeCallbacks(pollTick);
         poller.postDelayed(pollTick, PREPARE_POLL_MS);
         // N64 shader warm-up: after an app update, and what was asked while a game ran (never next to a Prepare)
-        if (!prepareProcessAlive())
+        if (!XboxOnly.on && !prepareProcessAlive())
             new Thread(() -> {
                 ShaderWarmup.afterUpdate(this);
                 ShaderWarmup.runPending(this);
@@ -655,6 +656,8 @@ public class LauncherActivity extends Activity {
 
     /** A change of the N64 Vulkan driver or internal resolution (of tid, or Settings' when null): a warm-up soon. */
     private void warmupSoon(String tid) {
+        if (XboxOnly.on)
+            return;
         warmupTid = tid;
         warmupArmed = true;
         poller.removeCallbacks(warmupTick);
@@ -2034,7 +2037,7 @@ public class LauncherActivity extends Activity {
     private void buildSetupLibrary(LinearLayout h) {
         boolean all = Environment.isExternalStorageManager();
         LinearLayout buttons = setupLeft(h, R.string.SETUP_LIBRARY_HERO,
-                                         getString(R.string.SETUP_LIBRARY_TEXT) + " "
+                                         getString(XboxOnly.text(R.string.SETUP_LIBRARY_TEXT)) + " "
                                          + getString(all ? R.string.SETUP_LIBRARY_IN_PLACE : R.string.SETUP_LIBRARY_ASK));
         defaultFocus = pill(buttons, Icon.FOLDER, getString(R.string.SETUP_CHOOSE_FOLDER), true,
                             this::onChooseLibraryFolder);
@@ -2048,7 +2051,7 @@ public class LauncherActivity extends Activity {
         ((LinearLayout.LayoutParams)h.getChildAt(0).getLayoutParams()).weight = 1.8f;   // three buttons: room for them
         LinearLayout right = setupRight(h);
         right.addView(Theme.label(this, getString(R.string.SETUP_EXAMPLE)), lp(MATCH, WRAP));
-        TextView tree = Theme.body(this, getString(R.string.SETUP_EXAMPLE_TREE));
+        TextView tree = Theme.body(this, getString(XboxOnly.text(R.string.SETUP_EXAMPLE_TREE)));
         tree.setTypeface(android.graphics.Typeface.MONOSPACE);
         tree.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.T_SMALL);
         tree.setHorizontallyScrolling(true);   // a path never wraps: cut at the edge on a narrow stage
@@ -2066,7 +2069,7 @@ public class LauncherActivity extends Activity {
      */
     private void setupNetwork() {
         Widgets.Sheet sh = openSheet(R.string.SETUP_NETWORK);
-        sh.addText(getString(R.string.SETUP_NETWORK_TEXT), 12);   // the text says what the rows' lines would
+        sh.addText(getString(XboxOnly.text(R.string.SETUP_NETWORK_TEXT)), 12);   // the text says what the rows' lines would
         sheetRow(getString(R.string.NET_ADD_TORRENT), this::openTorrentPicker);
         sheetRow(getString(R.string.NET_PASTE_MAGNET), this::onPasteMagnet);
         sheetReady();
@@ -2093,7 +2096,7 @@ public class LauncherActivity extends Activity {
         }
         h.removeView(right);
         if (libEntries.isEmpty()) {
-            LinearLayout buttons = setupLeft(h, R.string.SETUP_NONE_HERO, getString(R.string.SETUP_NONE_TEXT));
+            LinearLayout buttons = setupLeft(h, R.string.SETUP_NONE_HERO, getString(XboxOnly.text(R.string.SETUP_NONE_TEXT)));
             h.addView(right);
             defaultFocus = pill(buttons, Icon.FOLDER, getString(R.string.SETUP_OTHER_FOLDER), true, () -> setupGo(0));
             pill(buttons, Icon.ARROW, getString(R.string.SETUP_CONTINUE), false, () -> setupGo(2));
@@ -2162,7 +2165,7 @@ public class LauncherActivity extends Activity {
         if (Toolchain.available(this))
             launcherToggle(list, R.string.SELF_HEAL, R.string.SELF_HEAL_DETAIL, SelfHeal::auto, SelfHeal::setAuto,
                            R.string.SELF_HEAL_ON, R.string.SELF_HEAL_OFF);
-        launcherToggle(list, R.string.COVER_DOWNLOAD, R.string.COVER_DOWNLOAD_DETAIL, CoverArt::downloadOn,
+        launcherToggle(list, R.string.COVER_DOWNLOAD, XboxOnly.text(R.string.COVER_DOWNLOAD_DETAIL), CoverArt::downloadOn,
                        CoverArt::setDownloadOn, R.string.COVER_DOWNLOAD_ON, R.string.COVER_DOWNLOAD_OFF);
         if (DualScreen.available(this, CompanionScreen.ownDisplayId(this)))
             bottomScreenRow(list);
@@ -2421,7 +2424,7 @@ public class LauncherActivity extends Activity {
         for (int i = 0; i < HELP.length; i++) {
             int q = i;
             boolean toSettings = i == HELP_HEAL && Toolchain.available(this);
-            MenuRow r = listRow(list, getString(HELP[i][0]), getString(HELP[i][1]),
+            MenuRow r = listRow(list, getString(XboxOnly.text(HELP[i][0])), getString(XboxOnly.text(HELP[i][1])),
                                 toSettings ? () -> go(Screen.SETTINGS) : i == HELP_DEMO ? () -> go(Screen.DEMO) : null);
             if (toSettings || i == HELP_DEMO)
                 r.setValue("›");
@@ -2444,7 +2447,7 @@ public class LauncherActivity extends Activity {
         }
         if (s == Screen.HELP) {
             int i = helpShown;
-            companion.guide(i < Schema.FOR_HELP.length ? Schema.FOR_HELP[i] : null, 0, getString(HELP[i][0]),
+            companion.guide(i < Schema.FOR_HELP.length ? Schema.FOR_HELP[i] : null, 0, getString(XboxOnly.text(HELP[i][0])),
                             i > 0 ? "‹" : null, () -> helpFocus(i - 1),
                             i < HELP.length - 1 ? "›" : null, () -> helpFocus(i + 1));
             return;
@@ -2479,11 +2482,11 @@ public class LauncherActivity extends Activity {
         if (companion != null && screen == Screen.HELP && !building)
             companionGuide(Screen.HELP);
         if (i == HELP_HEAL && Toolchain.available(this))
-            describe(getString(HELP[i][1]), getString(R.string.HELP_OPEN_SETTING), Theme.TEXT_FAINT);
+            describe(getString(XboxOnly.text(HELP[i][1])), getString(R.string.HELP_OPEN_SETTING), Theme.TEXT_FAINT);
         else if (i == HELP_DEMO)
-            describe(getString(HELP[i][1]), getString(R.string.HELP_PLAY_DEMO), Theme.TEXT_FAINT);
+            describe(getString(XboxOnly.text(HELP[i][1])), getString(R.string.HELP_PLAY_DEMO), Theme.TEXT_FAINT);
         else
-            describe(getString(HELP[i][1]));
+            describe(getString(XboxOnly.text(HELP[i][1])));
         if (desc == null || i >= Schema.FOR_HELP.length)
             return;
         Schema.SchemaView v = new Schema.SchemaView(this, Schema.FOR_HELP[i]);
@@ -3248,12 +3251,14 @@ public class LauncherActivity extends Activity {
         LinearLayout list = listTemplate();
 
         List<RecompConfig.Option> shown = RecompConfig.shownOptions(lsfgBuilt());
+        if (XboxOnly.on)
+            shown.removeIf(o -> o.title != R.string.OPT_SELFTEST && !GameSettings.appliesTo(o, Console.XBOX));
         lsfgOff = lsfgForcedOff();
         if (settingsTab == TAB_GENERAL) {
             if (TitleApp.ownTitleId(this) == null)   // a game's own app always goes straight into its game
                 launcherToggle(list, R.string.OPEN_DIRECTLY, R.string.OPEN_DIRECTLY_DETAIL, GameStore::autoStart,
                                GameStore::setAutoStart, R.string.OPEN_DIRECTLY_ON, R.string.OPEN_DIRECTLY_OFF);
-            launcherToggle(list, R.string.COVER_DOWNLOAD, R.string.COVER_DOWNLOAD_DETAIL, CoverArt::downloadOn,
+            launcherToggle(list, R.string.COVER_DOWNLOAD, XboxOnly.text(R.string.COVER_DOWNLOAD_DETAIL), CoverArt::downloadOn,
                            CoverArt::setDownloadOn, R.string.COVER_DOWNLOAD_ON, R.string.COVER_DOWNLOAD_OFF);
             launcherToggle(list, R.string.UI_SOUND, R.string.UI_SOUND_DETAIL, GameStore::uiSound,
                            GameStore::setUiSound, R.string.UI_SOUND_ON, R.string.UI_SOUND_OFF);
@@ -3281,7 +3286,7 @@ public class LauncherActivity extends Activity {
         List<RecompConfig.Option> tab = RecompConfig.tabOptions(shown, section);
         boolean grouped = RecompConfig.grouped(tab, section);
         // The Vulkan driver row ends « All consoles » (any console's renderer may use it; for now the N64's).
-        boolean vkPending = settingsTab == TAB_GRAPHICS;
+        boolean vkPending = settingsTab == TAB_GRAPHICS && !XboxOnly.on;
         for (int oi = 0; oi < tab.size(); oi++) {
             RecompConfig.Option o = tab.get(oi);
             if (vkPending && grouped && oi > 0 && tab.get(oi - 1).shared && !o.shared) {
@@ -3290,7 +3295,7 @@ public class LauncherActivity extends Activity {
             }
             if (grouped && (oi == 0 || tab.get(oi - 1).shared != o.shared))
                 listLabel(list, getString(o.shared ? R.string.SET_GROUP_ALL : R.string.SET_GROUP_XBOX));
-            MenuRow r = listRow(list, getString(o.title), getString(o.detail), null);
+            MenuRow r = listRow(list, getString(o.title), getString(XboxOnly.text(o.detail)), null);
             r.onPress = null;   // a press steps the value: the « move » tick, not « select »
             String[] labels = new String[o.choices.length + 1];
             for (int i = 0; i < o.choices.length; i++)
@@ -3566,7 +3571,7 @@ public class LauncherActivity extends Activity {
     /** The focused option's description; frame generation forced off for this game says so, in WARN. */
     private void optionDetail(RecompConfig.Option o) {
         boolean off = o.needsLsfg && lsfgOff;
-        describe(getString(o.detail), off ? getString(R.string.LSFG_TITLE_UNAVAILABLE) + ". "
+        describe(getString(XboxOnly.text(o.detail)), off ? getString(R.string.LSFG_TITLE_UNAVAILABLE) + ". "
                                             + getString(R.string.LSFG_TITLE_UNAVAILABLE_DETAIL) : null, Theme.WARN);
     }
 
@@ -7370,7 +7375,7 @@ public class LauncherActivity extends Activity {
         if (scanning())
             parts.add(getString(R.string.LIB_SCANNING, scanFound));
         else if (Library.folders(this).isEmpty() && RemoteLibrary.sources(getFilesDir()).isEmpty())
-            parts.add(getString(R.string.LIB_NO_FOLDER));
+            parts.add(getString(XboxOnly.text(R.string.LIB_NO_FOLDER)));
         else if (libEntries.isEmpty())
             parts.add(getString(R.string.LIB_EMPTY));
         if (index.truncated)
@@ -8578,7 +8583,7 @@ public class LauncherActivity extends Activity {
         // No value on the add rows: a long one squeezed the label to « … » (Alex, 2026-11-20: « je vois pas comment
         // j'ajoute plus de torrent »). A clipboard without a magnet link says so when the row is pressed.
         sheetRow(getString(R.string.NET_ADD_TORRENT), this::openTorrentPicker)
-                .setDescription(getString(R.string.NET_ADD_TORRENT_SUB));
+                .setDescription(getString(XboxOnly.text(R.string.NET_ADD_TORRENT_SUB)));
         sheetRow(getString(R.string.NET_PASTE_MAGNET), this::onPasteMagnet)
                 .setDescription(getString(R.string.NET_PASTE_MAGNET_SUB));
         boolean show = NetService.showInLibrary(this);
@@ -8727,6 +8732,10 @@ public class LauncherActivity extends Activity {
             if (screen == Screen.SETUP && setupDue())
                 setupGo(1);
         };
+        if (XboxOnly.on) {
+            then.accept(null);   // each file's own console: the other consoles' files stay hidden
+            return;
+        }
         openSheet(R.string.NET_CONSOLE_TITLE);
         sheetRow(getString(R.string.NET_CONSOLE_BY_NAME), () -> then.accept(null));
         for (Console c : Console.values())
@@ -9054,25 +9063,28 @@ public class LauncherActivity extends Activity {
     private void controlsTouchEdit(LinearLayout list, Console con, String gameKey) {
         boolean analog = cfg != null && "analog".equalsIgnoreCase(cfg.get("RECOMP_PS1_PAD"));
         TouchPad.Layout own = TouchPad.layoutFor(con, analog);
-        TouchPad.Layout[] all = TouchPad.Layout.values();
-        String[] labels = new String[all.length];
-        for (int i = 0; i < all.length; i++)
-            labels[i] = TouchEditor.consoleName(this, all[i]);
+        TouchPad.Layout[] all = XboxOnly.on ? new TouchPad.Layout[] { own } : TouchPad.Layout.values();
+        String[] labels = new String[TouchPad.Layout.values().length];
+        for (TouchPad.Layout l : TouchPad.Layout.values())
+            labels[l.ordinal()] = TouchEditor.consoleName(this, l);
         MenuRow edit = settingRow(list, getString(R.string.CTL_TOUCH_EDIT), "");
-        edit.setChoices(labels);
+        if (all.length > 1)
+            edit.setChoices(labels);
         TouchPad.Layout[] pick = { own };
-        Runnable detail = () -> describe(getString(R.string.CTL_TOUCH_EDIT_DETAIL, labels[pick[0].ordinal()]));
-        edit.setValue(labels[own.ordinal()]);
-        edit.cycler = d -> {
-            pick[0] = all[Math.floorMod(pick[0].ordinal() + d, all.length)];
-            edit.setValue(labels[pick[0].ordinal()]);
-            detail.run();
-            feedback.play(UiFeedback.Cue.MOVE, edit);
-        };
+        Runnable detail = () -> describe(getString(XboxOnly.text(R.string.CTL_TOUCH_EDIT_DETAIL), labels[pick[0].ordinal()]));
+        if (all.length > 1) {
+            edit.setValue(labels[own.ordinal()]);
+            edit.cycler = d -> {
+                pick[0] = all[Math.floorMod(pick[0].ordinal() + d, all.length)];
+                edit.setValue(labels[pick[0].ordinal()]);
+                detail.run();
+                feedback.play(UiFeedback.Cue.MOVE, edit);
+            };
+        }
         edit.setOnClickListener(v -> openTouchEditor(pick[0], pick[0] == own ? gameKey : null));
         onFocus(edit, detail);
         // XBA-212: every saved layout away at once (all consoles, every game's own), the usual layout back.
-        listRow(list, getString(R.string.CTL_TOUCH_RESET), getString(R.string.CTL_TOUCH_RESET_DETAIL), () -> {
+        listRow(list, getString(R.string.CTL_TOUCH_RESET), getString(XboxOnly.text(R.string.CTL_TOUCH_RESET_DETAIL)), () -> {
             int n = TouchLayout.resetAll(getFilesDir());
             Log.i(TAG, "launcher: touch layouts reset, " + n + " file(s) removed");
             describe(getString(R.string.CTL_TOUCH_RESET_DONE, n));
@@ -9263,7 +9275,7 @@ public class LauncherActivity extends Activity {
             saveHotkeys();
             setNote(getString(R.string.HK_RESET_DONE), NOTE_OK);
         });
-        onFocus(reset, () -> describe(resetText + "\n\n" + getString(R.string.HK_DETAIL_SCOPE)));
+        onFocus(reset, () -> describe(resetText + "\n\n" + getString(XboxOnly.text(R.string.HK_DETAIL_SCOPE))));
     }
 
     /** The focused hotkey's text: what it is, its chord, its conflicts, where it is kept. */
@@ -9281,7 +9293,7 @@ public class LauncherActivity extends Activity {
         PadMapping.Source need = hotkeys.gameNeeds(a, gameSources);
         if (need != null)
             b.append("\n\n").append(getString(R.string.HK_GAME_NEEDS, getString(ControlsLabels.source(need))));
-        b.append("\n\n").append(getString(R.string.HK_DETAIL_SCOPE));
+        b.append("\n\n").append(getString(XboxOnly.text(R.string.HK_DETAIL_SCOPE)));
         describe(b.toString());
     }
 
@@ -9802,10 +9814,10 @@ public class LauncherActivity extends Activity {
         if (o.title == R.string.OPT_CFILTER)
             return getString(R.string.ROM_OPT_FILTER_DETAIL);
         if (o.title == R.string.OPT_UPSCALE)
-            return getString(R.string.ROM_OPT_UPSCALE_DETAIL);
+            return getString(XboxOnly.text(R.string.ROM_OPT_UPSCALE_DETAIL));
         if (o.title == R.string.OPT_LSFG)
             return getString(R.string.ROM_OPT_FRAMEGEN_DETAIL);
-        return getString(R.string.GS_OPTION_DETAIL, getString(o.detail));
+        return getString(R.string.GS_OPTION_DETAIL, getString(XboxOnly.text(o.detail)));
     }
 
     /** One option of Game settings: « As in Settings (<value>) », then each choice; the badge when it differs. */
@@ -9875,7 +9887,7 @@ public class LauncherActivity extends Activity {
      * Settings » (the codes are the player's, in their own file).
      */
     private void cheatsRow(LinearLayout list, String key, Console con) {
-        String text = getString(R.string.CHEATS_DETAIL);
+        String text = getString(XboxOnly.text(R.string.CHEATS_DETAIL));
         MenuRow[] r = new MenuRow[1];
         Runnable refresh = () -> {
             r[0].setValue(CheatsUi.countLabel(this, key));
@@ -9957,6 +9969,8 @@ public class LauncherActivity extends Activity {
         saveTransferRows(list, null);
         List<Storage.Item> all = new ArrayList<>();
         for (String tid : Storage.titles(dirs, games)) {
+            if (XboxOnly.hidesKey(tid))
+                continue;
             List<Storage.Item> items = Storage.items(dirs, tid, games.get(tid));
             if (items.isEmpty())
                 continue;

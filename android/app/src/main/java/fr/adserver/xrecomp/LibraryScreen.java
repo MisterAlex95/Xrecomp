@@ -207,6 +207,8 @@ final class LibraryScreen {
         }
         List<Entry> out = new ArrayList<>();
         for (Entry en : m.values()) {
+            if (XboxOnly.hides(en.console()))
+                continue;
             fill(filesDir, en, env);
             if (GameState.inGrid(en.chip))
                 out.add(en);

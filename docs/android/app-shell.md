@@ -35,6 +35,17 @@ with the plain shell, use `fr.adserver.xrecomp.dev` in their `adb` paths and `ru
 | Assets | `selftest.xbe`: the synthetic XBE of `tools/conformance` (ours, no game content), copied in at build time for the [self-test](#self-test-in-the-app-process). |
 | Signing | Debug key generated once per toolchain image, so updates install in place while the image is cached. The release key will be a build secret, never in the repo. |
 
+
+## Xbox only
+
+The launcher shows the original Xbox only for now (Alex, 2026-12-24). `XboxOnly.DEFAULT = false` brings every console back.
+- Hidden: the other consoles' games (library, network sources, first start), their saved files in Storage, the settings
+  and touch layouts only they read, the Vulkan driver row (the N64's), the N64 shader warm-up. Texts that name them have an
+  Xbox wording (`strings_xbox_only.xml`, `XboxOnly.text`).
+- Kept: their runtimes in the APK, their games in the index, their saves, packs and records; Saves › Export and the cloud
+  sync still take them. A console game's own app keeps working.
+- Tests run with every console (`xba.consoles=all`, build.gradle); `XboxOnlyTest` runs as the app ships.
+
 ## Check list on the device (Alex)
 
 1. `adb install -r xboxrecomp-shell.apk`, then `adb logcat -c && adb logcat -s xboxrecomp SDL AndroidRuntime DEBUG`.
