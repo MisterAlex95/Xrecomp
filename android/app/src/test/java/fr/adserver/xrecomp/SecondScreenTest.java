@@ -415,6 +415,20 @@ public class SecondScreenTest {
         public long playedMs() {
             return 48 * 60_000;
         }
+
+        Bitmap frame = GamePageTest.scene(1920, 1080, 250);
+        int copies;
+
+        @Override
+        public void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done) {
+            copies++;
+            int w = frame.getWidth(), h = frame.getHeight();
+            new android.graphics.Canvas(into).drawBitmap(frame,
+                    new android.graphics.Rect((int)(part.left * w), (int)(part.top * h), (int)(part.right * w), (int)(part.bottom * h)),
+                    new android.graphics.Rect(0, 0, into.getWidth(), into.getHeight()),
+                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+            new android.os.Handler(Looper.getMainLooper()).post(() -> done.accept(true));
+        }
     }
 
     private GamePanel inGame(FakeGame g, PanelTesting.Sink sink) {

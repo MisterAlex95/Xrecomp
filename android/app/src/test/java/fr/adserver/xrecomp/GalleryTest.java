@@ -243,6 +243,86 @@ public class GalleryTest {
         assertFalse(v.running());
     }
 
+    /** The real panel, alone in the gallery. */
+    private Gallery only(PanelModule.Kind k) {
+        PanelChoice.all = new ArrayList<>(Collections.singletonList(k));
+        Gallery g = show();
+        g.go(1);
+        PanelTesting.layout(g);
+        return g;
+    }
+
+    private static void shot(Gallery g, String name) throws Exception {
+        idle(3500);   // the dots are gone
+        TestSupport.screenshot(g, "gallery-" + name);
+    }
+
+    @Test
+    public void ambience() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            shadowOf(app.getSystemService(android.os.BatteryManager.class))
+                .setIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY, 62);
+            game.frame = sunset();
+            game.copies = 0;
+            Gallery g = only(AmbiencePanel.KIND);
+            AmbiencePanel p = (AmbiencePanel)((ModuleView)g.shown()).module();
+            idle(4100);
+            assertTrue("four copies a second: " + game.copies, game.copies >= 12 && game.copies <= 18);
+            int[] lights = p.lightsForTest();
+            assertTrue("warm on the right", android.graphics.Color.red(lights[1]) > android.graphics.Color.blue(lights[1]));
+            assertTrue("cold on the left", android.graphics.Color.blue(lights[0]) > android.graphics.Color.red(lights[0]));
+            shot(g, "ambience-" + lang);
+            game.open = true;
+            idle(1100);
+            int copies = game.copies;
+            idle(3000);
+            assertEquals("paused: nothing is copied", copies, game.copies);
+            game.open = false;
+            idle(1100);
+            assertTrue(game.copies > copies);
+            g.budgetForTest().second(60, true, android.os.PowerManager.THERMAL_STATUS_MODERATE, false);
+            idle(1100);
+        }
+    }
+
+    @Test
+    public void ambienceIsLegibleOnAnyPicture() {
+        for (int colour : new int[] { 0xFFFFFFFF, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF, 0xFF000000 }) {
+            game.frame = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888);
+            game.frame.eraseColor(colour);
+            Gallery g = only(AmbiencePanel.KIND);
+            idle(9000);
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(1240, 1080, android.graphics.Bitmap.Config.ARGB_8888);
+            g.draw(new Canvas(b));
+            for (int x = 360; x <= 880; x += 20)
+                for (int y : new int[] { 440, 590, 660 }) {   // above, between and under the words
+                    double k = GamePalette.contrast(Theme.ON_ART, b.getPixel(x, y));
+                    assertTrue(GamePalette.hex(colour) + " " + x + "," + y + " " + k, k >= 4.5);
+                }
+        }
+    }
+
+    @Test
+    public void ambienceSaysWhatIsLeft() {
+        AmbiencePanel p = new AmbiencePanel(app, game);
+        assertEquals("the device does not say", 0, p.minutesLeft(0, 500_000));
+        assertEquals(0, p.minutesLeft(3_000_000, Integer.MIN_VALUE));
+        assertEquals("milliamps, not microamps", 0, p.minutesLeft(3_000_000, -1200));
+        assertEquals(130, p.minutesLeft(2_600_000, -1_200_000));
+        assertEquals("one hungry second changes little", 120, p.minutesLeft(2_600_000, -2_000_000));
+    }
+
+    /** A picture blue on the left and orange on the right. */
+    private static android.graphics.Bitmap sunset() {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(1920, 1080, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setShader(new android.graphics.LinearGradient(0, 0, 1920, 0, new int[] { 0xFF5A3F9A, 0xFF1F5A54, 0xFFD9626B, 0xFFFFB36A }, null,
+                                                       android.graphics.Shader.TileMode.CLAMP));
+        new Canvas(b).drawPaint(p);
+        return b;
+    }
+
     @Test
     public void withoutPanelsNothingChanges() {
         PanelChoice.save(app, Collections.emptyList());

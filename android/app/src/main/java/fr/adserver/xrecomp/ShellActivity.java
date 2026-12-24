@@ -1210,6 +1210,23 @@ public class ShellActivity extends SDLActivity {
         public long playedMs() {
             return menu.sessionMs();
         }
+
+        @Override
+        public void copy(android.graphics.RectF part, android.graphics.Bitmap into, java.util.function.Consumer<Boolean> done) {
+            android.view.SurfaceView s = mSurface;
+            android.graphics.Rect f = s == null ? new android.graphics.Rect() : s.getHolder().getSurfaceFrame();
+            android.graphics.Rect r = new android.graphics.Rect(Math.round(part.left * f.width()), Math.round(part.top * f.height()),
+                                                                Math.round(part.right * f.width()), Math.round(part.bottom * f.height()));
+            if (r.isEmpty() || !s.getHolder().getSurface().isValid()) {
+                fpsLog.post(() -> done.accept(false));
+                return;
+            }
+            try {
+                android.view.PixelCopy.request(s, r, into, ok -> done.accept(ok == android.view.PixelCopy.SUCCESS), fpsLog);
+            } catch (IllegalArgumentException e) {   // the surface went away in between
+                fpsLog.post(() -> done.accept(false));
+            }
+        }
     }
 
     private final class NativeSink implements CompanionPanel.Sink {

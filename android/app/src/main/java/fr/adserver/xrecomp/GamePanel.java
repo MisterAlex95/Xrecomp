@@ -51,6 +51,13 @@ final class GamePanel extends CompanionPanel {
 
         /** How long it has been played since it started. */
         long playedMs();
+
+        /**
+         * Copies a part of the game's picture (fractions of its surface) into a small bitmap, scaled on the graphics
+         * chip; done is called on the UI thread, false when there was nothing to copy. Asked by the gallery's panels
+         * only, one copy at a time each.
+         */
+        void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done);
     }
 
     enum Page { TOOLS, SAVE, LOAD, SOUND }

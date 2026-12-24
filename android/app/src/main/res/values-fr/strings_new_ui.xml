@@ -173,4 +173,8 @@
     <string name="GALLERY_RESTS">Ce panneau se repose</string>
     <string name="GALLERY_SLOW">Le jeu garde sa vitesse. Touchez pour réessayer.</string>
     <string name="GALLERY_HOT">L\'appareil est chaud. Il revient une fois refroidi.</string>
+    <string name="PANEL_AMBIENCE">Ambiance</string>
+    <string name="PANEL_AMBIENCE_DETAIL">Les couleurs du jeu, l\'heure et la batterie</string>
+    <string name="AMBIENCE_CHARGING">Batterie %1$d %%, en charge</string>
+    <string name="AMBIENCE_LEFT">Batterie %1$d %%, encore %2$d h %3$02d environ</string>
 </resources>

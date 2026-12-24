@@ -3681,6 +3681,26 @@ With the new interface (`GameStore.newUi`), every screen has its panel, in the n
   stays on the top screen; an action taken below closes an open sheet first (`LauncherActivity.fromPanel`).
 - Tests: `SecondScreenTest` (captures `second-*.png`).
 
+### The gallery
+
+In a game, with the new interface, the page of tools comes first, then the panels the player chose: three at most, in
+his order (Settings › General › Bottom screen panels; `PanelChoice`, file `bottom_panels`). A swipe along the top edge
+of the bottom screen goes to the next one; small dots there say which, for 3 s after a touch. The rest of the screen
+belongs to the page: a finger on a pad button never changes it. The stand-in pad stays plugged from one page to the
+next (`Gallery`).
+
+- One panel, one class (`PanelModule`), the same input for all: `GamePanel.Game` (the picture and a small copy of it, the
+  title, the time played, paused or not, the saved games). Nothing in it knows which game or console runs.
+- One view is in the tree at a time: a panel out of sight is dropped, and copies, timers and drawings stop with it. The
+  same when the game is paused or the panel dimmed.
+- One budget (`PanelBudget`, one sample a second): the game below 93 % of its usual speed for 5 s gives the simple panel,
+  then none; if the speed does not come back, the panel was not the cause and it returns. A warm device or the battery
+  saver give the simple one, a hot device none until it has been cooler for 30 s. logcat: `shell: bottom screen panel …`.
+
+| Panel | What it does | Simple |
+|---|---|---|
+| Ambience (`AmbiencePanel`) | Soft lights in the colours of the picture's bottom edge (a 16 x 4 copy, `PixelCopy`, 4 a second), the time, the battery and what is left of it when the device says so | The colours of the game's last picture, no copy |
+
 ### The setting « Bottom screen »
 
 `GameStore.bottomScreen(ctx)` / `GameStore.setBottomScreen(ctx, GameStore.BottomScreen.PANEL | BLACK | OFF)`:

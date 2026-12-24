@@ -172,4 +172,8 @@
     <string name="GALLERY_RESTS">This panel is resting</string>
     <string name="GALLERY_SLOW">The game keeps its speed. Touch to try again.</string>
     <string name="GALLERY_HOT">The device is hot. It comes back once it has cooled.</string>
+    <string name="PANEL_AMBIENCE">Ambience</string>
+    <string name="PANEL_AMBIENCE_DETAIL">The game\'s colours, the time and the battery</string>
+    <string name="AMBIENCE_CHARGING">Battery %1$d %%, charging</string>
+    <string name="AMBIENCE_LEFT">Battery %1$d %%, about %2$d h %3$02d left</string>
 </resources>
