@@ -3378,6 +3378,7 @@ seconds are: the slow parts of the run.
 | Xbox 360: `gpu_ms`, `gpu_cpu_ms`, `gpu_wait_ms`, `resolve_ms`, `resolve_read_ms`, `resolve_write_ms`, `guest_cpu_ms`, `turns`, `gpu_time_ms` | ms (turns: none) | per guest frame: the perf line's gpu field (its thread CPU time and the rest, waiting), resolves, perf2's guest CPU and scheduler turns, the GPU timer when the driver has one |
 | Xbox: `guest_cpu_ms`, `exec_cpu_ms`, `apu_cpu_ms`, `other_cpu_ms` | millisecond | per frame: the CPU time (work, no waiting) of the title's threads together, of the thread that runs the GPU commands, of the sound, and of the rest of the process (the driver's threads, the window, the app). `guest_ms` is a wall time and mixes work and waiting: compare these |
 | Xbox: `draws`, `arrays_made`, `sent_kb`, `hashed_kb` | none | per frame: draw calls, vertex arrays created, bytes sent to the GL driver (textures, vertices, indices) and bytes hashed to find what changed, in KB |
+| Xbox, Vulkan: `gpu_time_ms` | millisecond | per frame: the time the GPU worked (Vulkan timestamps, idle time left out). Near the frame's time: the GPU is what limits. Not there with OpenGL |
 | Xbox: `rss_mb` | none | the process's memory in RAM at the window's end, in MB (the GPU's own allocations are not all in it) |
 | Benchmark: `battery_c`, `thermal` | none | the battery's temperature (°C) and Android's thermal status (0 none … 6) as the window ended |
 | N64: `rsp_ms`, `rsp_share_pct` | ms, percent | the RSP's time per N64 frame and its share of the wall time, over the run (not in a Benchmark) |

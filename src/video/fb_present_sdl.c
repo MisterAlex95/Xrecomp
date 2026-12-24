@@ -259,6 +259,8 @@ static void perf_summary(void *ctx, int which, const struct host_perf_figures *f
     host_perf_kv_num(kv, "arrays_made", D(HOST_COUNT_ARRAYS));
     host_perf_kv_num(kv, "sent_kb", D(HOST_COUNT_SENT_BYTES) / 1024.0);
     host_perf_kv_num(kv, "hashed_kb", D(HOST_COUNT_HASHED_BYTES) / 1024.0);
+    if (D(HOST_COUNT_GPU_FRAMES) > 0)
+        host_perf_kv_num(kv, "gpu_time_ms", D(HOST_COUNT_GPU_NS) / D(HOST_COUNT_GPU_FRAMES) / 1e6);
 #undef D
     host_perf_kv_num(kv, "rss_mb", host_rss_mb());
     host_perf_kv_word(kv, "opt_off", host_opt_off_name());

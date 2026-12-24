@@ -53,7 +53,9 @@ void host_cpu_thread(const char *role);
 int host_cpu_times(uint64_t out[HOST_CPU_ROLES]);
 
 /* ---- Totals (one writer: the renderer's thread) ---------------------------------------------------------------- */
-enum { HOST_COUNT_DRAWS, HOST_COUNT_ARRAYS, HOST_COUNT_SENT_BYTES, HOST_COUNT_HASHED_BYTES, HOST_COUNTS };
+enum { HOST_COUNT_DRAWS, HOST_COUNT_ARRAYS, HOST_COUNT_SENT_BYTES, HOST_COUNT_HASHED_BYTES,
+       HOST_COUNT_GPU_NS, HOST_COUNT_GPU_FRAMES,     /* the GPU's own work, and the frames it was measured for */
+       HOST_COUNTS };
 
 extern uint64_t host_counts[HOST_COUNTS];
 

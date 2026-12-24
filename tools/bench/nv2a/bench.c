@@ -104,7 +104,7 @@ static void null_gl(void)
  X(CmdBindPipeline) X(CmdSetViewport) X(CmdSetScissor) X(CmdPushConstants) X(CmdDraw) X(UpdateDescriptorSets) \
  X(CmdBindDescriptorSets) X(CmdBindVertexBuffers) X(CmdSetBlendConstants) X(CmdSetDepthBias) \
  X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetLineWidth) X(CmdDrawIndexed) \
- X(CmdBindIndexBuffer) X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery)
+ X(CmdBindIndexBuffer) X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) X(CmdWriteTimestamp)
 #define VK_YES(X) X(QueueSubmit) X(ResetCommandPool) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetFences) \
  X(WaitForFences) X(GetFenceStatus) X(ResetDescriptorPool)
 #define X(n) V_##n,

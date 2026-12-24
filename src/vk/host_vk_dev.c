@@ -43,6 +43,7 @@ typedef struct {
     VkFence fence;
     uint64_t serial;                    /* of its last submit; 0: never */
     int busy;                           /* submitted, not seen done */
+    int timed;                          /* its submit wrote its times: 1, 2 with `pre` before `cmd` */
     Trash *trash;
     uint32_t ntrash, trash_cap;
     HostVkBuf chunk[CHUNKS];
@@ -55,6 +56,33 @@ static Slot s_slot[SLOTS];
 static uint32_t s_at;
 static int s_recording, s_pre;           /* cmd, pre: begun */
 static uint64_t s_serial;               /* the last submit's */
+
+/* When the GPU began and ended each submit: three times a slot, the start of pre, the start of cmd, the end of cmd. */
+static VkQueryPool s_clock;             /* none: the device has no timestamps */
+static uint64_t s_time_mask, s_time_end, s_gpu_ns;      /* the bits that count; when the last submit ended; the total */
+
+static void time_read(Slot *s)
+{
+    uint32_t q = (uint32_t)(s - s_slot) * 3 + (s->timed == 2 ? 0 : 1);
+    uint64_t t[3], from, to;
+
+    if (!s->timed)
+        return;
+    if (vk.GetQueryPoolResults(vk.device, s_clock, q, s->timed + 1, sizeof t, t, sizeof t[0],
+                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        from = t[0] & s_time_mask;
+        to = t[s->timed] & s_time_mask;
+        /* The GPU reads a submit's start while it still finishes the one before. */
+        if (from < s_time_end && s_time_end <= to)
+            from = s_time_end;
+        if (to >= from)
+            s_gpu_ns += (uint64_t)((double)(to - from) * vk.props.limits.timestampPeriod);
+        s_time_end = to;
+    }
+    s->timed = 0;
+}
+
+uint64_t host_vk_gpu_ns(void) { return s_gpu_ns; }
 
 static void lost(const char *what, VkResult r)
 {
@@ -114,6 +142,7 @@ static int slot_done(Slot *s, uint64_t timeout)
         return 0;
     }
     s->busy = 0;
+    time_read(s);
     return 1;
 }
 
@@ -126,6 +155,11 @@ static void begin(VkCommandBuffer c, int *on)
     if (!s_recording && !s_pre)
         vk.ResetCommandPool(vk.device, s_slot[s_at].pool, 0);
     vk.BeginCommandBuffer(c, &bi);
+    if (s_clock) {
+        uint32_t q = s_at * 3, pre = on == &s_pre;
+        vk.CmdResetQueryPool(c, s_clock, pre ? q : q + 1, pre ? 1 : 2);
+        vk.CmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s_clock, pre ? q : q + 1);
+    }
     *on = 1;
 }
 
@@ -175,6 +209,9 @@ uint64_t host_vk_submit(void)
 
     if (!s_recording && !s_pre)
         return s_serial;
+    if (s_clock && s_recording)
+        vk.CmdWriteTimestamp(s->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s_clock, s_at * 3 + 2);
+    s->timed = s_clock && s_recording ? 1 + s_pre : 0;
     if (s_pre)
         r = vk.EndCommandBuffer(c[si.commandBufferCount++] = s->pre);
     if (s_recording && r == VK_SUCCESS)
@@ -185,6 +222,8 @@ uint64_t host_vk_submit(void)
         r = vk.QueueSubmit(vk.queue, 1, &si, s->fence);
         s->busy = r == VK_SUCCESS;
     }
+    if (!s->busy)
+        s->timed = 0;
     if (r != VK_SUCCESS)
         lost("submitting to the GPU", r);
     s->serial = ++s_serial;
@@ -840,6 +879,7 @@ static int device_usable(VkPhysicalDevice d, char *why, size_t n)
     for (i = 0; i < nq; i++)
         if (q[i].queueCount && (q[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
             vk.family = i;
+            s_time_mask = q[i].timestampValidBits >= 64 ? ~0ull : (1ull << q[i].timestampValidBits) - 1;
             return 1;
         }
     snprintf(why, n, "%s has no graphics queue", vk.props.deviceName);
@@ -954,6 +994,12 @@ static int device_make(char *why, size_t n)
         }
         s->cmd = cb[0];
         s->pre = cb[1];
+    }
+    if (s_time_mask) {
+        VkQueryPoolCreateInfo ti = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP,
+                                     SLOTS * 3, 0 };
+        if (vk.CreateQueryPool(vk.device, &ti, NULL, &s_clock) != VK_SUCCESS)
+            s_clock = VK_NULL_HANDLE;
     }
     if (vk.CreatePipelineCache(vk.device, &pi, NULL, &vk.cache) != VK_SUCCESS)
         vk.cache = VK_NULL_HANDLE;      /* pipelines compile without one */
@@ -1081,6 +1127,8 @@ void host_vk_close(void)
                 vk.FreeMemory(vk.device, s_block[i].mem, NULL);
             free(s_block[i].free);
         }
+        if (s_clock)
+            vk.DestroyQueryPool(vk.device, s_clock, NULL);
         if (vk.cache)
             vk.DestroyPipelineCache(vk.device, vk.cache, NULL);
         if (vk.DestroyDevice)
@@ -1098,5 +1146,7 @@ void host_vk_close(void)
     s_at = 0;
     s_recording = s_pre = 0;
     s_serial = 0;
+    s_clock = VK_NULL_HANDLE;
+    s_time_mask = s_time_end = s_gpu_ns = 0;
     /* s_lib stays open: drivers do not all survive being unloaded. */
 }

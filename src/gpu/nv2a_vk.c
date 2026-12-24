@@ -159,7 +159,7 @@ static struct {
 
 static struct {
     uint32_t frames, clears, passes, submits, readbacks, seeds, seeds_skipped, merges, resolves, draws, tris, left_out,
-             programs, later, rt_direct, rt_copies, shadows, shared;
+             programs, later, rt_direct, rt_copies, shadows, shared, gpu_us;
 } s_st;
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -2094,12 +2094,28 @@ static void targets_drop(void)
 static void (*s_after_flip)(void);
 void nv2a_vk_set_after_flip(void (*f)(void)) { s_after_flip = f; }
 
+/* The GPU's work of the submits that ended since the last flip, for the Benchmark. */
+static void gpu_time(void)
+{
+    static uint64_t was;
+    uint64_t now = host_vk_gpu_ns();
+
+    if (now > was) {
+        s_st.gpu_us += (uint32_t)((now - was) / 1000);
+        host_tally(HOST_COUNT_GPU_NS, now - was);
+    }
+    if (now)
+        host_tally(HOST_COUNT_GPU_FRAMES, 1);
+    was = now;
+}
+
 static void vk_flip(void)
 {
     s_zc.r = NULL;
     if (!host_vk_dead())
         (void)submit();                 /* the GPU starts on what is left */
     host_vk_maker_frame();
+    gpu_time();
     s_frame++;
     s_st.frames++;
     if (s_verbose ? s_frame % 60 == 0 : s_frame % 600 == 0) {
@@ -2112,11 +2128,11 @@ static void vk_flip(void)
                         " %u read-backs, %u seeds (%u skipped), %u CPU writes merged, %u resolves,"
                         " %u frames shown without a copy, %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
                         " %u shaders compiled (%u from disk), %u pipelines made (%u ahead), %u us waited, %u vertex ranges sent (%u KB, %u KB hashed;"
-                        " %u held, %u KB)\n",
+                        " %u held, %u KB), %u us of the GPU a frame\n",
                 s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.later, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
                 s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, s_st.shared, up, kb, s_st.rt_direct,
                 s_st.rt_copies, s_st.shadows, p.compiled - was.compiled, p.loaded - was.loaded,
-                p.made - was.made, p.ahead - was.ahead, p.waited_us - was.waited_us, vn, vkb, vh, held, hkb);
+                p.made - was.made, p.ahead - was.ahead, p.waited_us - was.waited_us, vn, vkb, vh, held, hkb, s_st.gpu_us / s_st.frames);
         memset(&s_st, 0, sizeof s_st);
         was = p;
     }

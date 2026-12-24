@@ -44,7 +44,7 @@
     F(CmdSetDepthBias) F(CmdSetStencilCompareMask) F(CmdSetStencilWriteMask) F(CmdSetStencilReference) \
     F(CmdSetLineWidth) F(CmdDrawIndexed) F(CmdBindIndexBuffer) \
     F(CreateQueryPool) F(DestroyQueryPool) F(CmdResetQueryPool) F(CmdBeginQuery) F(CmdEndQuery) \
-    F(GetQueryPoolResults)
+    F(GetQueryPoolResults) F(CmdWriteTimestamp)
 
 typedef struct {
 #define F(n) PFN_vk##n n;
@@ -90,6 +90,9 @@ uint64_t host_vk_submit(void);
 int host_vk_wait(uint64_t serial);
 /* Are they, without waiting? */
 int host_vk_done(uint64_t serial);
+/* Nanoseconds the GPU has worked since host_vk_open, of the submits seen done (idle time between them is not in it).
+ * Stays 0 on a device without timestamps. */
+uint64_t host_vk_gpu_ns(void);
 
 /* A buffer of its own, mapped for as long as it lives. */
 typedef struct {

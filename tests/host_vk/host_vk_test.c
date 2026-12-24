@@ -130,6 +130,8 @@ static void run(uint32_t px[W * H], HostVkMakerStats *st)
     CHECK(host_vk_readback_buf(&back, W * H * 4));
     vk.CmdCopyImageToBuffer(host_vk_cmd(), img.img, img.layout, back.buf, 1, &cp);
     CHECK(host_vk_wait(host_vk_submit()));
+    CHECK(host_vk_gpu_ns() > 0 || !vk.props.limits.timestampComputeAndGraphics);
+    CHECK(host_vk_gpu_ns() < 60000000000ull);
     host_vk_buf_invalidate(&back);
     memcpy(px, back.map, W * H * 4);
     host_vk_maker_frame();
