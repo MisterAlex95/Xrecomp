@@ -839,6 +839,19 @@ static int frame_rank(uint32_t format, uint32_t pitch)
     return s_display_pitch && pitch == s_display_pitch * sx ? 2 : 1;
 }
 
+/* A surface's size on the screen, for note_drawn: its pixels without the
+ * anti-aliasing, twice, plus one when it has none. Of a frame and an
+ * anti-aliased scene of the same size the frame wins, whichever came last:
+ * D3D may stall for the flip only after the next scene is drawn, and Beyond
+ * Good & Evil then showed that scene, without the menu labels it adds to the
+ * frame, jumping between the two as the scene's clip changed. */
+static uint32_t frame_size(uint32_t format, uint32_t w, uint32_t h)
+{
+    uint32_t aa = (format >> 12) & 0xF;
+
+    return w * h / (aa == 2 ? 4 : aa ? 2 : 1) * 2 + !aa;
+}
+
 static void note_drawn(void)
 {
     int rank, held;
@@ -852,7 +865,8 @@ static void note_drawn(void)
     held = frame_rank(s_gpu.drawn_format, s_gpu.drawn_pitch);
     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
         && (rank < held || (rank == held
-            && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)))
+            && frame_size(s_gpu.format, s_gpu.clip_w, s_gpu.clip_h)
+               < frame_size(s_gpu.drawn_format, s_gpu.drawn_w, s_gpu.drawn_h))))
         return;
     s_gpu.drawn_stale = 0;
     s_gpu.drawn_offset = s_gpu.color_offset;
@@ -1600,6 +1614,29 @@ static void surface_swizzle_update(void)
                            &s_swz_mx, &s_swz_my);
 }
 
+/* What CLEAR_SURFACE covers on a linear surface, in real pixels: the clear
+ * rectangle (logical pixels, times the anti-aliasing, like the clip) inside
+ * the clip; the clip when the title sent none. Beyond Good & Evil blackens
+ * the two bars of its 640x340 picture this way, after the picture is in the
+ * frame: clearing the clip left the menu's labels on black. Returns 0 when
+ * nothing is left. */
+static int linear_clear_rect(uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1)
+{
+    uint32_t sx = s_gpu.aa_sx > 1.5f ? 2 : 1, sy = s_gpu.aa_sy > 1.5f ? 2 : 1;
+
+    *x0 = s_gpu.clip_x; *x1 = s_gpu.clip_x + s_gpu.clip_w;
+    *y0 = s_gpu.clip_y; *y1 = s_gpu.clip_y + s_gpu.clip_h;
+    if ((s_gpu.clear_rect_set & 3) == 3) {
+        uint32_t l = (s_gpu.clear_rect_h & 0xFFFF) * sx, r = ((s_gpu.clear_rect_h >> 16) + 1) * sx;
+        uint32_t u = (s_gpu.clear_rect_v & 0xFFFF) * sy, d = ((s_gpu.clear_rect_v >> 16) + 1) * sy;
+        if (l > *x0) *x0 = l;
+        if (r < *x1) *x1 = r;
+        if (u > *y0) *y0 = u;
+        if (d < *y1) *y1 = d;
+    }
+    return *x0 < *x1 && *y0 < *y1;
+}
+
 static void clear_surface(uint32_t param)
 {
     uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
@@ -1639,6 +1676,14 @@ static void clear_surface(uint32_t param)
             if (x1 > sw) x1 = sw;
             if (y1 > sh) y1 = sh;
             if (x0 >= x1 || y0 >= y1)
+                return;
+            surf.clip_x = x0;
+            surf.clip_y = y0;
+            surf.width = x1 - x0;
+            surf.height = y1 - y0;
+        } else if (((s_gpu.format >> 8) & 0xF) != 2) {
+            uint32_t x0, y0, x1, y1;
+            if (!linear_clear_rect(&x0, &y0, &x1, &y1))
                 return;
             surf.clip_x = x0;
             surf.clip_y = y0;
@@ -1691,13 +1736,16 @@ static void clear_surface(uint32_t param)
                 else if (bpp == 2)
                     ((uint16_t *)base)[i] = v16;
             }
-    } else
-    for (y = 0; y < s_gpu.clip_h; y++) {
+    } else {
+    uint32_t x0, y0, x1, y1;
+    if (!linear_clear_rect(&x0, &y0, &x1, &y1))
+        return;
+    for (y = y0; y < y1; y++) {
         uint8_t *row = mem + s_gpu.color_base
-                     + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+                     + (size_t)y * s_gpu.pitch;
         if (bpp == 4) {
-            uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
-            for (x = 0; x < s_gpu.clip_w; x++)
+            uint32_t *p = (uint32_t *)row;
+            for (x = x0; x < x1; x++)
                 p[x] = s_gpu.clear_color;
         } else if (bpp == 2) {
             /* The clear value is always given as A8R8G8B8; a 16-bit surface
@@ -1705,10 +1753,11 @@ static void clear_surface(uint32_t param)
             uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
                                   | ((s_gpu.clear_color >> 5) & 0x07E0)
                                   | ((s_gpu.clear_color >> 3) & 0x001F));
-            uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
-            for (x = 0; x < s_gpu.clip_w; x++)
+            uint16_t *p = (uint16_t *)row;
+            for (x = x0; x < x1; x++)
                 p[x] = v;
         }
+    }
     }
     s_gpu.clears++;
     /* Progress markers, interleaved with everything else in the log. The
@@ -3985,6 +4034,17 @@ static void zbuf_clear(void)
 {
     float *z = zbuf_current(1), v = zclear_value();
     size_t k;
+    uint32_t x0, y0, x1, y1, x, y;
+    if (z && ((s_gpu.format >> 8) & 0xF) != 2 && s_gpu.clip_w && s_gpu.clip_h) {
+        if (!linear_clear_rect(&x0, &y0, &x1, &y1))
+            return;
+        if (x1 - x0 < s_gpu.clip_w || y1 - y0 < s_gpu.clip_h) {     /* part of it */
+            for (y = y0; y < y1 && y < NV_ZBUF_H; y++)
+                for (x = x0; x < x1 && x < NV_ZBUF_W; x++)
+                    z[(size_t)y * NV_ZBUF_W + x] = v;
+            return;
+        }
+    }
     if (z)
         for (k = 0; k < (size_t)NV_ZBUF_W * NV_ZBUF_H; k++)
             z[k] = v;
