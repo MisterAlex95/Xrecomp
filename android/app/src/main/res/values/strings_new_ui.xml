@@ -38,4 +38,23 @@
     <string name="LAST_TROUBLE">Last problem</string>
     <string name="LAST_TROUBLE_DETAIL">The exact words of the last error the app showed, for a report.</string>
     <string name="TECHNICAL_NAME">Technical name: %1$s</string>
+    <string name="SHELF_BY_STATE">By state</string>
+    <string name="SHELF_BY_CONSOLE">By console</string>
+    <string name="SHELF_BY_NAME">By name</string>
+    <string name="SHELF_CONTINUE">Continue</string>
+    <string name="SHELF_FAVOURITES">Favourites</string>
+    <string name="SHELF_READY">Ready</string>
+    <string name="SHELF_PREPARING">Being prepared</string>
+    <string name="SHELF_TO_PREPARE">To prepare</string>
+    <string name="SHELF_BOOTS_ONLY">Only start</string>
+    <string name="SHELF_BROKEN">Do not work</string>
+    <string name="SHELF_MISSING">Files not found</string>
+    <string name="SHELF_NETWORK">On the network</string>
+    <string name="SHELF_FOUND">Found</string>
+    <string name="SHELF_PAGE">Game page</string>
+    <string name="SHELF_TRY">Try anyway</string>
+    <string name="SHELF_ALL_STATES">All states</string>
+    <string name="LIB_VIEW">View</string>
+    <string name="LIB_VIEW_ROWS">Rows</string>
+    <string name="LIB_VIEW_GRID">Grid</string>
 </resources>

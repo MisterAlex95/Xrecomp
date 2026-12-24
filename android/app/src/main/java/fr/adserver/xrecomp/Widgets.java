@@ -124,6 +124,15 @@ final class Widgets {
             return designWidth(b.width() - i.left - i.right, b.height() - i.top - i.bottom);
         }
 
+        /** The stage's design height for the activity's window now: DESIGN_H, more on a screen held upright. */
+        static int designHeight(android.app.Activity a) {
+            android.view.WindowMetrics m = a.getWindowManager().getCurrentWindowMetrics();
+            Rect b = m.getBounds();
+            Insets i = m.getWindowInsets().getInsets(WindowInsets.Type.displayCutout());
+            int w = Math.max(1, b.width() - i.left - i.right), h = Math.max(1, b.height() - i.top - i.bottom);
+            return Math.round(h / Math.min(w / (float)Theme.minW(w, h), h / (float)Theme.DESIGN_H));
+        }
+
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec), h = MeasureSpec.getSize(hSpec);
@@ -180,6 +189,14 @@ final class Widgets {
         private final Paint heroP = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private int glow = Theme.GLOW;
         private android.graphics.Bitmap hero;
+        /** The new interface's big picture (a game's art or its poster), on the right; coverOn: there is one. */
+        private android.graphics.Bitmap cover;
+        private boolean coverOn;
+        private int coverHue;
+        private String coverText = "";
+        private final Poster poster = new Poster();
+        private final RectF coverR = new RectF();
+        private Shader coverSide, coverFoot, coverTop;
         private Shader bg, glowS, heroS;
         private int shaderW = -1, shaderH = -1;
 
@@ -203,6 +220,46 @@ final class Widgets {
                 shaderW = -1;
                 invalidateSelf();
             }
+        }
+
+        /** A game's picture, on the right (above, upright), fading into the ground: no blur, two gradients. */
+        void setCover(android.graphics.Bitmap b, int hue, String initials) {
+            if (coverOn && b == cover && hue == coverHue && initials.equals(coverText))
+                return;
+            coverOn = true;
+            cover = b;
+            coverHue = hue;
+            coverText = initials;
+            invalidateSelf();
+        }
+
+        void clearCover() {
+            if (coverOn)
+                invalidateSelf();
+            coverOn = false;
+            cover = null;
+        }
+
+        boolean coverForTest() {
+            return coverOn;
+        }
+
+        private void drawCover(Canvas c, float w, float h) {
+            c.save();
+            c.clipRect(coverR);
+            poster.fill(c, coverR, cover, coverHue, coverText);
+            c.restore();
+            RectF r = coverR;
+            paint.setShader(coverSide);
+            if (coverSide != null)
+                c.drawRect(r, paint);
+            paint.setShader(coverFoot);
+            c.drawRect(r.left, r.top, r.right, r.bottom + 1, paint);
+            if (coverTop != null) {
+                paint.setShader(coverTop);
+                c.drawRect(r, paint);
+            }
+            paint.setShader(null);
         }
 
         int glowForTest() {
@@ -246,6 +303,22 @@ final class Widgets {
                 Shader mask = new android.graphics.ComposeShader(fx, fy, android.graphics.PorterDuff.Mode.DST_IN);
                 heroS = new android.graphics.ComposeShader(bs, mask, android.graphics.PorterDuff.Mode.DST_IN);
             }
+            if (Theme.portrait)
+                coverR.set(0, 0, w, h * 0.36f);
+            else
+                coverR.set(w * 0.40f, 0, w, h * 0.60f);
+            int ground = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h * 0.6f);
+            int none = ground & 0x00FFFFFF;
+            coverSide = Theme.portrait ? null
+                    : new LinearGradient(coverR.left, 0, coverR.left + coverR.width() * 0.62f, 0,
+                                         new int[] { ground, Theme.alpha(ground, 0.72f), none },
+                                         new float[] { 0, 0.4f, 1 }, Shader.TileMode.CLAMP);
+            coverTop = !Theme.portrait ? null   // the tabs are over the picture there
+                       : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 2.6f, new int[] { Theme.alpha(ground, 0.9f), Theme.alpha(ground, 0.75f), none },
+                                            new float[] { 0, 0.6f, 1 }, Shader.TileMode.CLAMP);
+            coverFoot = new LinearGradient(0, coverR.height() * (Theme.portrait ? 0.35f : 0.5f), 0, coverR.bottom, none,
+                                           Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h),
+                                           Shader.TileMode.CLAMP);
             shaderW = (int)w;
             shaderH = (int)h;
         }
@@ -267,6 +340,8 @@ final class Widgets {
                 c.drawRect(b, paint);
             }
             paint.setShader(null);
+            if (coverOn)
+                drawCover(c, w, h);
         }
     }
 
@@ -1770,6 +1845,50 @@ final class Widgets {
             c.restore();
         }
     }
+    // ---- StateLine: a game's real state, its shape and its words (the new interface) ----------------------------------
+
+    static final class StateLine extends View {
+        private PlayState state;
+        private String label = "";
+        private int color;
+        private final Paint markP = fill(0);
+        private final TextPaint tp = textPaint(Theme.T_BODY, Theme.MEDIUM, Theme.TEXT);
+
+        StateLine(Context c) {
+            super(c);
+        }
+
+        void set(PlayState s, String label, int color) {
+            state = s;
+            this.label = label;
+            this.color = color;
+            setContentDescription(label);
+            requestLayout();
+            invalidate();
+        }
+
+        String label() {
+            return label;
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            setMeasuredDimension(state == null ? 0 : Math.round(tp.measureText(label)) + 42,
+                                 Math.round(fm.descent - fm.ascent) + 8);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (state == null)
+                return;
+            float cy = getHeight() / 2f;
+            ShelvesView.mark(c, markP, state, 14, cy, 13, color);
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            c.drawText(label, 42, cy - (fm.ascent + fm.descent) / 2, tp);
+        }
+    }
+
     // ---- Chip: a status (a dot and its label) ------------------------------------------------------------------------
 
     /** A status worth saying (not « Ready »): a dot in its colour and its label in TEXT_DIM. No pill. */

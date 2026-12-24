@@ -934,6 +934,7 @@ public class LauncherActivity extends Activity {
         // A narrow stage (4:3, square) brings the tabs closer to the title, so French ones fit too.
         tl.leftMargin = Widgets.Stage.designWidth(this) < Widgets.HeroRow.STACK_BELOW + 2 * Theme.MARGIN_X
                         ? Theme.S5 : Theme.S6 + Theme.S5;
+        tabsLeft = tl.leftMargin;
         if (!upright)
             topBar.addView(topTabs, tl);
         else
@@ -982,6 +983,8 @@ public class LauncherActivity extends Activity {
 
     /** The footer's note, on its own line above the hints, on an upright stage. */
     private static final int NOTE_UPRIGHT_H = 56;
+    /** The tabs' place after the title (the library in rows, without a title, puts them on the margin). */
+    private int tabsLeft;
 
     /** The hero backdrop shows on Home and Preparing only; every other screen has the plain gradient and one glow. */
     private Bitmap heroFor(Screen s) {
@@ -1149,9 +1152,11 @@ public class LauncherActivity extends Activity {
         if (s != Screen.LIBRARY && backdrop != null)
             backdrop.setGlows(Theme.GLOW, Theme.GLOW2);   // the library's per-card glow stays there
         backdrop.setHero(heroFor(s));
+        backdrop.clearCover();
         building = true;
         setDimmed(false);
         Screen was = screen;
+        refreshing = s == screen;
         if (s != screen)
             lastInputAt = clock.getAsLong();
         screen = s;
@@ -1168,8 +1173,13 @@ public class LauncherActivity extends Activity {
         xAction = yAction = startAction = l1Action = r1Action = null;
         topRight.setText("");
         screenTitle.setMaxWidth(Integer.MAX_VALUE);
+        screenTitle.setVisibility(View.VISIBLE);
         gameCounts = null;
         topTabs.removeAllViews();
+        shelves = null;
+        poller.removeCallbacks(shelfArt);
+        if (!Theme.portrait)
+            ((LinearLayout.LayoutParams)topTabs.getLayoutParams()).leftMargin = tabsLeft;
         setTopBar(s != Screen.HOME && s != Screen.PREPARE && s != Screen.DIRECT && s != Screen.ROM_HOME);
         contextText = "";
         deleteArmedAt = 0;
@@ -1537,6 +1547,15 @@ public class LauncherActivity extends Activity {
             return runOnce(once, yAction);
         case KeyEvent.KEYCODE_BUTTON_START:
             return runOnce(once, startAction);
+        case KeyEvent.KEYCODE_BUTTON_L2:
+        case KeyEvent.KEYCODE_BUTTON_R2:
+            if (shelves != null) {   // wherever the focus is; a pad that sends both the key and the axis counts once
+                shelfKeys = true;
+                if (down && e.getRepeatCount() == 0)
+                    shelves.jump(k == KeyEvent.KEYCODE_BUTTON_R2 ? 1 : -1);
+                return true;
+            }
+            break;
         case KeyEvent.KEYCODE_BUTTON_L1:
             return runOnce(once, l1Action);
         case KeyEvent.KEYCODE_BUTTON_R1:
@@ -6127,6 +6146,7 @@ public class LauncherActivity extends Activity {
             // (not while the search is typed: the field and its keyboard would go)
             if (++libPolls % LIBRARY_POLL_EVERY == 0 && !libSearchTyped())
                 libraryCheckLater();
+            shelfProgress();
         } else if (screen == Screen.HOME && homePrep != null) {
             Prep now = prep();
             if (now != homePrep) {
@@ -7242,6 +7262,12 @@ public class LauncherActivity extends Activity {
                 fetchCovers(index != null ? index : new LibraryIndex());
         }
         LibraryView.State view = libView();
+        if (Theme.newUi && !view.grid && !libEntries.isEmpty()) {
+            buildShelves();
+            return;
+        }
+        if (!Theme.newUi)
+            view.show = null;   // (a filter of the new interface only)
         // Games of several consoles: each card says its console (an Xbox-only library looks as before), and the top
         // bar's tabs filter them (XBA-206: All, Xbox, GBA, PS1, N64; L1 / R1).
         libConsoles = LibraryView.consoles(libEntries);
@@ -7291,6 +7317,8 @@ public class LauncherActivity extends Activity {
             Widgets.PillRow bar = new Widgets.PillRow(this);
             libSearchPill = pill(bar, Icon.SEARCH, searchLabel(), false, this::openSearch);
             libSortPill = pill(bar, Icon.SORT, sortLabel(), false, this::stepSort);
+            if (Theme.newUi)
+                libShowPill = pill(bar, Icon.CHECK, showLabel(), false, this::stepShow);
             // XBA-319: Show (all / on this device / on the network), when some games are on the network
             libWherePill = libHasRemote() ? pill(bar, Icon.CLOUD, whereLabel(), false, this::stepWhere) : null;
             if (libWherePill == null)
@@ -7333,6 +7361,332 @@ public class LauncherActivity extends Activity {
         addHint("Y", R.string.HINT_OPTIONS, this::openOptions);
         if (gameRunning())
             setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
+    }
+
+    // ---- The library in rows (the new interface, « A1 »): LibraryShelves, ShelvesView ------------------------------
+
+    /** The rows, null on every other screen (and in the grid). */
+    private ShelvesView shelves;
+    /** show() builds the screen already shown again. */
+    private boolean refreshing;
+    private String shelfFocus;
+    private TextView shelfTitle, shelfMeta;
+    private Widgets.StateLine shelfState;
+    private Widgets.PillRow shelfButtons;
+    private Widgets.PillButton shelfPlay, shelfFresh, shelfPage;
+    private int shelfTrigger;
+    private boolean shelfKeys;
+    private Widgets.PillButton libShowPill;
+    /** The big picture follows the selection once it rests: running along a row loads nothing large. */
+    private final Runnable shelfArt = this::paintShelfArt;
+    private static final long SHELF_ART_MS = 90;
+
+    ShelvesView shelvesForTest() {
+        return shelves;
+    }
+
+    List<Widgets.PillButton> shelfButtonsForTest() {
+        return java.util.Arrays.asList(shelfPlay, shelfFresh, shelfPage);
+    }
+
+    private void buildShelves() {
+        LibraryView.State view = libView();
+        libConsoles = LibraryView.consoles(libEntries);
+        libBadges = libConsoles.size() > 1;
+        // The top bar: how the rows are made (L1 / R1), then Search and Options.
+        List<LibraryShelves.Order> orders = new ArrayList<>(java.util.Arrays.asList(LibraryShelves.Order.values()));
+        if (!libBadges) {   // one console: nothing to arrange by console
+            orders.remove(LibraryShelves.Order.CONSOLE);
+            if (view.order == LibraryShelves.Order.CONSOLE)
+                view.order = LibraryShelves.Order.STATE;
+        }
+        screenTitle.setVisibility(View.GONE);
+        if (!Theme.portrait)
+            ((LinearLayout.LayoutParams)topTabs.getLayoutParams()).leftMargin = 0;
+        String[] names = new String[orders.size()];
+        for (int i = 0; i < names.length; i++)
+            names[i] = getString(orders.get(i).label);
+        int active = orders.indexOf(view.order);
+        java.util.function.IntConsumer order = i -> {
+            view.order = orders.get(Math.floorMod(i, orders.size()));
+            saveLibView();
+            Log.i(TAG, "launcher: library: rows by " + view.order.name().toLowerCase(Locale.ROOT));
+            feedback.play(UiFeedback.Cue.MOVE, host);
+            shelfFocus = null;
+            refreshKeepingFocus();
+        };
+        l1Action = () -> order.accept(active - 1);
+        r1Action = () -> order.accept(active + 1);
+        LinearLayout tabs = rowLayout();
+        tabs.addView(new Widgets.Tabs(this, names, active, order::accept), lp(WRAP, MATCH));
+        topTabs.addView(tabs, lp(0, Theme.TOP_BAR_H, 1));
+        for (Object[] o : new Object[][] { { Icon.SEARCH, R.string.LIB_SEARCH, (Runnable)this::openShelfSearch },
+                                           { Icon.SLIDERS, R.string.HINT_OPTIONS, (Runnable)this::openOptions } }) {
+            Widgets.PillButton b = pill(topTabs, (Icon)o[0], getString((int)o[1]), false, (Runnable)o[2]);
+            b.setCompact(true);
+        }
+
+        // The selected game: its name, its real state, when it was played, and what can be done now.
+        LinearLayout col = column();
+        col.setClipChildren(false);
+        LinearLayout info = column();
+        if (Theme.portrait) {   // under the picture
+            info.setGravity(Gravity.BOTTOM);
+            info.setMinimumHeight(Math.round(Widgets.Stage.designHeight(this) * 0.36f) - 2 * Theme.TOP_BAR_H);
+        }
+        shelfTitle = Theme.oneLine(Theme.text(this, Theme.T_DISPLAY, Theme.MEDIUM, Theme.TEXT, ""));
+        info.addView(shelfTitle, lp(MATCH, WRAP));
+        LinearLayout line = rowLayout();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        shelfState = new Widgets.StateLine(this);
+        line.addView(shelfState, lp(WRAP, WRAP));
+        shelfMeta = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM, ""));
+        LinearLayout.LayoutParams ml = lp(0, WRAP, 1);
+        ml.leftMargin = Theme.S4;
+        line.addView(shelfMeta, ml);
+        LinearLayout.LayoutParams ll = lp(MATCH, WRAP);
+        ll.topMargin = Theme.S1;
+        info.addView(line, ll);
+        shelfButtons = new Widgets.PillRow(this);
+        shelfButtons.setClipChildren(false);
+        shelfPlay = pill(shelfButtons, Icon.PLAY, "", true, () -> {
+            LibraryScreen.Entry e = shelves.selected();
+            if (e != null)
+                libraryPrimary(e);   // starts, prepares, imports or downloads, as the label says
+        });
+        shelfFresh = pill(shelfButtons, null, getString(R.string.ROM_START), false, () -> {
+            LibraryScreen.Entry e = shelves.selected();
+            if (e != null)
+                playFresh(e);
+        });
+        shelfPage = pill(shelfButtons, null, getString(R.string.SHELF_PAGE), false, this::openShelfGame);
+        LinearLayout.LayoutParams bl = lp(MATCH, Theme.BUTTON_H);
+        bl.topMargin = Theme.S3;
+        info.addView(shelfButtons, bl);
+        col.addView(info, lp(MATCH, WRAP));
+
+        ShelvesView v = new ShelvesView(this);
+        shelves = v;
+        v.setArt(e -> LibraryScreen.artLoader(getFilesDir(), e));
+        v.setMarks(libBadges, view.favourites);
+        v.setListener(new ShelvesView.Listener() {
+            @Override
+            public void selected(LibraryScreen.Entry e) {
+                shelfSelected(e);
+            }
+
+            @Override
+            public void opened(LibraryScreen.Entry e) {
+                openShelfGame();
+            }
+
+            @Override
+            public void moved() {
+                feedback.play(UiFeedback.Cue.MOVE, v);
+            }
+        });
+        v.setOnClickListener(x -> {
+            LibraryScreen.Entry e = v.selected();
+            if (e == null)
+                return;
+            feedback.play(UiFeedback.Cue.SELECT, v);
+            if (playsNow(e))
+                libraryPrimary(e);
+            else
+                openGame(e);
+        });
+        // To the edges of the screen: a poster leaves under them, not at the margin.
+        LinearLayout.LayoutParams vl = lp(MATCH, 0, 1);
+        vl.topMargin = Theme.S3;
+        col.addView(focusable(v), vl);
+        body.addView(col, new FrameLayout.LayoutParams(MATCH, MATCH));
+        defaultFocus = v;
+        if (!refreshing)   // coming here: the rows; a refresh leaves the focus on the button it is on
+            focusMemory.remove(Screen.LIBRARY);
+
+        libCaption = Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM, "");
+        paintScanCaption();
+        String caption = libCaption.getText().toString();
+        Library.Record sel = games.selected();
+        fillShelves(focusTid != null ? focusTid : sel != null ? sel.titleId : null);
+
+        startAction = this::openOptions;
+        xAction = this::openShelfGame;
+        yAction = this::openShelfSearch;
+        addHint("A", R.string.HINT_SELECT, this::clickFocused);
+        addHint("X", R.string.SHELF_PAGE, xAction);
+        addHint("Y", R.string.LIB_SEARCH, yAction);   // (Start, the options, has its button at the top)
+        if (!view.query.isEmpty())
+            showShelfSearch();
+        if (gameRunning())
+            setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
+        else if (!caption.isEmpty())
+            setNote(caption.replace('\n', ' '), NOTE_INFO);
+    }
+
+    /** The rows of the entries as the view and the search want them; want: the game to select, null the same place. */
+    private void fillShelves(String want) {
+        LibraryView.State view = libView();
+        shelves.setShelves(LibraryShelves.of(libEntries, view.order, view), shelfFocus, want);
+        LibraryScreen.Entry e = shelves.selected();
+        if (e != null) {
+            shelfSelected(e);
+            return;
+        }
+        shelfTitle.setText(getString(R.string.LIB_NO_MATCH, view.query.trim()));
+        shelfState.set(null, "", 0);
+        shelfMeta.setText("");
+        shelfButtons.setVisibility(View.INVISIBLE);
+        backdrop.clearCover();
+    }
+
+    /** The game starts at once with A: ready, and nothing says it does not work. */
+    private static boolean playsNow(LibraryScreen.Entry e) {
+        return (e.chip == GameState.Chip.READY || e.chip == GameState.Chip.RUNNING)
+               && LibraryShelves.state(e) == PlayState.READY;
+    }
+
+    private boolean resumable(LibraryScreen.Entry e) {
+        return e.chip == GameState.Chip.READY
+               && GameStore.canResume(this, e.otherConsole() ? e.tid : "xbox-" + e.tid.toUpperCase(Locale.ROOT));
+    }
+
+    private void shelfSelected(LibraryScreen.Entry e) {
+        focusTid = e.tid;
+        shelfFocus = shelves.shelfId();
+        shelfTitle.setText(e.title());
+        paintShelfState(e, null);
+        boolean resume = resumable(e);
+        String label = playsNow(e) ? getString(resume ? R.string.ROM_RESUME : R.string.PLAY)
+                       : e.chip == GameState.Chip.READY ? getString(R.string.SHELF_TRY) : primaryLabel(e);
+        shelfButtons.setVisibility(View.VISIBLE);
+        shelfPlay.setVisibility(label == null ? View.GONE : View.VISIBLE);
+        if (label != null)
+            shelfPlay.set(e.chip == GameState.Chip.READY || e.chip == GameState.Chip.RUNNING ? Icon.PLAY : null, label,
+                          true);
+        shelfPlay.getLayoutParams().width = Math.max(PRIMARY_MIN_W, shelfPlay.naturalWidth());
+        shelfFresh.setVisibility(resume ? View.VISIBLE : View.GONE);
+        shelfButtons.requestLayout();
+        poller.removeCallbacks(shelfArt);
+        if (building)
+            paintShelfArt();
+        else
+            poller.postDelayed(shelfArt, SHELF_ART_MS);
+    }
+
+    /** The state's shape and word, then the console (when there are several) and when it was played. */
+    private void paintShelfState(LibraryScreen.Entry e, String progress) {
+        shelfState.set(LibraryShelves.state(e), progress != null ? progress : LibraryScreen.chipText(this, e),
+                       LibraryScreen.chipColor(e));
+        String meta = homeMeta(e.record == null ? 0 : e.record.lastPlayed, e.record == null ? 0 : e.record.playMs);
+        shelfMeta.setText(libBadges ? e.console().badge() + " · " + meta : meta);
+    }
+
+    /** The selected game being prepared: its step and what is left, each time the launcher polls. */
+    private void shelfProgress() {
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e == null || e.chip != GameState.Chip.PREPARING)
+            return;
+        PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(this, e.tid));
+        if (s != null && s.running())
+            paintShelfState(e, progressLine(s));
+    }
+
+    private void paintShelfArt() {
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e == null || backdrop == null)
+            return;
+        int hue = Poster.hue(e.remote != null ? e.console().id : e.tid);
+        String initials = TitleArt.initials(e.title());
+        Bitmap b = ArtCache.get(e.tid, LibraryScreen.artLoader(getFilesDir(), e), ArtCache.px(Theme.ART), a -> {
+            if (a != null && shelves != null && e == shelves.selected() && !isDestroyed())
+                backdrop.setCover(a, hue, initials);
+        });
+        backdrop.setCover(b, hue, initials);
+        libCompanion(e);
+    }
+
+    /** « From the start »: not where the player left off. */
+    private void playFresh(LibraryScreen.Entry e) {
+        if (e.directLaunch()) {
+            launchRom(e, true);
+            return;
+        }
+        selectEntry(e);
+        GameStore.requestFreshStart(this);
+        onPlay();
+    }
+
+    private void openShelfGame() {
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e != null)
+            openGame(e);
+    }
+
+    /** Y: a text field in the place of the tabs; the rows become what matches. B closes it. */
+    private void openShelfSearch() {
+        if (shelves == null)
+            return;
+        showShelfSearch();
+        showSearchKeyboard();
+    }
+
+    private void showShelfSearch() {
+        if (libSearch != null)
+            return;
+        libSearch = searchField();
+        topTabs.removeViewAt(0);
+        LinearLayout.LayoutParams p = lp(0, Theme.BUTTON_H, 1);
+        p.rightMargin = Theme.S3;
+        topTabs.addView(libSearch, 0, p);
+        focusables.add(0, libSearch);
+    }
+
+    /** Options › View: the rows, or every game in one grid (its filters: sort, state, console). */
+    private void setGrid(boolean on) {
+        LibraryView.State view = libView();
+        view.grid = on;
+        saveLibView();
+        Log.i(TAG, "launcher: library: " + (on ? "grid" : "rows"));
+        show(Screen.LIBRARY, 0);
+    }
+
+    private String showLabel() {
+        PlayState s = libView().show;
+        return getString(s == null ? R.string.SHELF_ALL_STATES : shelfName(s));
+    }
+
+    private static int shelfName(PlayState s) {
+        switch (s) {
+        case READY: return R.string.SHELF_READY;
+        case PREPARING: return R.string.SHELF_PREPARING;
+        case TO_PREPARE: return R.string.SHELF_TO_PREPARE;
+        case BOOTS_ONLY: return R.string.SHELF_BOOTS_ONLY;
+        case BROKEN: return R.string.SHELF_BROKEN;
+        default: return R.string.SHELF_MISSING;
+        }
+    }
+
+    /** A on the grid's state filter: every state, then each one that some game is in. */
+    private void stepShow() {
+        if (screen != Screen.LIBRARY || libContent == null)
+            return;
+        LibraryView.State view = libView();
+        PlayState[] all = PlayState.values();
+        int i = view.show == null ? -1 : view.show.ordinal();
+        PlayState next = null;
+        for (int j = i + 1; j < all.length && next == null; j++)
+            for (LibraryScreen.Entry e : libEntries)
+                if (LibraryShelves.state(e) == all[j]) {
+                    next = all[j];
+                    break;
+                }
+        view.show = next;
+        saveLibView();
+        fillLibrary(focusTid);
+        libShowPill.set(Icon.CHECK, showLabel(), false);
+        libShowPill.requestLayout();
+        feedback.play(UiFeedback.Cue.MOVE, libShowPill);
     }
 
     // ---- The library's view (XBA-206): sort, console filter, search, favourites, « Recently played » --------------
@@ -7566,43 +7920,7 @@ public class LauncherActivity extends Activity {
         if (screen != Screen.LIBRARY || libContent == null)
             return;
         if (libSearch == null) {
-            android.widget.EditText t = new android.widget.EditText(this);
-            t.setSingleLine(true);
-            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.T_ROW);
-            t.setTypeface(Theme.REGULAR);
-            t.setTextColor(Theme.TEXT_BRIGHT);
-            t.setHintTextColor(Theme.TEXT_DIM);
-            t.setHint(R.string.LIB_SEARCH_HINT);
-            t.setPadding(Theme.S4, 0, Theme.S4, 0);
-            t.setGravity(Gravity.CENTER_VERTICAL);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor(Theme.alpha(Theme.PANEL_HI, 0.9f));
-            bg.setCornerRadius(Theme.BUTTON_H / 2f);
-            bg.setStroke(3, Theme.ACCENT);
-            t.setBackground(bg);
-            t.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                           | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            t.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
-            t.setText(libView().query);
-            t.setSelection(t.getText().length());
-            t.addTextChangedListener(new android.text.TextWatcher() {
-                @Override
-                public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
-
-                @Override
-                public void onTextChanged(CharSequence c, int a, int b, int d) {}
-
-                @Override
-                public void afterTextChanged(android.text.Editable e) {
-                    onSearchTyped(e.toString());
-                }
-            });
-            t.setOnEditorActionListener((v, action, ev) -> {
-                searchDone();
-                return true;
-            });
+            android.widget.EditText t = searchField();
             LinearLayout bar = (LinearLayout)libSearchPill.getParent();
             bar.addView(t, bar.indexOfChild(libSearchPill), lp(SEARCH_W, Theme.BUTTON_H));
             libSearchPill.setVisibility(View.GONE);
@@ -7610,6 +7928,10 @@ public class LauncherActivity extends Activity {
             focusables.add(0, t);
             libSearch = t;
         }
+        showSearchKeyboard();
+    }
+
+    private void showSearchKeyboard() {
         libSearch.requestFocus();
         android.view.inputmethod.InputMethodManager imm = getSystemService(
                 android.view.inputmethod.InputMethodManager.class);
@@ -7618,10 +7940,56 @@ public class LauncherActivity extends Activity {
         Log.i(TAG, "launcher: library: search opened");
     }
 
+    /** The search's text field: the games follow each letter; the keyboard's Search (or Enter) goes to them. */
+    private android.widget.EditText searchField() {
+        android.widget.EditText t = new android.widget.EditText(this);
+        t.setSingleLine(true);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.T_ROW);
+        t.setTypeface(Theme.REGULAR);
+        t.setTextColor(Theme.TEXT_BRIGHT);
+        t.setHintTextColor(Theme.TEXT_DIM);
+        t.setHint(R.string.LIB_SEARCH_HINT);
+        t.setPadding(Theme.S4, 0, Theme.S4, 0);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Theme.alpha(Theme.PANEL_HI, 0.9f));
+        bg.setCornerRadius(Theme.BUTTON_H / 2f);
+        bg.setStroke(3, Theme.ACCENT);
+        t.setBackground(bg);
+        t.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                       | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        t.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        t.setText(libView().query);
+        t.setSelection(t.getText().length());
+        t.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+
+            @Override
+            public void onTextChanged(CharSequence c, int a, int b, int d) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                onSearchTyped(e.toString());
+            }
+        });
+        t.setOnEditorActionListener((v, action, ev) -> {
+            searchDone();
+            return true;
+        });
+        return t;
+    }
+
     private void onSearchTyped(String q) {
-        if (screen != Screen.LIBRARY || libContent == null)
+        if (screen != Screen.LIBRARY || libContent == null && shelves == null)
             return;
         libView().query = q;
+        if (shelves != null) {
+            fillShelves(null);
+            return;
+        }
         fillLibrary(focusTid);
         libSearchPill.set(Icon.SEARCH, searchLabel(), false);
     }
@@ -7629,7 +7997,9 @@ public class LauncherActivity extends Activity {
     /** The keyboard's Search: the keyboard goes, the focus to the first game found. */
     private void searchDone() {
         hideKeyboard();
-        if (!libCards.isEmpty())
+        if (shelves != null)
+            shelves.requestFocus();
+        else if (!libCards.isEmpty())
             libCards.get(0).requestFocus();
     }
 
@@ -7692,6 +8062,11 @@ public class LauncherActivity extends Activity {
         if (screen != Screen.LIBRARY)
             return;
         openSheet(R.string.HINT_OPTIONS);
+        if (Theme.newUi && !libEntries.isEmpty()) {
+            boolean grid = libView().grid;
+            sheetRow(getString(R.string.LIB_VIEW), () -> setGrid(!grid))
+                    .setValue(getString(grid ? R.string.LIB_VIEW_GRID : R.string.LIB_VIEW_ROWS));
+        }
         sheetRow(getString(R.string.LIB_RESCAN), this::rescanLibrary);
         sheetRow(getString(R.string.LIB_STORAGE), () -> go(Screen.STORAGE))
                 .setValue(getString(R.string.LIB_ST_FREE, size(freeSpace())));
@@ -8335,7 +8710,7 @@ public class LauncherActivity extends Activity {
             return true;
         for (int i = 0; i < now.size(); i++) {
             LibraryScreen.Entry a = now.get(i), b = shown.get(i);
-            if (!a.tid.equals(b.tid) || a.chip != b.chip || a.prepared != b.prepared || a.queuePos != b.queuePos
+            if (!a.tid.equals(b.tid) || a.chip != b.chip || a.play != null && b.play != null && a.play.state != b.play.state || a.prepared != b.prepared || a.queuePos != b.queuePos
                 || !netState(a).equals(netState(b)))
                 return true;
         }
@@ -8817,6 +9192,15 @@ public class LauncherActivity extends Activity {
             if (!c.active())
                 hkCapture = null;
             return true;
+        }
+        if (shelves != null && sheet == null && (e.getSource() & android.view.InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
+            // L2 / R2 of a pad that sends them as axes only: letter to letter, once per press
+            float l = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float r = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS));
+            int now = l > 0.6f ? -1 : r > 0.6f ? 1 : l < 0.3f && r < 0.3f ? 0 : shelfTrigger;
+            if (now != shelfTrigger && now != 0 && !shelfKeys)
+                shelves.jump(now);
+            shelfTrigger = now;
         }
         return super.dispatchGenericMotionEvent(e);
     }

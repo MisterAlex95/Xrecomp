@@ -38,4 +38,23 @@
     <string name="LAST_TROUBLE">Dernier problème</string>
     <string name="LAST_TROUBLE_DETAIL">Le texte exact de la dernière erreur affichée par l\'application, pour un rapport.</string>
     <string name="TECHNICAL_NAME">Nom technique : %1$s</string>
+    <string name="SHELF_BY_STATE">Par état</string>
+    <string name="SHELF_BY_CONSOLE">Par console</string>
+    <string name="SHELF_BY_NAME">Par nom</string>
+    <string name="SHELF_CONTINUE">Continuer</string>
+    <string name="SHELF_FAVOURITES">Favoris</string>
+    <string name="SHELF_READY">Prêts</string>
+    <string name="SHELF_PREPARING">En préparation</string>
+    <string name="SHELF_TO_PREPARE">À préparer</string>
+    <string name="SHELF_BOOTS_ONLY">Démarrent seulement</string>
+    <string name="SHELF_BROKEN">Ne marchent pas</string>
+    <string name="SHELF_MISSING">Fichiers introuvables</string>
+    <string name="SHELF_NETWORK">Sur le réseau</string>
+    <string name="SHELF_FOUND">Trouvés</string>
+    <string name="SHELF_PAGE">Fiche</string>
+    <string name="SHELF_TRY">Essayer quand même</string>
+    <string name="SHELF_ALL_STATES">Tous les états</string>
+    <string name="LIB_VIEW">Affichage</string>
+    <string name="LIB_VIEW_ROWS">Rayons</string>
+    <string name="LIB_VIEW_GRID">Grille</string>
 </resources>
