@@ -283,7 +283,7 @@ static int ffp_capture(Nv2aVshOutput *out)
     uint32_t a, k, ns = 0, i;
     void *map;
 
-    if (!nv2a_gl_vsh_ffp_body(&s_rec.key, NV2A_GL_VSH_CAPTURE, 0, body, sizeof body))
+    if (!nv2a_gl_vsh_ffp_body(&s_rec.key, NV2A_GL_VSH_CAPTURE, 0, body, sizeof body, NULL))
         return 0;
     src[0] = nv2a_gl_glsl_header(NV2A_GL_ES);
     vs = glCreateShader(GL_VERTEX_SHADER);

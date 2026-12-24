@@ -8,7 +8,7 @@
 unsigned host_opt_off_bits;
 uint64_t host_counts[HOST_COUNTS];
 
-static const char *const s_opt_name[HOST_OPT_COUNT] = {"geom", "words"};
+static const char *s_opt_name[HOST_OPT_COUNT] = {"geom", "words", "renderer"};
 static unsigned s_opt_offered;
 
 void host_opt_set(int opt, int on)
@@ -22,6 +22,17 @@ void host_opt_set(int opt, int on)
 void host_opt_offer(int opt)
 {
     __atomic_or_fetch(&s_opt_offered, 1u << opt, __ATOMIC_RELAXED);
+}
+
+void host_opt_offer_as(int opt, const char *name)
+{
+    if (name) {
+        s_opt_name[opt] = name;
+        host_opt_offer(opt);
+    } else {
+        host_opt_set(opt, 1);
+        __atomic_and_fetch(&s_opt_offered, ~(1u << opt), __ATOMIC_RELAXED);
+    }
 }
 
 const char *host_opt_name(int i)

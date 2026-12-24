@@ -67,6 +67,7 @@ public class GameCrumbsTest {
         assertEquals("-2", GameCrumbs.code(GameMenu.STATE_EMPTY));
         assertEquals("cpu", GameCrumbs.renderer("0"));
         assertEquals("gl", GameCrumbs.renderer("1"));
+        assertEquals("vulkan", GameCrumbs.renderer("vulkan"));
         assertEquals("auto", GameCrumbs.renderer(null));
         assertEquals("other", GameCrumbs.renderer("vulkan;rm -rf"));
         for (String why : new String[] { "Back", "Guide", "Select+Start", "swipe", "panel", "anything else", null })

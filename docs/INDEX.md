@@ -66,6 +66,7 @@ One per stage, in the order you run them.
 - [D3D8LTCG Device Context](technical/d3d8ltcg-device-context.md) — Device field map, PB ring management, stub calling conventions
 - [Pushbuffer Executor](technical/pushbuffer-executor.md) — Executing a statically linked XDK D3D title's pushbuffer: DMA-engine walk, answering the title, fixed-function transform and lighting, anti-aliased surfaces, render back ends
 - [GPU Back End](technical/gpu-backend.md) — The pushbuffer drawn with GL 3.3 / GLES 3.0: vertex programs and fixed function as shaders, render targets on the GPU, present, internal resolution, aspect modes, frame cap and pacing, the default on Android, device checks
+- [Vulkan layer](technical/vulkan-layer.md) — `src/vk/`, what any console's Vulkan renderer stands on: device, memory, shaders and pipelines made in the background and kept on disk
 - [Frame Generation](technical/framegen.md) — LSFG frame generation: Vulkan compute bridge, shader cache from the user's Lossless.dll (DXBC translation), pacing of generated and real frames, cap and present-mode rules, fallback, licences and legal rules
 
 ### Preparing and checking a title

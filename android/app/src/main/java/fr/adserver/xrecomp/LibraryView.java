@@ -41,12 +41,13 @@ final class LibraryView {
         }
 
         Sort next() {
-            return values()[(ordinal() + 1) % values().length];
+            Sort n = values()[(ordinal() + 1) % values().length];
+            return n == CONSOLE && XboxOnly.on ? n.next() : n;
         }
 
         static Sort parse(String s) {
             for (Sort x : values())
-                if (x.name().equalsIgnoreCase(s))
+                if (x.name().equalsIgnoreCase(s) && !(x == CONSOLE && XboxOnly.on))
                     return x;
             return NAME;
         }

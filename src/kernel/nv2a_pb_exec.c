@@ -60,8 +60,14 @@
 #if defined(_WIN32)
 #include <windows.h>
 #define NV_TLS __declspec(thread)
+#define NV_INLINE __forceinline
+#define NV_NOINLINE __declspec(noinline)
+#define NV_RESTRICT __restrict
 #else
 #define NV_TLS __thread
+#define NV_INLINE inline __attribute__((always_inline))
+#define NV_NOINLINE __attribute__((noinline))
+#define NV_RESTRICT __restrict
 #endif
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
@@ -1430,6 +1436,8 @@ static uint32_t tex_texel_bytes(uint32_t fmt);
 static uint32_t linear_twin(uint32_t fmt);
 static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
                         uint32_t *argb);
+static int decode_row(const Texture *t, uint32_t fmt, const uint8_t *NV_RESTRICT p, uint32_t n,
+                      uint32_t *NV_RESTRICT out);
 
 uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex)
 {
@@ -1542,49 +1550,52 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
             uint32_t mx, my, oy = 0;
             fmt = linear_twin(fmt);
             xbox_swizzle_masks(w, h, &mx, &my);
-            for (y = 0; y < h && ok; y++, oy = (oy - my) & my, out += w) {
-                uint32_t ox = 0;
-                if (fmt == 0x12) {                      /* A8R8G8B8 */
+            if (fmt != 0x12 && fmt != 0x1E) {
+                /* A row's texels brought together, then converted at once. */
+                uint32_t bytes = nv2a_tex_format(tex->color)->bytes;
+                uint8_t *row = (uint8_t *)malloc((size_t)w * 4u);
+                ok = row != NULL;
+                for (y = 0; y < h && ok; y++, oy = (oy - my) & my, out += w) {
+                    uint32_t ox = 0;
+                    if (bytes == 1)
+                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
+                            row[x] = p[ox | oy];
+                    else if (bytes == 2)
+                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
+                            ((uint16_t *)row)[x] = ((const uint16_t *)p)[ox | oy];
+                    else
+                        for (x = 0; x < w; x++, ox = (ox - mx) & mx)
+                            ((uint32_t *)row)[x] = p32[ox | oy];
+                    ok = decode_row(t, fmt, row, w, out);
+                }
+                free(row);
+            } else {
+                uint32_t a = fmt == 0x1E ? 0xFF000000u : 0; /* X8R8G8B8 */
+                for (y = 0; y < h; y++, oy = (oy - my) & my, out += w) {
+                    uint32_t ox = 0;
                     for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        out[x] = p32[ox | oy];
-                } else if (fmt == 0x1E) {               /* X8R8G8B8 */
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        out[x] = p32[ox | oy] | 0xFF000000u;
-                } else {
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        if (!decode_texel(t, fmt, p, ox | oy, &out[x])) {
-                            ok = 0;
-                            break;
-                        }
+                        out[x] = p32[ox | oy] | a;
                 }
             }
         } else {
-            for (y = 0; y < h && ok; y++, out += w) {
-                const uint8_t *row = mem + tex->offset + (size_t)y * tex->pitch;
-                if (fmt == 0x12) {                      /* LIN_A8R8G8B8 */
-                    memcpy(out, row, (size_t)w * 4u);
-                } else if (fmt == 0x1E) {               /* LIN_X8R8G8B8 */
-                    const uint32_t *r32 = (const uint32_t *)row;
-                    for (x = 0; x < w; x++)
-                        out[x] = r32[x] | 0xFF000000u;
-                } else {
-                    for (x = 0; x < w; x++)
-                        if (!decode_texel(t, fmt, row, x, &out[x])) {
-                            ok = 0;
-                            break;
-                        }
-                }
-            }
+            for (y = 0; y < h && ok; y++, out += w)
+                ok = decode_row(t, fmt, mem + tex->offset + (size_t)y * tex->pitch, w, out);
         }
         s_gpu.texs[0] = saved;
         return ok;
     }
-    for (y = 0; y < tex->height && ok; y++)
-        for (x = 0; x < tex->width; x++)
-            if (!sample_texture(x, y, &argb_out[(size_t)y * tex->width + x])) {
-                ok = 0;
-                break;
+    {
+        /* DXT: each block once, straight into its rows. */
+        const uint8_t *blk = (const uint8_t *)xbox_GetMemoryOffset() + tex->offset;
+        uint32_t bb = d3d8_format_dxt_block_bytes(tex->color), px[16], bx, by, n;
+        for (by = 0; by < tex->height; by += 4)
+            for (bx = 0; bx < tex->width; bx += 4, blk += bb) {
+                n = tex->width - bx < 4 ? tex->width - bx : 4;
+                d3d8_dxt_decode_block(blk, tex->color, px);
+                for (y = 0; y < 4 && by + y < tex->height; y++)
+                    memcpy(argb_out + (size_t)(by + y) * tex->width + bx, px + 4 * y, n * 4u);
             }
+    }
     s_gpu.texs[0] = saved;
     return ok;
 }
@@ -2041,11 +2052,9 @@ static uint32_t yuv_argb(uint32_t y, uint32_t cb, uint32_t cr, uint32_t a)
 /* Texel u of the row (or swizzled image) at p, in linear format fmt (a
  * swizzled format's linear twin): the format switch of sample_tex, apart so
  * that a volume's 3D Morton index reads through it too. */
-static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
-                        uint32_t *argb)
+static NV_INLINE int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
+                                  uint32_t *argb)
 {
-    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
-
     switch (fmt) {
 
     /* 32-bit, alpha-red-green-blue in the dword. */
@@ -2062,7 +2071,7 @@ static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32
     case 0x0B:                                      /* SZ_I8_A8R8G8B8 */
         if (!t->palette)
             return 0;
-        *argb = ((const uint32_t *)(mem + t->palette))[p[u]];
+        *argb = ((const uint32_t *)((const uint8_t *)xbox_GetMemoryOffset() + t->palette))[p[u]];
         return 1;
 
     /* 32-bit, other channel orders. The name gives the byte order from the
@@ -2256,6 +2265,44 @@ static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32
     default:
         return 0;
     }
+}
+
+/* Any other format, one texel a call: inlined, a loop would get a copy of itself for each. */
+static NV_NOINLINE int decode_texel_any(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
+                                        uint32_t *argb)
+{
+    return decode_texel(t, fmt, p, u, argb);
+}
+
+/* n texels from the start of the row at p. The formats games use most have a
+ * loop of their own (the switch folds, the compiler vectorises it). */
+static int decode_row(const Texture *t, uint32_t fmt, const uint8_t *NV_RESTRICT p, uint32_t n,
+                      uint32_t *NV_RESTRICT out)
+{
+    uint32_t x;
+
+#define ROW(f) case f: for (x = 0; x < n; x++) (void)decode_texel(t, f, p, x, &out[x]); return 1
+    switch (fmt) {
+    case 0x12:
+        memcpy(out, p, (size_t)n * 4u);
+        return 1;
+    ROW(0x10); ROW(0x11); ROW(0x13); ROW(0x1B); ROW(0x1C); ROW(0x1D); ROW(0x1E); ROW(0x1F); ROW(0x20);
+    ROW(0x3F);
+    case 0x0B: {
+        const uint32_t *pal = (const uint32_t *)((const uint8_t *)xbox_GetMemoryOffset() + t->palette);
+        if (!t->palette)
+            return 0;
+        for (x = 0; x < n; x++)
+            out[x] = pal[p[x]];
+        return 1;
+    }
+    default:
+        for (x = 0; x < n; x++)
+            if (!decode_texel_any(t, fmt, p, x, &out[x]))
+                return 0;
+        return 1;
+    }
+#undef ROW
 }
 
 static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)

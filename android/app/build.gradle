@@ -375,6 +375,8 @@ android {
                 systemProperty 'xba.screenshots', "${buildDir}/screenshots"
                 // The launcher's first start and Home's bubbles: every test but LauncherFirstStartTest starts past them.
                 systemProperty 'xba.guide', 'seen'
+                // Every console, which the app hides for now (XboxOnly): only XboxOnlyTest runs as the app does.
+                systemProperty 'xba.consoles', 'all'
                 maxHeapSize = '2g'
                 // The assertion's message in the CI log, not just its line: a failure seen
                 // only on the loaded CI host must say what it saw.

@@ -167,7 +167,7 @@ final class RecompConfig {
         new Option(Section.GRAPHICS, R.string.OPT_GPU, R.string.OPT_GPU_DETAIL,
                    keys("RECOMP_GPU"),
                    new Choice(R.string.VAL_AUTO, (String)null), new Choice(R.string.VAL_GPU_CPU, "0"),
-                   new Choice(R.string.VAL_GPU_GL, "1")),
+                   new Choice(R.string.VAL_GPU_GL, "1"), new Choice(R.string.VAL_GPU_VULKAN, "vulkan")),
         new Option(Section.GRAPHICS, R.string.OPT_GPU_FPS_CAP, R.string.OPT_GPU_FPS_CAP_DETAIL, keys("RECOMP_GPU_FPS_CAP"),
                    new Choice(R.string.VAL_AUTO, (String)null), new Choice(R.string.VAL_FPS_30, "30"),
                    new Choice(R.string.VAL_FPS_60, "60"), new Choice(R.string.VAL_OFF, "0")),
@@ -251,7 +251,7 @@ final class RecompConfig {
 
     /** The tab shows « All consoles » and « Xbox only » labels: Graphics or Audio with options of both kinds. */
     static boolean grouped(List<Option> tab, Section section) {
-        if (section != Section.GRAPHICS && section != Section.AUDIO)
+        if (XboxOnly.on || section != Section.GRAPHICS && section != Section.AUDIO)
             return false;
         boolean any = false, xbox = false;
         for (Option o : tab) {

@@ -895,6 +895,12 @@ public class GameMenuTest {
         assertNull(menu.row(GameMenu.Item.SCALE));
         assertNull(menu.row(GameMenu.Item.FILTER));
         assertNotNull(menu.row(GameMenu.Item.UPSCALE));
+        Widgets.MenuRow vk = menu.row(GameMenu.Item.VK_DRIVER);   // its Vulkan renderer's driver, next start
+        assertNotNull(vk);
+        assertFalse(menu.restartPending());
+        vk.performClick();
+        assertEquals(VkDrivers.SYSTEM, VkDrivers.of(activity).gameChoice("4D5300D1"));
+        assertTrue(menu.restartPending());
     }
 
     @Test
@@ -1656,6 +1662,30 @@ public class GameMenuTest {
         } finally {
             CrashReport.transport = CrashReport.HTTP;
         }
+    }
+
+    /** The other renderer does not start (the game says nothing is off): its passes go, the rest is measured. */
+    @Test
+    public void compareGoesOnWithoutARendererThatDoesNotStart() {
+        host.states = true;
+        host.times[2] = 1_700_000_000_000L;
+        menu.onStart();
+        menu.open("Back");
+        host.opts = List.of("geom", "vulkan");
+        menu.row(GameMenu.Item.BENCH).performClick();
+        idle(20);
+        menu.row(GameMenu.Item.BENCH_COMPARE).performClick();
+        idle(20);
+        playPass(40.0, "none");
+        playPass(35.0, "geom");
+        host.benchJson = xboxBench(10.5, 40.0, "none");   // asked for « vulkan »
+        idle(2000);
+        playPass(35.5, "geom");
+        assertTrue(menu.benchRunningForTest());
+        playPass(40.5, "none");
+        assertFalse(menu.benchRunningForTest());
+        assertEquals(List.of("none", "geom", "vulkan", "geom", "none", "none"), host.off);
+        assertEquals(GameMenu.Page.BENCH_RESULT, menu.page());
     }
 
     /** Compare waits while the menu is open, tries a refused load again, and stops when asked or when the state changes. */

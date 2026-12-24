@@ -1,5 +1,5 @@
-/* Synthetic Xbox frames through the real executor and GL back end, over a GL that does nothing: what is left is our own
- * CPU work and the GL calls we make. Nothing here comes from a game. Numbers of a PC: they compare two builds, they say
+/* Synthetic Xbox frames through the real executor and back end, over an OpenGL or a Vulkan that does nothing: what is
+ * left is our own CPU work and the calls we make. Nothing here comes from a game. Numbers of a PC: they compare two builds, they say
  * nothing of a phone's frame rate. Run it with run.sh (README.md).
  *
  *   bench SCENE [batches a frame] [frames]
@@ -9,9 +9,15 @@
  *   dynamic  half of them rewritten every frame
  *   walk     10 new objects a frame, as a camera crossing a level
  * RECOMP_PB_RUNS=0, RECOMP_GPU_GEOM_CACHE=0: without that optimisation.
- * REALGL=1 keeps the driver's state calls and drops the draws only. */
+ * RECOMP_GPU=vulkan: the Vulkan back end.
+ * REALGL=1 keeps the driver's state calls and drops the draws only (OpenGL), REALVK=1 the driver's recording of
+ * commands and drops their submission (Vulkan). */
 #include "../../../src/gpu/nv2a_gl.c"
 #include <math.h>
+#ifdef BENCH_VK
+#include "vk/host_vk_dev.h"
+#include "nv2a_gpu.h"
+#endif
 #include <time.h>
 #define MEM_BYTES (128u << 20)
 #define FB 0x00100000u
@@ -90,6 +96,44 @@ static void null_gl(void)
     epoxy_glMapBufferRange = stub_map; epoxy_glUnmapBuffer = stub_unmap; epoxy_glFenceSync = stub_fence;
     epoxy_glClientWaitSync = stub_wait; epoxy_glGetError = stub_err;
 }
+#ifdef BENCH_VK
+/* ---- the null Vulkan ---- */
+/* Commands (counted), then what goes with them and answers yes. The memory and the objects stay the driver's. */
+#define VK_VOIDS(X) X(CmdPipelineBarrier) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(CmdCopyImage) X(CmdBlitImage) \
+ X(CmdClearColorImage) X(CmdClearDepthStencilImage) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdClearAttachments) \
+ X(CmdBindPipeline) X(CmdSetViewport) X(CmdSetScissor) X(CmdPushConstants) X(CmdDraw) X(UpdateDescriptorSets) \
+ X(CmdBindDescriptorSets) X(CmdBindVertexBuffers) X(CmdSetBlendConstants) X(CmdSetDepthBias) \
+ X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetLineWidth) X(CmdDrawIndexed) \
+ X(CmdBindIndexBuffer) X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) X(CmdWriteTimestamp)
+#define VK_YES(X) X(QueueSubmit) X(ResetCommandPool) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetFences) \
+ X(WaitForFences) X(GetFenceStatus) X(ResetDescriptorPool)
+#define X(n) V_##n,
+enum { VK_VOIDS(X) VK_YES(X) V_AllocateDescriptorSets, V_N };
+#undef X
+static uint64_t s_vcalls[V_N];
+static const char *s_vn[] = {
+#define X(n) #n,
+VK_VOIDS(X) VK_YES(X) "AllocateDescriptorSets" };
+#undef X
+#define X(n) static void vstub_##n(void) { s_vcalls[V_##n]++; }
+VK_VOIDS(X)
+#undef X
+#define X(n) static VkResult vstub_##n(void) { s_vcalls[V_##n]++; return VK_SUCCESS; }
+VK_YES(X)
+#undef X
+static VkResult vstub_sets(VkDevice d, const VkDescriptorSetAllocateInfo *a, VkDescriptorSet *o)
+{ static uintptr_t n = 4096; uint32_t i; (void)d; s_vcalls[V_AllocateDescriptorSets]++; for (i = 0; i < a->descriptorSetCount; i++) o[i] = (VkDescriptorSet)(n += 16); return VK_SUCCESS; }
+static void null_vk(void)
+{
+    vk.DeviceWaitIdle(vk.device);
+    if (getenv("REALVK")) { *(void **)&vk.QueueSubmit = (void *)vstub_QueueSubmit; *(void **)&vk.WaitForFences = (void *)vstub_WaitForFences; *(void **)&vk.GetFenceStatus = (void *)vstub_GetFenceStatus; return; }
+#define X(n) *(void **)&vk.n = (void *)vstub_##n;
+    VK_VOIDS(X) VK_YES(X)
+#undef X
+    vk.AllocateDescriptorSets = vstub_sets;
+}
+#endif
+static int s_vulkan;
 static uint32_t rng = 1;
 static uint32_t rnd(void) { return rng = rng * 1103515245u + 12345u, rng >> 8; }
 static void put_vb(uint32_t at, uint32_t nv) { uint32_t i, k; for (i = 0; i < nv; i++) for (k = 0; k < 8; k++) { float f = (float)(rnd() % 640); memcpy(s_mem + at + 32 * i + 4 * k, &f, 4); } }
@@ -104,7 +148,7 @@ static void batch(uint32_t vb, uint32_t nv, uint32_t ni, uint32_t tex, uint32_t 
     for (k = 0; k < ni; k += 2) { uint32_t x, y; a = a * 1103515245u + 12345u + (uint32_t)dyn_ix; x = (a >> 8) % nv; y = (a >> 18) % nv; if (s_pb && !k) w(0x40000000u | (ni + 1) / 2 << 18 | 0x1800); if (s_pb) w(x | y << 16); else m(0x1800, x | y << 16); }
     m(0x17FC, 0);
 }
-static void flip(void) { Nv2aPresentSurface now, rd; memset(&now, 0, sizeof now); now.va = FB; now.pitch = 2560; now.bpp = 4; now.format = 8; now.w = 640; now.h = 480; (void)rd; m(0x0130, 0); gl_flip(); }
+static void flip(void) { Nv2aPresentSurface now, rd; memset(&now, 0, sizeof now); now.va = FB; now.pitch = 2560; now.bpp = 4; now.format = 8; now.w = 640; now.h = 480; (void)rd; m(0x0130, 0); if (!s_vulkan) gl_flip(); }
 static void frame(const char *sc, uint32_t f, uint32_t nb)
 {
     uint32_t i, nv = 120, ni = 240;
@@ -133,8 +177,18 @@ int main(int c, char **v)
     static const float M[16] = { 320, 0, 0, 320, 0, -240, 0, 240, 0, 0, 1, 0, 0, 0, 0, 1 };
     double *t = malloc(nf * sizeof *t), sum = 0;
     s_mem = calloc(1, MEM_BYTES);
-    setenv("RECOMP_PB_EXEC", "1", 1); setenv("RECOMP_GPU", "1", 1); setenv("RECOMP_GPU_SHADER_WAIT_MS", "600000", 1);
+    setenv("RECOMP_PB_EXEC", "1", 1); setenv("RECOMP_GPU", "1", 0); setenv("RECOMP_GPU_SHADER_WAIT_MS", "600000", 1);
+#ifdef BENCH_VK
+    s_vulkan = !strcmp(getenv("RECOMP_GPU"), "vulkan");
+    if (s_vulkan) { if (!nv2a_gpu_install_from_env() || !vk.device) { puts("no Vulkan"); return 77; } }
+    else
+#endif
     if (!nv2a_gl_install_from_env()) return 1;
+    /* As with a window: frames go there, not to guest memory. */
+    nv2a_gl_set_display_size(640, 480); setenv("RECOMP_GPU_SCALE", "1", 1);
+#ifdef BENCH_VK
+    nv2a_gpu_set_display_size(640, 480);
+#endif
     m(0x0208, 0x0128); m(0x0200, 640u << 16); m(0x0204, 480u << 16); m(0x020C, 2560 | 2560u << 16); m(0x0210, FB); m(0x0214, 0x00300000);
     m(0x0358, 0x01010101u); m(0x1D94, 0xF3);
     for (i = 0; i < 16; i++) mf(0x0680 + 4 * i, M[i]);
@@ -147,13 +201,23 @@ int main(int c, char **v)
     for (i = 0; i < 64 * 0x8000; i += 4) { uint32_t r = rnd(); memcpy(s_mem + TEX + i, &r, 4); }
     for (i = 0; i < 8; i++) batch(VB + i * 4096, 24, 36, i, i, 0);
     flip();
+#ifdef BENCH_VK
+    if (s_vulkan) { null_vk(); goto ready; }
+#endif
     if (s_init <= 0) { puts("no GL"); return 77; }
     null_gl(); vb_drop_all(); ib_drop_all();
+ready:
     for (i = 0; i < 20; i++) frame(sc, i, nb);
     memset(s_calls, 0, sizeof s_calls); s_updata = 0;
+#ifdef BENCH_VK
+    memset(s_vcalls, 0, sizeof s_vcalls);
+#endif
     for (i = 0; i < nf; i++) { uint64_t t0 = xbox_HostNowNs(); frame(sc, 20 + i, nb); t[i] = (xbox_HostNowNs() - t0) / 1e6; sum += t[i]; }
     qsort(t, nf, sizeof *t, cmp);
-    printf("%-8s %u batches: median %.3f p95 %.3f p99 %.3f max %.3f mean %.3f ms/frame | up %.0f KB/f |", sc, nb, t[nf / 2], t[nf * 95 / 100], t[nf * 99 / 100], t[nf - 1], sum / nf, s_updata / 1024.0 / nf);
+    printf("%-6s %-8s %u batches: median %.3f p95 %.3f p99 %.3f max %.3f mean %.3f ms/frame | up %.0f KB/f |", s_vulkan ? "vulkan" : "opengl", sc, nb, t[nf / 2], t[nf * 95 / 100], t[nf * 99 / 100], t[nf - 1], sum / nf, s_updata / 1024.0 / nf);
     for (i = 0; i < C_N; i++) if (s_calls[i] / (double)nf >= 0.05) printf(" %s %.1f", s_cn[i], s_calls[i] / (double)nf);
+#ifdef BENCH_VK
+    for (i = 0; i < V_N; i++) if (s_vcalls[i] / (double)nf >= 0.05) printf(" %s %.1f", s_vn[i], s_vcalls[i] / (double)nf);
+#endif
     puts(""); return 0;
 }

@@ -112,7 +112,7 @@ final class VkDriverStore {
         case CRASHED:
             return R.string.VKD_LAST_CRASHED;
         case UNSUPPORTED:
-            return R.string.VKD_LAST_UNSUPPORTED;
+            return XboxOnly.text(R.string.VKD_LAST_UNSUPPORTED);
         case OPEN_FAILED:
             return R.string.VKD_LAST_OPEN_FAILED;
         case FAILED:

@@ -34,6 +34,13 @@
  *
  * The text is the common subset of "#version 330 core" and "#version 300
  * es"; the caller prepends nv2a_gl_glsl_header(). No GL calls here.
+ *
+ * NV2A_GL_VSH_VULKAN (RENDER only) writes a whole Vulkan shader instead
+ * (nv2a_vk_pipe.c): the uniforms are push constants (u_vp = 2/width,
+ * 2/height, 1/(zmax - zmin); u_psize; u_xf; u_fog), only constants
+ * info.c_lo .. c_lo + c_n - 1 are in its uniform buffer (set 2, binding 0),
+ * z comes out as 0 (SET_CLIP_MIN) to w and the device clips both ends, and
+ * the input formats are nv2a_vk_vsh_attr()'s.
  */
 #ifndef XBOXRECOMP_NV2A_GL_VSH_H
 #define XBOXRECOMP_NV2A_GL_VSH_H
@@ -45,11 +52,13 @@
 #define NV2A_GL_VSH_RENDER         0x0u
 #define NV2A_GL_VSH_CAPTURE        0x1u
 #define NV2A_GL_VSH_CLIP_DISTANCE  0x2u   /* RENDER only */
+#define NV2A_GL_VSH_VULKAN         0x4u   /* RENDER only */
 
 typedef struct {
     uint32_t inputs;        /* bit k: the program reads v[k] */
     uint32_t count;         /* instructions translated (through FINAL) */
     uint32_t relative;      /* reads c[a0.x + n] */
+    uint32_t c_lo, c_n;     /* the constants it can read, first and count (1 at least) */
 } Nv2aGlVshInfo;
 
 /* Write the shader body for the `count` instructions at `ins` (start slot
@@ -85,6 +94,15 @@ typedef struct {
 } Nv2aGlVshAttr;
 int nv2a_gl_vsh_attr(uint32_t type, uint32_t size, Nv2aGlVshAttr *out);
 
+/* The same for a Vulkan shader, which reads shorts as integers (the formats
+ * every device has) and three small components as four, the fourth then
+ * replaced: out->bytes is what the title's element holds, `kind` and `comps`
+ * what the input reads -- up to 2 bytes past it. NV2A_GL_ATTR_SHORT and _INT
+ * are integer inputs, _UBYTE normalised. */
+#define NV2A_GL_VSH_IN_SHORT  (1u << 2)     /* IN_AS_IS: integers */
+#define NV2A_GL_VSH_IN_W1     (2u << 2)     /* IN_AS_IS: w reads 1 */
+int nv2a_vk_vsh_attr(uint32_t type, uint32_t size, Nv2aGlVshAttr *out);
+
 /* nv2a_gl_vsh_body with input formats (see above); formats 0 is
  * nv2a_gl_vsh_body. */
 size_t nv2a_gl_vsh_body_fmt(const uint32_t (*ins)[4], uint32_t count, uint32_t flags,
@@ -100,7 +118,7 @@ size_t nv2a_gl_vsh_body_fmt(const uint32_t (*ins)[4], uint32_t count, uint32_t f
  * length, or 0 if it did not fit. tests/nv2a_gl_coverage compares it with
  * the CPU transform vertex by vertex. */
 size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *key, uint32_t flags, uint64_t formats,
-                            char *buf, size_t cap);
+                            char *buf, size_t cap, Nv2aGlVshInfo *info);
 
 /* The transform feedback varyings of NV2A_GL_VSH_CAPTURE, 8 vec4s. */
 extern const char *const nv2a_gl_vsh_capture_names[8];
