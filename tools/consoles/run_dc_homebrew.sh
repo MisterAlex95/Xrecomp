@@ -5,7 +5,7 @@
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/dc/<prog>.elf, our own programs). The linux
 # job has no corpus, so there the DC hello tests skip (77); this runs them for real, in a throwaway container of the
-# linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
+# tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
 # run_gba_packs.sh, run_n64_homebrew.sh and run_nds_homebrew.sh), without network: consoles/dc/tests built with
 # DC_HOMEBREW_DIR pointing at the corpus, then ctest -R '^dc_' (dc_sh4_ops / dc_rc_sh4_ops: synthetic SH-4 programs,
 # interpreted and lifted; dc_hello: the interpreter; dc_rc_hello: recompiled by the discovery loop; both compare the

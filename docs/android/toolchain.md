@@ -303,31 +303,33 @@ is chosen to keep that host up (on 2026-11-09, heavy jobs in parallel took Gitea
 
 | When | Jobs | Red when |
 |---|---|---|
-| Every PR from a branch of this repository | `linux`, then `android-toolkit` | a Linux test fails; the toolkit does not build with the NDK |
+| Every PR from a branch of this repository | `tests`, then `android-toolkit` | a test fails; the toolkit does not build with the NDK |
 | A PR from a fork | nothing (XBA-100: someone else's code never drives the host's Docker); a maintainer pushes the branch here to test it | |
-| Push to `main`, or by hand | `linux`, then `android-image` (publishes `shell-latest`), then `android-toolchain` (builds only on a key miss), then `android-apk` (publishes `xrecomp-latest`); then `linux-arm64` and `homebrew` (XBA-269: Thor first, arm64 is no longer a gate before the APK, and the APK chain takes the heavy-job lock first) | a Linux test fails; an arm64 failure that is not expected; the image, the toolkit or the shell APK does not build; the toolchain does not build or check; the XRecomp APK does not build or lacks a toolchain file or a licence |
-| Monday 02:30 (server time), or by hand with `device_tests` | `linux`, then `device-tests` | a test project that should build for Android does not |
+| Push to `main`, or by hand | `tests`, then `android-image` (publishes `shell-latest`), then `android-toolchain` (builds only on a key miss), then `android-apk` (publishes `xrecomp-latest`); then `homebrew` and `arm64-checks` (XBA-269: the APK chain takes the heavy-job lock first; neither gates it) | a test fails; the image, the toolkit or the shell APK does not build; the toolchain does not build or check; the XRecomp APK does not build or lacks a toolchain file or a licence; an arm64 check fails or is skipped |
+| Monday 02:30 (server time), or by hand with `device_tests` | `tests`, then `device-tests` | a test project that should build for Android does not |
 
 - **`android-toolkit`** builds the `toolkit` target of `android.Dockerfile` (compile only, `JOBS=4`) when the PR
   touches `src/`, `include/`, `android/`, `cmake/`, the root `CMakeLists.txt`, `tools/docker/android.Dockerfile` or
   the workflow. A first step diffs the PR against its merge base and decides; other PRs pass the job in seconds.
   The Android image layers are cached on the host: the compile takes a few minutes.
-- **`linux-arm64`**: the tests run under qemu-user to the end whatever fails, the image prints the report, then
-  `tools/ci/check_expected.py ctest` compares the JUnit files of ctest with `tools/ci/arm64-expected.txt`. Any failure
-  not listed fails the build, and so does a listed test that no longer fails (pass, skip or gone): remove its line,
-  in the same PR as the fix. Lines are `<project>/<test>` (`root/<test>` for the root build) or `<project>` for a
-  project that does not configure or build.
+- **`tests`** runs on the x86-64 host (`tools/docker/linux.Dockerfile`): the code the APK holds, not a Linux build we
+  publish. Nothing for macOS, Linux or Windows is built or published since 0.19.12.
+- **arm64, by hand**: `docker build -f tools/docker/linux-arm64.Dockerfile --target test .` runs the tests under
+  qemu-user, prints the report, then `tools/ci/check_expected.py ctest` compares ctest's JUnit files with
+  `tools/ci/arm64-expected.txt`. Any failure not listed fails the build, and so does a listed test that no longer fails
+  (pass, skip or gone): remove its line. Lines are `<project>/<test>` (`root/<test>` for the root build) or `<project>`
+  for a project that does not configure or build.
 - **`device-tests`** builds the `device-tests` stage (about 12 minutes) and prints its `build-report.md`;
   `tools/ci/check_expected.py android` compares it with `tools/ci/android-unbuilt.txt`, the projects that are not
   built for Android (Windows-only ones, `input_keyboard_sdl`). Same rule both ways. The bundle stays in the image.
-- **One heavy job at a time.** Every job but `linux` takes `tools/ci/heavy_lock.sh` before its Docker build and
+- **One heavy job at a time.** Every job but `tests` takes `tools/ci/heavy_lock.sh` before its Docker build and
   gives it back at the end. The lock is a created, never started container named `xba-ci-heavy` on the host's
   Docker (`docker create --name` is atomic); a job that waits prints who holds it every 5 minutes. A holder whose job
   container is gone (cancelled run) loses the lock at once; one that cannot be identified, after 4 hours.
   Not `concurrency:`: Gitea keeps one running and **one** pending job per group, and a newer job cancels the one
   already waiting, so with a main push chaining two heavy jobs a PR's job would be cancelled routinely. A stuck lock
   can be removed by hand: `docker rm xba-ci-heavy` on the host.
-- No tmpfs, `JOBS` at 4 in every image, the `linux` job is not under the lock (it ran on every PR before XBA-53).
+- No tmpfs, `JOBS` at 4 in every image, the `tests` job is not under the lock (it ran on every PR before XBA-53).
 
 To check the expected-failure files by hand:
 

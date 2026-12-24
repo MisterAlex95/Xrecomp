@@ -63,35 +63,20 @@ Downloads: the [GitHub releases](https://github.com/MisterAlex95/Xrecomp/release
 - `xrecomp-v<version>.apk`: the XRecomp Android app with the on-device Prepare. arm64-v8a, Android 11+.
   Release-signed (the same key as `xrecomp-latest`, so either updates the other in place) and **not debuggable**.
 - `xrecomp-v<version>.apk.sha256`.
-- `xrecomp-v<version>-macos-arm64.zip`: the Mac app (Apple silicon, macOS 14+) inside the toolkit folder it drives.
-  Ad-hoc signed, not notarized: run `xattr -dr com.apple.quarantine <the XRecomp folder>` once before opening it,
-  otherwise macOS blocks it or runs it from a translocated copy that cannot see its toolkit (Setup then asks for it).
-- `xrecomp-v<version>-linux-x86_64.tar.gz` and `xrecomp-v<version>-linux-arm64.tar.gz`: the toolkit for Linux
-  ([cli.md « Install »](../desktop/cli.md#install)), each built and smoke-tested on its own architecture (GitHub's Ubuntu 24.04 runners, XBA-87).
-  Up to 0.12 there was one `-linux.tar.gz`, x86-64 only.
-- `xrecomp-v<version>-windows-x86_64.zip` (**experimental**, XBA-89): the toolkit for Windows x86-64 with
-  `xrecomp.cmd`, Xbox games only (the console runtimes are POSIX-only). Needs Python 3 and Visual Studio's Build
-  Tools (docs/desktop/windows.md). Left out of a release when its CI job fails; the other files are not held back.
-- The **prebuilt runtime** of the desktop folders (XBA-86): `runtime/macos-arm64/` in the Mac zip,
-  `runtime/linux-x86_64/` and `runtime/linux-arm64/` in the Linux archives, `runtime/windows-x86_64/` (MSVC) in the
-  Windows zip (`tools/prepare/runtime.py`), so prepare builds a title with a C compiler alone, no CMake
-  (`tools/prepare/desktop_build.py`). On Linux and macOS its `bin/` has the console players (`gba_play`, `ps1_play`,
-  `n64_play`) that `./xrecomp play` starts (XBA-87); Windows has none.
-- A `.sha256` next to each.
 - `xrecomp-v<version>-symbols.tar.gz`: the APK's native libraries before Gradle stripped them, less their DWARF
   (« Crash symbols » below). Not needed to play.
-- **Frame generation** (LSFG, XBA-187) in every one of them: the APK has the Vulkan bridge in `libmain.so` and the
-  shader translator in `libxba_import.so` (Settings › Graphics › Frame generation, « Choose Lossless.dll »); the
-  desktop folders carry its pinned sources (`third_party/lsfg-sources`), which a game build compiles in by default.
+- **Frame generation** (LSFG, XBA-187): the APK has the Vulkan bridge in `libmain.so` and the shader translator in
+  `libxba_import.so` (Settings › Graphics › Frame generation, « Choose Lossless.dll »).
   Lossless.dll itself is never shipped: the player picks their own copy, from their Lossless Scaling install.
   Licences: NOTICE « Frame generation (LSFG) », `LICENSES/MIT-lsfg-vk.txt`, `LICENSES/Zlib-DXVK.txt`.
-- No game, no game data, no generated C: you prepare your own games on your device or computer.
+- No game, no game data, no generated C: you prepare your own games on your device.
 
-`xrecomp-latest` carries the same files, named `xrecomp-<commit>…`. The desktop files are built on GitHub's runners
-by `.github/workflows/desktop.yml` (each one is this repository's tree at the commit, `tools/ci/package_toolkit.sh`,
-plus `XRecomp.app` for the Mac) and attached once Gitea has published the release of that commit. The Windows zip is
-experimental: built and smoke-tested (a synthetic XBE prepared and started) on GitHub's Windows runner, no game played
-on Windows yet.
+`xrecomp-latest` carries the APK too, named `xrecomp-<commit>.apk`.
+
+**Android only since 0.19.12.** Up to 0.19.11 the releases also had desktop downloads (`-macos-arm64.zip`,
+`-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, `-windows-x86_64.zip`), built on GitHub's runners; they stay on those
+releases. The desktop code is still here: build the [Mac app](../macos/launcher.md#install) or use the
+[command line](../desktop/cli.md#install) from a checkout at the tag.
 
 Every XRecomp APK we publish (releases and `xrecomp-latest`) is signed with the same certificate, SHA-256:
 
@@ -101,8 +86,6 @@ BC:F2:04:46:E6:FE:38:6F:3C:FA:A1:B8:75:B2:5E:99:7A:77:0A:E6:1A:B2:48:68:DD:4C:9C
 
 Check a download with `apksigner verify --print-certs xrecomp-v<version>.apk` (Android SDK build-tools): its
 `Signer #1 certificate SHA-256 digest` must be the same, lower case without colons. Any other signer is not ours.
-
-The Mac app and the toolkit can also be built from the source at the tag ([README « Try it »](../../README.md#-try-it-in-five-minutes), the guides it links).
 
 ## Crash symbols
 
@@ -153,11 +136,8 @@ Releases are cut through a **release PR**, in the spirit of semantic-release / r
    version name `<version>+<commit>`) and publishes the release on Gitea and on GitHub with the notes. It stops
    without publishing when the notes file, the release key or `GH_RELEASE_TOKEN` is missing
    ([toolchain.md « Signing »](../android/toolchain.md#signing) lists the secrets).
-4. GitHub's `Desktop` workflow (`.github/workflows/desktop.yml`) runs on the tag when the mirror pushes it, waits
-   for that release, then attaches the macOS zip and the two Linux archives and appends a « Desktop » section to the
-   notes. A re-run of Gitea's release job recreates the release without them: re-run the Desktop run of the tag.
-5. Check the GitHub release page: the APK, the three desktop files, their checksums, the notes ending with
-   `signed with: release key`.
+4. Check the release page on Gitea and on GitHub: the APK, its checksum, the symbols and FFmpeg's source, the notes
+   ending with `signed with: release key`. Nothing else is attached: no other job runs for a release.
 
 By hand, without the PR, still works: write `docs/releases/xrecomp-v<version>.md` and its table row, merge them,
 and either let `release.yml` tag that merge (the notes file must be added by the last commit of the push) or tag a

@@ -1,5 +1,5 @@
 """title_guard.py (XBA-109): the toolkit is clean, and each rule fails on a planted violation in a synthetic tree.
-Runs with the rest of `pytest tools/` in the linux job; this is the CI guard itself."""
+Runs with the rest of `pytest tools/` in the tests job; this is the CI guard itself."""
 import os
 import subprocess
 import sys

@@ -3,7 +3,7 @@
 #
 #   tools/consoles/run_gc_homebrew.sh [CORPUS_DIR] [OUT_DIR]       (default: build/homebrew build/gc-homebrew)
 #
-# CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/gc/<prog>.dol, our own programs). The linux job
+# CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/gc/<prog>.dol, our own programs). The tests job
 # has no corpus, so there the GameCube tests skip (77); this runs them for real, in a throwaway container of the linux
 # job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
 # run_gba_packs.sh, run_n64_homebrew.sh and run_nds_homebrew.sh), without network: consoles/gc/tests built with

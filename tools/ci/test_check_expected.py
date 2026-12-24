@@ -1,4 +1,4 @@
-"""check_expected.py on synthetic reports (XBA-53). Runs with the rest of `pytest tools/` in the linux job."""
+"""check_expected.py on synthetic reports (XBA-53). Runs with the rest of `pytest tools/` in the tests job."""
 import os
 import subprocess
 import sys

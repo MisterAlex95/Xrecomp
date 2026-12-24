@@ -6,8 +6,8 @@
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/ps1/<prog>.exe / .cue, our own programs);
 # INPUTS_DIR what tools/consoles/ps1_test_inputs.sh wrote (OpenBIOS built from source, the JaCzekanski/ps1-tests
-# release; both MIT). The linux job has none of them, so there the EXE / BIOS tests skip (77); this runs them for real.
-# In a throwaway container of the linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag
+# release; both MIT). The tests job has none of them, so there the EXE / BIOS tests skip (77); this runs them for real.
+# In a throwaway container of the tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag
 # xba-linux-deps, shared with run_gba_packs.sh / run_n64_homebrew.sh), without network: consoles/ps1/tests built with
 # PS1_HOMEBREW_DIR / PS1_BIOS / PS1_TESTS_DIR pointing at them, then the whole PS1 ctest but the tests in
 # PS1_CI_EXCLUDE: the homebrew under OpenBIOS and the HLE BIOS (ps1_hb_* / ps1_hle_*, discs, mcard), recompiled in

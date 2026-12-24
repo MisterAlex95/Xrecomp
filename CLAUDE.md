@@ -23,7 +23,9 @@ Work language English (code, comments, commits, Plane). Chat with Alex in French
   (2026-11-14), which overwrites GitHub's branches: never merge on GitHub. Everything committed is public: no
   private hosts, IPs, credentials or personal data. Releases: `docs/releases/README.md`.
 - Thor first (Alex, 2026-11-16): titles are brought up and debugged directly on the AYN Thor; Linux arm64 is no
-  longer a gate before Android. Linux stays a build and test host (CI, upstream tests).
+  longer a gate before Android. Linux stays the test host (CI, upstream tests).
+- **Android only** (Alex, 2026-12-24): CI builds and publishes the APK only, nothing for macOS, Linux or Windows, and no
+  job runs on his Mac. The desktop code stays: he brings games up locally on his Mac.
 - Agents cannot test on a device: label « Device » + a numbered check list for Alex.
 
 ## Upstream landmarks

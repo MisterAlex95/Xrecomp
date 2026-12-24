@@ -4,8 +4,8 @@
 #   tools/consoles/run_n64_homebrew.sh [CORPUS_DIR] [OUT_DIR] [OPEN_DIR]   (default: build/homebrew build/n64-homebrew)
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/n64/<prog>.z64 + .elf, our own programs). The
-# linux job has no corpus, so there every N64 ROM test skips (77); this runs them for real. In a throwaway container
-# of the linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
+# tests job has no corpus, so there every N64 ROM test skips (77); this runs them for real. In a throwaway container
+# of the tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
 # run_gba_packs.sh), without network: consoles/n64/tests built with N64_HOMEBREW_DIR pointing at the corpus, then
 #   ctest -R '^n64_(runtime|pack|(rc_)?hb_|(rc_)?state_|rewind_hb_|cheats_hb_)'
 # the runtime's headless runs of gfx.z64, the pack identity, each program under n64_run --result (interpreter) and

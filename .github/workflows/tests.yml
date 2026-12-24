@@ -1,5 +1,5 @@
-# The public GitHub mirror's check: the Linux build and every test (tools/docker/linux.Dockerfile, the same as the
-# linux job of .gitea/workflows/ci.yml). Gitea ignores .github/workflows while .gitea/workflows exists, so this runs
+# The public GitHub mirror's check: every test, on Linux (tools/docker/linux.Dockerfile, the same as the
+# tests job of .gitea/workflows/ci.yml). Gitea ignores .github/workflows while .gitea/workflows exists, so this runs
 # only on GitHub: on what the mirror pushes, and on pull requests, which never touch the maintainers' machine here.
 # Three parallel jobs (the Dockerfile's PART): the root build + ctest + pytest, and the C test projects in two slices.
 # Together they are what PART=all runs on Gitea. gba-corpus is the GBA half of Gitea's homebrew job (XBA-180): the GBA
@@ -8,7 +8,7 @@
 # homebrew built (libdragon image) and run through consoles/n64/tests (tools/consoles/run_n64_homebrew.sh).
 # ps1-corpus is its PS1 half (XBA-200): the PS1 homebrew built (PSn00bSDK image), OpenBIOS built and ps1-tests fetched
 # (tools/consoles/ps1_test_inputs.sh), the whole consoles/ps1/tests ctest run (tools/consoles/run_ps1_tests.sh).
-name: Linux
+name: Tests
 
 on:
   push:
@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-${{ github.ref }}
+  group: tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,7 +39,7 @@ jobs:
           set -o pipefail
           # Failed C tests become annotations (run_c_tests.sh's "XBR-FAIL" lines): readable without a GitHub login.
           docker build -f tools/docker/linux.Dockerfile --target test --build-arg PART="${{ matrix.part }}" \
-            --progress=plain -t xrecomp-linux . 2>&1 | tee build.log || {
+            --progress=plain -t xrecomp-tests . 2>&1 | tee build.log || {
             rc=$?
             grep -o 'XBR-FAIL .*' build.log | sed 's/^XBR-FAIL //' | awk -F': ' '{ m[$1] = m[$1] "%0A" substr($0, length($1) + 3) }
               END { for (p in m) print "::error title=" p "::" substr(m[p], 4) }' | head -n 10
@@ -47,7 +47,7 @@ jobs:
       - name: Test report
         if: always()
         run: |
-          docker run --rm xrecomp-linux sh -c 'cat /reports/c-tests.md 2>/dev/null; tail -n 3 /reports/pytest.txt 2>/dev/null; grep -E "Hits|Misses" /reports/ccache.txt 2>/dev/null | head -2' \
+          docker run --rm xrecomp-tests sh -c 'cat /reports/c-tests.md 2>/dev/null; tail -n 3 /reports/pytest.txt 2>/dev/null; grep -E "Hits|Misses" /reports/ccache.txt 2>/dev/null | head -2' \
             >> "$GITHUB_STEP_SUMMARY" || true
 
   gba-corpus:

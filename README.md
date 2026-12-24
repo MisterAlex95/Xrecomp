@@ -5,7 +5,7 @@
 <p align="center"><b>Your console games, rebuilt as native apps.</b><br>
 No emulator. No JIT. The game's machine code becomes C, then a real executable for your phone or computer.</p>
 
-<p align="center"><a href="https://github.com/MisterAlex95/Xrecomp/actions/workflows/linux.yml"><img src="https://github.com/MisterAlex95/Xrecomp/actions/workflows/linux.yml/badge.svg" alt="Linux tests"></a> <a href="https://github.com/MisterAlex95/Xrecomp/releases/latest"><img src="https://img.shields.io/github/v/release/MisterAlex95/Xrecomp?label=release" alt="Latest release"></a> <img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"> <img src="https://img.shields.io/badge/consoles-Xbox%20%C2%B7%20Xbox%20360%20%C2%B7%20GameCube%20%C2%B7%20N64%20%C2%B7%20PS1%20%C2%B7%20GBA-green" alt="Consoles"></p>
+<p align="center"><a href="https://github.com/MisterAlex95/Xrecomp/actions/workflows/tests.yml"><img src="https://github.com/MisterAlex95/Xrecomp/actions/workflows/tests.yml/badge.svg" alt="Tests"></a> <a href="https://github.com/MisterAlex95/Xrecomp/releases/latest"><img src="https://img.shields.io/github/v/release/MisterAlex95/Xrecomp?label=release" alt="Latest release"></a> <img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"> <img src="https://img.shields.io/badge/consoles-Xbox%20%C2%B7%20Xbox%20360%20%C2%B7%20GameCube%20%C2%B7%20N64%20%C2%B7%20PS1%20%C2%B7%20GBA-green" alt="Consoles"></p>
 
 <p align="center">
 <a href="#-try-it-in-five-minutes">Try it</a> ·
@@ -59,7 +59,7 @@ once, press **Play**. The whole recompiler (Python, capstone, LLVM) runs on the 
 - 🖼️ **Better than the original.** PS1 and N64 at 2×, 4× or 8× internal resolution, frame generation (LSFG) on every
   console, custom Vulkan drivers (Mesa Turnip) downloaded from the app.
 - 📦 **One game, one app.** Turn a prepared game into its own standalone Android or macOS app.
-- 🧪 **Tested like a compiler.** Linux x86-64 and arm64 CI on every push, a conformance suite that checks lifted C
+- 🧪 **Tested like a compiler.** Every test runs on every push, a conformance suite that checks lifted C
   against a real x86 CPU, and the community test ROMs of each console (n64-systemtest, jsmolka/gba-tests, …).
 
 ## 🚀 Try it in five minutes
@@ -76,14 +76,10 @@ once, press **Play**. The whole recompiler (Python, capstone, LLVM) runs on the 
 3. **Prepare**, then **Play**. N64 on Adreno: pick a Turnip driver in Settings › Graphics
    ([details](docs/android/app-shell.md#vulkan-drivers)).
 
-**macOS** (Apple Silicon / Intel): download the `-macos-arm64.zip` from the same release, clear the quarantine flag
-and open `XRecomp.app` ([Mac guide](docs/macos/launcher.md#install)).
-
-**Linux** (x86-64 / arm64): download the `-linux-*.tar.gz`, install the dependencies, then
-`./xrecomp prepare game.iso` and `./xrecomp play game` ([command line guide](docs/desktop/cli.md#install)).
-
-**Windows** (x86-64, experimental, Xbox games only): the `-windows-x86_64.zip` and `xrecomp.cmd`, with Python and
-Visual Studio's Build Tools ([Windows guide](docs/desktop/windows.md)).
+**On a computer**: the releases carry the Android app only since 0.19.12. The macOS, Linux and (experimental) Windows
+code stays in the repository, built from a checkout: [Mac app](docs/macos/launcher.md#install),
+[command line](docs/desktop/cli.md#install), [Windows](docs/desktop/windows.md). The desktop downloads of 0.19.11 and
+earlier stay on their release pages.
 
 ## 🎮 What's running today
 
@@ -99,9 +95,9 @@ Visual Studio's Build Tools ([Windows guide](docs/desktop/windows.md)).
 | Host | Play | Prepare | Front end |
 |---|---|---|---|
 | **Android** arm64, GLES 3.0 | ✅ | ✅ on the device | XRecomp app (AYN Thor first): launcher, gamepad UI, dual screen and single screen (16:9, 4:3, 1:1) |
-| **macOS** | ✅ | ✅ | XRecomp.app, or the command line |
-| **Linux** x86-64 / arm64 | ✅ | ✅ | command line |
-| **Windows** x86-64 | ⚠️ experimental, Xbox only | ⚠️ experimental | command line (`xrecomp.cmd`) |
+| **macOS** | ✅ | ✅ | XRecomp.app or the command line, built from source |
+| **Linux** x86-64 / arm64 | ✅ | ✅ | command line, from source |
+| **Windows** x86-64 | ⚠️ experimental, Xbox only | ⚠️ experimental | command line (`xrecomp.cmd`), from source |
 
 Coming next, as spikes for now (a homebrew hello world recompiled and checked headless on Linux, nothing in the
 app): Nintendo DS, PSP, PlayStation 2, Dreamcast, Nintendo 3DS and Windows PC games. Order and scope:

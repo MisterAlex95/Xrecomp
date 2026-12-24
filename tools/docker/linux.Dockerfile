@@ -38,7 +38,7 @@ ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} \
 # 1. the toolkit itself, and the two tests the root build lists
 # 2. every self-contained C test project under tests/ (report in /reports/c-tests.md)
 # 3. the Python side (lifter unit tests, and the console pipelines' under consoles/, XBA-146), on pytest-xdist workers
-# PART splits that for parallel CI jobs (.github/workflows/linux.yml): all (default, everything, as Gitea runs it),
+# PART splits that for parallel CI jobs (.github/workflows/tests.yml): all (default, everything, as Gitea runs it),
 # python (1 and 3), or c-K/N (the K-th of N slices of 2, tools/run_c_tests.sh XBR_SHARD).
 # ccache (tools/run_c_tests.sh): the projects that rebuild the runtime share its objects within a run, and the cache
 # mount keeps them between runs on the same host (BuildKit, capped at CCACHE_MAXSIZE; a fresh GitHub runner starts

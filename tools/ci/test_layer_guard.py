@@ -1,5 +1,5 @@
 """layer_guard.py (profile-free WP6, XBA-236): the shipped profiles/ tree holds no layer (no title layer either), and
-each rule fails on a planted layer in a synthetic tree. Runs with the rest of `pytest tools/` in the linux job: this is the CI check."""
+each rule fails on a planted layer in a synthetic tree. Runs with the rest of `pytest tools/` in the tests job: this is the CI check."""
 import json
 import os
 import subprocess

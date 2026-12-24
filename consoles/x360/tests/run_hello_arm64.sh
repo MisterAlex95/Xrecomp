@@ -5,7 +5,7 @@
 #   docker run --rm -v "$PWD:/src" -w /src xba-arm64-deps sh consoles/x360/tests/run_hello_arm64.sh /tmp/x360a64
 #
 # Builds x360_run and the title's pack for aarch64 (the cross toolchain's sysroot serves qemu), runs both
-# under qemu-aarch64 and compares the DbgPrint text with hello.txt. (The CI's linux-arm64 job runs ctest x360_hello
+# under qemu-aarch64 and compares the DbgPrint text with hello.txt. (tools/docker/linux-arm64.Dockerfile runs ctest x360_hello
 # natively instead.)
 set -e
 work=$1
