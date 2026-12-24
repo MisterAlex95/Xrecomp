@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The new interface (docs/android/app-shell.md « The new interface ») -->
+<resources>
+    <string name="PLAY_READY">Ready</string>
+    <string name="PLAY_READY_UNTRIED">Ready · not tried yet</string>
+    <string name="PLAY_PREPARING">Preparing</string>
+    <string name="PLAY_TO_PREPARE">To prepare</string>
+    <string name="PLAY_BOOTS_ONLY">Only starts</string>
+    <string name="PLAY_BROKEN">Does not work</string>
+    <string name="PLAY_FILES_MISSING">Files not found</string>
+    <string name="NEW_UI">New interface (trial)</string>
+    <string name="NEW_UI_DETAIL">XRecomp\'s new look, being built. The library says how each game really plays, and more screens change with each update. Your games, settings and saves stay as they are: turn it off at any time.</string>
+    <string name="NEW_UI_ON">New interface on. Go back to the library to see it.</string>
+    <string name="NEW_UI_OFF">New interface off.</string>
+</resources>

@@ -462,6 +462,7 @@ public class LauncherActivity extends Activity {
         if (sessionStart > 0 && sessionTid != null && hadLibrary) {
             Library.sessionAdd(games, sessionTid, sessionStart, sessionLength);
             writeGames();
+            noteSession(sessionTid, sessionStart, now, sessionLength);
             Log.i(TAG, "launcher: play session of " + sessionTid + ": " + sessionLength / 1000 + " s on screen");
         }
         if (savedInstanceState == null) {
@@ -3028,6 +3029,8 @@ public class LauncherActivity extends Activity {
                            GameStore::setUiSound, R.string.UI_SOUND_ON, R.string.UI_SOUND_OFF);
             launcherToggle(list, R.string.UI_HAPTICS, R.string.UI_HAPTICS_DETAIL, GameStore::uiHaptics,
                            GameStore::setUiHaptics, R.string.UI_HAPTICS_ON, R.string.UI_HAPTICS_OFF);
+            launcherToggle(list, R.string.NEW_UI, R.string.NEW_UI_DETAIL, GameStore::newUi, GameStore::setNewUi,
+                           R.string.NEW_UI_ON, R.string.NEW_UI_OFF);
             if (Toolchain.available(this))   // XBA-129: only where the app prepares games
                 launcherToggle(list, R.string.SELF_HEAL, R.string.SELF_HEAL_DETAIL, SelfHeal::auto, SelfHeal::setAuto,
                                R.string.SELF_HEAL_ON, R.string.SELF_HEAL_OFF);
@@ -6342,8 +6345,21 @@ public class LauncherActivity extends Activity {
         if (tid != null && games != null && games.get(tid) != null) {
             Library.sessionAdd(games, tid, start, d);
             writeGames();
+            noteSession(tid, start, now, d);
         }
         Log.i(TAG, "launcher: play session of " + tid + " closed at the next launch: " + d / 1000 + " s on screen");
+    }
+
+    /** How the session went, for the game's real state (PlayEvidence): kept whatever the interface. */
+    private void noteSession(String tid, long start, long now, long onScreen) {
+        boolean crashed = false;
+        for (AutoReports.Exit x : AutoReports.exits.list(this)) {   // newest first: this session's end
+            if (x.time >= start)
+                crashed = AutoReports.CRASHED.equals(AutoReports.status(x.reason, x.status, false))
+                          || "not responding".equals(x.reason);
+            break;
+        }
+        PlayEvidence.sessionEnded(getFilesDir(), tid, now, onScreen, crashed, Pack.builtAt(getFilesDir(), tid));
     }
 
     private void writeGames() {
@@ -6385,6 +6401,8 @@ public class LauncherActivity extends Activity {
         for (NetDownloads.Job j : NetDownloads.read(getFilesDir()))
             d.put(j.key, j);
         e.downloads = d;
+        if (GameStore.newUi(this))
+            e.evidence = PlayEvidence.read(getFilesDir());
     }
 
     /** A copy of the games' list to read on another thread (the records are shared, read only). */

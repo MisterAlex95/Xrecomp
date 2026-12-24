@@ -265,6 +265,21 @@ final class Pack {
         return hashField(filesDir, titleId, "xbe_sha256");
     }
 
+    /** When the pack of a library key was made (pack.json's built_at, else the file's date), 0 without a pack. */
+    static long builtAt(File filesDir, String libraryKey) {
+        if (libraryKey == null || libraryKey.isEmpty())
+            return 0;
+        File json = new File(packDir(filesDir, libraryKey), JSON);
+        if (!json.isFile())
+            return 0;
+        try {
+            return java.time.Instant.parse(new JSONObject(PrepareProtocol.readText(json, 1 << 20))
+                                               .optString("built_at", "")).toEpochMilli();
+        } catch (IOException | JSONException | java.time.format.DateTimeParseException e) {
+            return json.lastModified();
+        }
+    }
+
     /**
      * The toolkit digest the pack of titleId was lifted with (pack.json's toolkit_sha256, lower case; XBA-127), or null
      * when there is no readable pack.json or it does not say (a pack from before the field). PackFreshness compares it

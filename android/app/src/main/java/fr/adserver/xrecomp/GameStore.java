@@ -67,6 +67,17 @@ final class GameStore {
         return prefs(c).edit().putBoolean(KEY_AUTO_START, on).commit();
     }
 
+    static final String KEY_NEW_UI = "new_ui";
+
+    /** « New interface (trial) » (docs/android/app-shell.md « The new interface »): off until it is finished. */
+    static boolean newUi(Context c) {
+        return prefs(c).getBoolean(KEY_NEW_UI, false);
+    }
+
+    static boolean setNewUi(Context c, boolean on) {
+        return prefs(c).edit().putBoolean(KEY_NEW_UI, on).commit();
+    }
+
     /**
      * « Bottom screen » on a device with a second display (AYN Thor, docs/android/app-shell.md « Dual screen »):
      * the companion panel (default), a black screen, or nothing (the system's own content stays there).

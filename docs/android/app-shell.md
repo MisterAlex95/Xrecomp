@@ -762,6 +762,7 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 |---|---|---|
 | General › Start in the game | Off (default), On | none: a launcher preference (`game` SharedPreferences, `auto_start`) |
 | General › Sounds | On (default), Off | none: `ui_sound` |
+| General › New interface (trial) | Off (default), On | none: `new_ui` ([The new interface](#the-new-interface)) |
 | General › Vibration | On (default), Off | none: `ui_haptics` |
 | General › Bottom screen (only with a second display) | Panel (default), Black, Off | none: [Dual screen](#dual-screen-ayn-thor), `GameStore.bottomScreen` |
 | General › Updates (not in a game's own app) | the last check as the value; A opens the Updates screen | none: [Updates](#updates), `app_update` SharedPreferences |
@@ -1887,6 +1888,12 @@ Use the Thor's gamepad for everything unless a step says touch.
     and About, and the logcat lines (`launcher:`, `import:`, `recomp.cfg:`, `storage: game=...`). Say if the A /
     B buttons are swapped on the Thor (its « Xbox » / « Nintendo » layout setting changes the key codes the app sees).
 
+## The new interface
+
+Settings › General › **New interface (trial)** (`GameStore.newUi`, `new_ui` in the `game` preferences), off by default
+until the redesign (« A1, Rayons ») is finished. It changes how the launcher looks and is arranged, never the player's
+data: games, `recomp.cfg`, saves and packs are the same files with it on or off.
+
 ## Game library
 
 One APK, several games. **Library folders** (several since XBA-178, say one per console: `/sdcard/xbox`,
@@ -2722,6 +2729,26 @@ GBA / PS1 / N64 game without a valid pack, **Not prepared** (neutral grey: it pl
 found » stays on Home only (most played games have some). Without the toolchain a Ready card shows no chip.
 Variants: images with the same title ID are one game; the active one is the record's source, else the most recently
 modified.
+
+### Real state of a game
+
+With the new interface on ([below](#the-new-interface)), a card says how the game really plays, not only whether it is
+prepared. `PlayState` is computed from the chip and from `PlayEvidence`: the last line of the game in the library
+check's report (`check/compat-results.jsonl`) and how its last sessions went (`files/play_evidence.json`, written when
+a session closes, whatever the interface).
+
+| State | When |
+|---|---|
+| Ready | prepared, and the check graded it `responsive` or `sustained`, or one session lasted 10 minutes or more |
+| Ready · not tried yet | prepared, nothing known: no check, no session of 90 s |
+| Preparing | preparing, queued, importing or downloading |
+| To prepare | not prepared, not imported, on the network, or its preparation failed (the card then says so) |
+| Only starts | the check graded it `boots` or `renders` |
+| Does not work | graded lower, or its last two starts crashed within 90 s |
+| Files not found | the folder or image is gone, or cannot be read |
+
+Evidence older than the pack (`built_at`) is dropped: a new preparation is another build. A title the check could not
+start (« not booted ») has no grade.
 
 ### Home of a library game
 
