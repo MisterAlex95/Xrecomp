@@ -209,8 +209,14 @@ final class ShelvesView extends View {
     }
 
     private float clampY(float y) {
-        // the last row may come to the top: what is selected is always at the same place under the thumb
-        return Math.max(0, Math.min(y, (shelves.size() - 1) * ROW));
+        // The last row may come to the top: what is selected is always at the same place under the thumb. Where several
+        // rows fit (upright), the last ones stay at the bottom instead: no row hidden above an empty space.
+        return Math.max(0, Math.min(y, (shelves.size() - fit()) * ROW));
+    }
+
+    /** How many whole rows are in sight. */
+    private int fit() {
+        return Math.max(1, getHeight() / ROW);
     }
 
     @Override
@@ -326,9 +332,10 @@ final class ShelvesView extends View {
                 if (axis == 1) {
                     targetX[dragRow] = clampX(dragRow, sx[dragRow] - velocity.getXVelocity() * 260);
                 } else {
-                    // the rows stop with one at the top, and it takes the selection
+                    // the rows stop with one at the top, and it takes the selection unless its game is still in sight
                     int r = Math.round(clampY(sy - velocity.getYVelocity() * 200) / ROW);
-                    select(r, place(Math.max(0, Math.min(r, shelves.size() - 1))), false);
+                    if (row < r || row >= r + fit())
+                        select(r, place(Math.max(0, Math.min(r, shelves.size() - 1))), false);
                     targetY = clampY(r * ROW);
                 }
                 invalidate();
@@ -416,6 +423,11 @@ final class ShelvesView extends View {
 
     int drawnForTest() {
         return drawn;
+    }
+
+    /** The first row in sight. */
+    int topRowForTest() {
+        return Math.round(targetY / ROW);
     }
 
     void settleForTest() {

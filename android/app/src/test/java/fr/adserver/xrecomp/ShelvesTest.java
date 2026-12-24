@@ -263,6 +263,27 @@ public class ShelvesTest {
         assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
     }
 
+    /** Upright, where several rows fit: the last row hides no other above an empty space. */
+    @Test
+    public void lastRowsUpright() throws Exception {
+        library(60);
+        TestSupport.device("fr-w411dp-h914dp-port-420dpi");
+        LauncherActivity a = launch();
+        ShelvesView v = a.shelvesForTest();
+        int rows = v.shelves().size(), fit = v.getHeight() / ShelvesView.ROW;
+        assertTrue("fit " + fit, fit >= 2 && rows > fit);
+        v.select(rows - 1, 0, false);
+        shot(a, "phone-last");
+        assertEquals(rows - fit, v.topRowForTest());
+        v.select(1, 0, false);
+        v.settleForTest();
+        assertEquals(1, v.topRowForTest());
+        // a finger that moves the rows takes the selection only when its game leaves the screen
+        touch(v, 300, 200, 300, 200 + ShelvesView.ROW);
+        assertEquals(0, v.topRowForTest());
+        assertEquals(1, v.row());
+    }
+
     private static void touch(View v, float x, float y, float tx, float ty) {
         long t = SystemClock.uptimeMillis();
         v.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0));
