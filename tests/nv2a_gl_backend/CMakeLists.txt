@@ -12,6 +12,7 @@ set(GPU_SOURCES
     ../../src/gpu/nv2a_gl_shader.c
     ../../src/gpu/nv2a_gl_vsh.c
     ../../src/platform/host_shader_progress.c
+    ../../src/platform/host_measure.c
     ../../src/kernel/nv2a_combiner.c)
 set(VARIANTS nv2a-gl-backend)
 if(NOT APPLE AND NOT ANDROID)

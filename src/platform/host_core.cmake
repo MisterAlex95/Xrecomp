@@ -10,6 +10,8 @@
 #   host_shader_progress  the shader compile counter the window's badge shows (host_shader_progress.h, XBA-314)
 #   host_perf_line    the performance line every console logs every 10 s and at exit, and the overlay's live
 #                     figures (host_perf_line.h, XBA-243), POSIX
+#   host_measure      optimisations a run can turn off, CPU time by thread role, the renderer's totals
+#                     (host_measure.h), for the Benchmark
 #   recomp_storage    a title's data and save directories on a host without a shell (recomp_storage.h), POSIX
 #   xbr_host_core     the log pump (android_log.c), the app lifecycle (recomp_lifecycle.c), the quit path
 #                     (recomp_quit.c), the consoles' save states / fast-forward (recomp_states.c, XBA-182) and
@@ -53,6 +55,7 @@ if(NOT TARGET host_time)
         set_target_properties(host_perf_hint PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
         include(${CMAKE_CURRENT_LIST_DIR}/host_shader_progress.cmake)
+        include(${CMAKE_CURRENT_LIST_DIR}/host_measure.cmake)
 
         add_library(host_perf_line STATIC ${CMAKE_CURRENT_LIST_DIR}/host_perf_line.c)
         target_include_directories(host_perf_line PUBLIC ${CMAKE_CURRENT_LIST_DIR})
@@ -77,7 +80,7 @@ if(NOT TARGET host_time)
         target_include_directories(xbr_host_core PUBLIC ${_xbr_core_src} ${CMAKE_CURRENT_LIST_DIR})
         find_package(Threads REQUIRED)
         target_link_libraries(xbr_host_core PUBLIC Threads::Threads recomp_exit_hook host_time recomp_cfg host_cpus
-                              host_perf_hint host_perf_line host_shader_progress)
+                              host_perf_hint host_perf_line host_shader_progress host_measure)
         if(NOT APPLE)
             target_link_libraries(xbr_host_core PUBLIC m)   # libSystem has libm on macOS
         endif()

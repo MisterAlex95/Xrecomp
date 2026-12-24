@@ -100,4 +100,10 @@ final class MenuNative {
 
     /** The Benchmark: the game's frame loop writes its window's summary (JSON) to path at its next host frame. */
     static native boolean nativeBenchTake(String path);
+
+    /** The optimisations the running game can turn off, for the Benchmark's Compare: names separated by a space. */
+    static native String nativeOptNames();
+
+    /** Exactly this optimisation is off from now (« none »: every one on). False for a name the game does not have. */
+    static native boolean nativeOptOff(String name);
 }

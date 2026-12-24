@@ -97,6 +97,7 @@
 #include "video_player.h"
 #include "perf_overlay.h"
 #include "host_perf_line.h"   /* the performance line (XBA-243) */
+#include "host_measure.h"     /* CPU time by thread role, the renderer's totals */
 #include "host_perf_hint.h"   /* the ADPF session (XBA-305) */
 #include "kernel/recomp_icall_feedback.h" /* the indirect-call targets reached (XBA-304) */
 #include "aspect_policy.h"
@@ -217,13 +218,56 @@ static void perf_atexit(void)
     }
 }
 
+/* The run summary's own figures (host_perf_config.summary), per flip over the run or the Benchmark: each role's CPU
+ * time (work only: the stages are wall times, and "guest" there is mostly waiting when the renderer is the slow
+ * side), what the GL back end did, the memory, and the optimisation Compare turned off. */
+typedef struct {
+    uint64_t cpu[HOST_CPU_ROLES], count[HOST_COUNTS];
+} xperf_marks;
+
+static void perf_marks(xperf_marks *m)
+{
+    host_cpu_times(m->cpu);
+    for (int i = 0; i < HOST_COUNTS; i++)
+        m->count[i] = __atomic_load_n(&host_counts[i], __ATOMIC_RELAXED);
+}
+
+static void perf_summary(void *ctx, int which, const struct host_perf_figures *f, struct host_perf_kv *kv)
+{
+    static const char *const role[HOST_CPU_ROLES] = {"guest_cpu_ms", "exec_cpu_ms", "apu_cpu_ms", "other_cpu_ms"};
+    static xperf_marks run, bench;
+    xperf_marks now, *a = which == HOST_PERF_WIN_BENCH ? &bench : &run;
+    double k;
+
+    (void)ctx;
+    perf_marks(&now);
+    if (!f) {
+        *a = now;
+        return;
+    }
+    if (!f->guest_frames)
+        return;
+    k = 1.0 / (double)f->guest_frames;
+    for (int i = 0; i < HOST_CPU_ROLES; i++)
+        if (now.cpu[i] > a->cpu[i])
+            host_perf_kv_num(kv, role[i], (double)(now.cpu[i] - a->cpu[i]) * k / 1e6);
+#define D(i) ((double)(now.count[i] - a->count[i]) * k)
+    host_perf_kv_num(kv, "draws", D(HOST_COUNT_DRAWS));
+    host_perf_kv_num(kv, "arrays_made", D(HOST_COUNT_ARRAYS));
+    host_perf_kv_num(kv, "sent_kb", D(HOST_COUNT_SENT_BYTES) / 1024.0);
+    host_perf_kv_num(kv, "hashed_kb", D(HOST_COUNT_HASHED_BYTES) / 1024.0);
+#undef D
+    host_perf_kv_num(kv, "rss_mb", host_rss_mb());
+    host_perf_kv_word(kv, "opt_off", host_opt_off_name());
+}
+
 /* At a flip (the executor's thread). */
 static void perf_flip(void)
 {
     static const host_perf_config cfg = {
         .console = "xbox", .unit = "fps", .frame_ns = 0, .budget_ns = 16666667, .nstages = XPERF_STAGES,
         .stage = {"render", "present"}, .kind = {HOST_PERF_RENDER, HOST_PERF_RENDER},
-        .rest = "guest", .rest_kind = HOST_PERF_EMU,
+        .rest = "guest", .rest_kind = HOST_PERF_EMU, .summary = perf_summary,
     };
     uint64_t now = now_ns(), r = nv2a_pb_exec_render_ns();
 

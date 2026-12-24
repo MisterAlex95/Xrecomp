@@ -967,6 +967,25 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public List<String> optNames() {
+            try {
+                String s = MenuNative.nativeOptNames();
+                return s == null || s.isEmpty() ? List.of() : List.of(s.split(" "));
+            } catch (UnsatisfiedLinkError e) {
+                return List.of();
+            }
+        }
+
+        @Override
+        public boolean optOff(String name) {
+            try {
+                return MenuNative.nativeOptOff(name);
+            } catch (UnsatisfiedLinkError e) {
+                return false;
+            }
+        }
+
+        @Override
         public boolean benchTake(java.io.File f) {
             try {
                 return MenuNative.nativeBenchTake(f.getPath());

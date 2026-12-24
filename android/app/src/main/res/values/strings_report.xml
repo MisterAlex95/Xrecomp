@@ -25,4 +25,13 @@
     <string name="BENCH_SEND_EXPLAIN">Send gives the developers this result: the frame times, the game\'s key and console, the device, Android and app version. No name, no game data.</string>
     <string name="BENCH_SEND">Send the result</string>
     <string name="BENCH_NOT_SENT">Could not send the result.</string>
+    <!-- Compare: the same state played with each of the game's optimisations on and off (GameMenu.startCompare). -->
+    <string name="BENCH_COMPARE">Compare the optimisations</string>
+    <string name="BENCH_COMPARE_SUB">From the same save state, %1$d passes, about %2$d min</string>
+    <string name="BENCH_COMPARE_NO_STATE">Needs a save state of this game</string>
+    <string name="BENCH_COMPARE_PASS">Comparison: pass %1$d of %2$d, hands off the controls</string>
+    <string name="BENCH_COMPARE_STOPPED">Comparison stopped: the save state changed</string>
+    <string name="BENCH_ALL_ON">Everything on</string>
+    <string name="BENCH_WITHOUT">Without %1$s</string>
+    <string name="BENCH_STOP">Stop the benchmark</string>
 </resources>

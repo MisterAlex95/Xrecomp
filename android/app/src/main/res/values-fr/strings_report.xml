@@ -25,4 +25,13 @@
     <string name="BENCH_SEND_EXPLAIN">Envoyer donne ce résultat aux développeurs : les temps d’image, la clé et la console du jeu, l’appareil, les versions d’Android et de l’app. Aucun nom, aucune donnée de jeu.</string>
     <string name="BENCH_SEND">Envoyer le résultat</string>
     <string name="BENCH_NOT_SENT">Le résultat n’a pas pu partir.</string>
+    <!-- Comparer : le même état joué avec chaque optimisation du jeu active puis coupée (GameMenu.startCompare). -->
+    <string name="BENCH_COMPARE">Comparer les optimisations</string>
+    <string name="BENCH_COMPARE_SUB">Depuis la même sauvegarde d’état, %1$d passages, environ %2$d min</string>
+    <string name="BENCH_COMPARE_NO_STATE">Il faut une sauvegarde d’état de ce jeu</string>
+    <string name="BENCH_COMPARE_PASS">Comparaison : passage %1$d sur %2$d, ne touchez pas la manette</string>
+    <string name="BENCH_COMPARE_STOPPED">Comparaison arrêtée : la sauvegarde d’état a changé</string>
+    <string name="BENCH_ALL_ON">Tout actif</string>
+    <string name="BENCH_WITHOUT">Sans %1$s</string>
+    <string name="BENCH_STOP">Arrêter le benchmark</string>
 </resources>

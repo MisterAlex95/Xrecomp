@@ -245,6 +245,16 @@ final class GameMenu {
         default boolean benchTake(java.io.File f) {
             return false;
         }
+
+        /** The optimisations the running game can turn off (MenuNative.nativeOptNames), for Compare; empty: none. */
+        default List<String> optNames() {
+            return List.of();
+        }
+
+        /** Exactly this one is off from now, « none »: every one on (MenuNative.nativeOptOff). */
+        default boolean optOff(String name) {
+            return false;
+        }
     }
 
     /** The automatic slot (« Where you left off ») and the kinds of nativeStateEvent. */
@@ -275,7 +285,8 @@ final class GameMenu {
     enum Item { RESUME, SETTINGS, CONTROLS, SCREENSHOT, SHARE_LOG, LAUNCHER, QUIT, PERF, VOLUME, BOTTOM, LANGUAGE,
                 WIDESCREEN, P480, TOUCH, BACK, DISC, SCALE, FILTER, UPSCALE, VK_DRIVER, STATE_SAVE, STATE_LOAD,
                 FAST_FORWARD, AUTO_RESUME, GAME_SETTINGS, GS_RESET, CHEATS, CHEAT_ADD, CHEAT_DELETE, SHADER,
-                TOUCH_EDIT, RESTART, REPORT, REPORT_TEXT, REPORT_SHOT, REPORT_SEND, BENCH, BENCH_START, BENCH_SEND }
+                TOUCH_EDIT, RESTART, REPORT, REPORT_TEXT, REPORT_SHOT, REPORT_SEND, BENCH, BENCH_START, BENCH_COMPARE, BENCH_STOP,
+                BENCH_SEND }
 
     private final Activity activity;
     private final Host host;
@@ -1581,6 +1592,19 @@ final class GameMenu {
     private GamePerf.Summary benchResult;
     private long benchStartedAt;
 
+    /**
+     * Compare: the same state played once per pass, each with one of the game's optimisations off or all on (« none »),
+     * there and back (GamePerf.comparePlan), so every setting is measured twice and a device that warms up weighs on
+     * both alike. Null: no comparison.
+     */
+    private List<String> cmpPlan;
+    private final List<GamePerf.Summary> cmpDone = new ArrayList<>();
+    private String cmpId;
+    private int cmpSlot, cmpTries;
+    private long cmpSavedAt;
+    private boolean benchSettling;   // the seconds after the load, before the window counts
+    static final int CMP_LOAD_TRIES = 10;
+
     /** The newest save state: its slot (the automatic one included), or -1 without one. */
     private int newestSlot() {
         if (!statesSupported())
@@ -1606,16 +1630,28 @@ final class GameMenu {
         explain.setLineSpacing(0, 1.15f);
         explain.setPadding(Theme.ROW_INSET, 0, Theme.ROW_INSET, Theme.S2);
         list.addView(explain, new LinearLayout.LayoutParams(-1, -2));
+        if (benchRunning) {
+            row(Item.BENCH_STOP, s(R.string.BENCH_STOP));
+            row(Item.BACK, s(R.string.MENU_BACK));
+            return;
+        }
         Widgets.MenuRow start = row(Item.BENCH_START, s(R.string.BENCH_START));
         int slot = newestSlot();
         start.setSubtitle(slot >= 0 ? activity.getString(R.string.BENCH_FROM_STATE,
                                                          slotTime(activity, host.stateTime(slot), System.currentTimeMillis()))
                                     : s(R.string.BENCH_FROM_BOOT));
+        int passes = GamePerf.comparePlan(host.optNames()).size();
+        if (passes > 0)
+            row(Item.BENCH_COMPARE, s(R.string.BENCH_COMPARE)).setSubtitle(
+                slot >= 0 ? activity.getString(R.string.BENCH_COMPARE_SUB, passes, compareMinutes(passes))
+                          : s(R.string.BENCH_COMPARE_NO_STATE));
         row(Item.BACK, s(R.string.MENU_BACK));
     }
 
     /** Start: the newest state is loaded (none: the game restarts and its boot is measured), fast-forward off. */
     private void startBench() {
+        cmpPlan = null;   // a comparison's result left unsent
+        cmpDone.clear();
         int slot = newestSlot();
         if (slot < 0) {
             Log.i(LauncherActivity.TAG, "shell: menu: benchmark from boot (no save state): restarting");
@@ -1638,6 +1674,82 @@ final class GameMenu {
         beginBench(hash);
     }
 
+    /** About how long the passes take, in minutes, rounded up. */
+    static int compareMinutes(int passes) {
+        return (int)Math.ceil(passes * (GamePerf.BENCH_SECONDS + GamePerf.SETTLE_SECONDS + 3) / 60);
+    }
+
+    private void startCompare() {
+        int slot = newestSlot();
+        List<String> plan = GamePerf.comparePlan(host.optNames());
+        if (slot < 0 || plan.isEmpty()) {
+            flash(s(R.string.BENCH_COMPARE_NO_STATE), false);
+            return;
+        }
+        cmpPlan = plan;
+        cmpDone.clear();
+        cmpId = Long.toHexString(0x100000000L | new java.util.Random().nextInt() & 0xffffffffL).substring(1);
+        cmpSlot = slot;
+        cmpSavedAt = host.stateTime(slot);
+        cmpTries = 0;
+        benchResult = null;
+        benchRunning = true;
+        int gen = ++benchGen;
+        close();
+        comparePass(gen);
+    }
+
+    /** The next pass: its optimisation off, the state loaded (the game held), then the settling seconds. */
+    private void comparePass(int gen) {
+        if (gen != benchGen || cmpPlan == null)
+            return;
+        if (open || !started) {   // the player looks at the menu, or is away: the pass waits
+            handler.postDelayed(() -> comparePass(gen), 1000);
+            return;
+        }
+        int pass = cmpDone.size();
+        if (host.stateTime(cmpSlot) != cmpSavedAt || !host.optOff(cmpPlan.get(pass))) {
+            endCompare(s(R.string.BENCH_COMPARE_STOPPED));   // the state was saved over: not the same scene any more
+            return;
+        }
+        host.hold(true);
+        int code = host.loadState(cmpSlot);
+        host.hold(false);
+        if (code == STATE_REFUSED && ++cmpTries < CMP_LOAD_TRIES) {   // a moment the game cannot be loaded at
+            handler.postDelayed(() -> comparePass(gen), 1000);
+            return;
+        }
+        Log.i(LauncherActivity.TAG, "shell: menu: compare pass " + (pass + 1) + "/" + cmpPlan.size() + " off="
+                                    + cmpPlan.get(pass) + " slot " + cmpSlot + ": " + code);
+        GameCrumbs.state(activity, false, cmpSlot, code, "compare");
+        if (code != STATE_OK) {
+            endCompare(stateError(code, cmpSlot, false));
+            return;
+        }
+        cmpTries = 0;
+        beginBench(GamePerf.stateHash(titleId(), cmpSlot, cmpSavedAt, host.stateThumb(cmpSlot)));
+        benchSettling = true;
+        flash(activity.getString(R.string.BENCH_COMPARE_PASS, pass + 1, cmpPlan.size()), true);
+    }
+
+    /** The comparison ends without a result (why: shown). */
+    private void endCompare(String why) {
+        stopBench();
+        flash(why, false);
+    }
+
+    /** What runs stops: nothing kept, every optimisation on again. */
+    private void stopBench() {
+        benchGen++;
+        benchRunning = false;
+        benchSettling = false;
+        if (cmpPlan != null)
+            host.optOff("none");
+        cmpPlan = null;
+        cmpDone.clear();
+        GamePerf.benchFile(activity).delete();
+    }
+
     /** The Benchmark's window starts now; a tick each second asks the game for its figures until 60 s are played. */
     void beginBench(String state) {
         try {
@@ -1648,6 +1760,7 @@ final class GameMenu {
         java.io.File f = GamePerf.benchFile(activity);
         f.delete();
         benchRunning = true;
+        benchSettling = false;
         benchState = state;
         benchResult = null;
         benchStartedAt = clock.getAsLong();
@@ -1665,11 +1778,22 @@ final class GameMenu {
             return;
         java.io.File f = GamePerf.benchFile(activity);
         GamePerf.Summary sum = GamePerf.read(f);
-        if (sum != null && sum.bench && sum.seconds >= GamePerf.BENCH_SECONDS) {
+        if (benchSettling && sum != null && sum.bench && sum.seconds >= GamePerf.SETTLE_SECONDS) {
+            benchSettling = false;   // the pass's window starts here
+            f.delete();
+            host.benchMark();
+            handler.postDelayed(() -> benchTick(gen), 1000);
+            return;
+        }
+        if (!benchSettling && sum != null && sum.bench && sum.seconds >= GamePerf.BENCH_SECONDS) {
             benchDone(sum);
             return;
         }
         if (clock.getAsLong() - benchStartedAt > BENCH_GIVE_UP_MS) {
+            if (cmpPlan != null) {
+                endCompare(s(R.string.BENCH_NO_FIGURES));
+                return;
+            }
             benchRunning = false;
             flash(s(R.string.BENCH_NO_FIGURES), false);
             return;
@@ -1680,8 +1804,13 @@ final class GameMenu {
 
     /** 60 s played: the result, in the menu, with Send. */
     void benchDone(GamePerf.Summary sum) {
-        benchRunning = false;
         GamePerf.benchFile(activity).delete();
+        GamePerf.heat(sum, PanelView.batteryTemp(activity), PanelView.thermal(activity));
+        if (cmpPlan != null) {
+            passDone(sum);
+            return;
+        }
+        benchRunning = false;
         if (sum.guestFps <= 0 && sum.shownFps <= 0) {
             flash(s(R.string.BENCH_NO_FIGURES), false);
             return;
@@ -1693,11 +1822,32 @@ final class GameMenu {
         showPage(Page.BENCH_RESULT, Item.BENCH_SEND);
     }
 
+    private void passDone(GamePerf.Summary sum) {
+        if (sum.guestFps <= 0) {
+            endCompare(s(R.string.BENCH_NO_FIGURES));
+            return;
+        }
+        cmpDone.add(sum);
+        GamePerf.comparison(sum, cmpId, cmpDone.size());
+        Log.i(LauncherActivity.TAG, "shell: menu: compare pass " + cmpDone.size() + ": " + GamePerf.resultLine(sum));
+        if (cmpDone.size() < cmpPlan.size()) {
+            comparePass(benchGen);
+            return;
+        }
+        benchRunning = false;
+        host.optOff("none");
+        if (!open)
+            open("benchmark");
+        showPage(Page.BENCH_RESULT, Item.BENCH_SEND);
+    }
+
     private void benchResultPage() {
         pageV.setText(s(R.string.BENCH));
         pageV.setVisibility(View.VISIBLE);
         TextView result = Theme.text(activity, Theme.T_BODY, Theme.MEDIUM, Theme.TEXT,
-                                     benchResult == null ? "" : GamePerf.resultLine(benchResult));
+                                     cmpPlan != null ? GamePerf.compareText(cmpPlan, cmpDone, s(R.string.BENCH_ALL_ON),
+                                                                            s(R.string.BENCH_WITHOUT))
+                                     : benchResult == null ? "" : GamePerf.resultLine(benchResult));
         result.setPadding(Theme.ROW_INSET, Theme.S1, Theme.ROW_INSET, Theme.S2);
         list.addView(result, new LinearLayout.LayoutParams(-1, -2));
         TextView explain = Theme.text(activity, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM,
@@ -1706,25 +1856,29 @@ final class GameMenu {
         explain.setLineSpacing(0, 1.15f);
         explain.setPadding(Theme.ROW_INSET, 0, Theme.ROW_INSET, Theme.S2);
         list.addView(explain, new LinearLayout.LayoutParams(-1, -2));
-        if (benchResult != null)
+        if (benchResult != null || cmpPlan != null)
             row(Item.BENCH_SEND, s(R.string.BENCH_SEND));
         row(Item.BACK, s(R.string.MENU_BACK));
     }
 
     /** Send (the consent): one post, never queued, whatever « Send reports automatically » says. */
     private void sendBench() {
-        GamePerf.Summary sum = benchResult;
-        if (sum == null)
+        List<GamePerf.Summary> sums = cmpPlan != null ? new ArrayList<>(cmpDone)
+                                      : benchResult != null ? List.of(benchResult) : List.of();
+        if (sums.isEmpty())
             return;
         benchResult = null;
+        cmpPlan = null;
+        cmpDone.clear();
         String key = titleId(), state = benchState;
         showPage(Page.MAIN, Item.BENCH);
         flash(s(R.string.REPORT_SENDING), true);
         reportWork.execute(() -> {
-            boolean ok;
+            boolean ok = true;
             try {
-                ok = CrashReport.sendOnce(activity, GamePerf.benchEnvelope(activity, sum, key, state,
-                                                                           System.currentTimeMillis()));
+                for (GamePerf.Summary sum : sums)
+                    ok &= CrashReport.sendOnce(activity, GamePerf.benchEnvelope(activity, sum, key, state,
+                                                                                System.currentTimeMillis()));
             } catch (RuntimeException e) {
                 ok = false;
             }
@@ -2054,6 +2208,13 @@ final class GameMenu {
             break;
         case BENCH_START:
             startBench();
+            break;
+        case BENCH_COMPARE:
+            startCompare();
+            break;
+        case BENCH_STOP:
+            stopBench();
+            close();
             break;
         case BENCH_SEND:
             sendBench();

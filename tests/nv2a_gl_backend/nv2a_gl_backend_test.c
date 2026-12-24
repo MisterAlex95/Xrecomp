@@ -284,7 +284,7 @@ static uint32_t geom_bad(void)
  * are made once. Then 600 new objects a frame, each with its own index list,
  * next to one drawn every frame: the old entries are retired, nothing is
  * dropped whole, the live object is uploaded once, and no array is left with
- * a deleted buffer. RECOMP_GPU_GEOM_CACHE=0 (s_geom_keep) does neither. */
+ * a deleted buffer. RECOMP_GPU_GEOM_CACHE=0 (HOST_OPT_GEOM off) does neither. */
 static void geometry_caches(void)
 {
     uint32_t i, f, bad = 0, made[2], gen, evictions, live;
@@ -296,7 +296,7 @@ static void geometry_caches(void)
     for (f = 0; f < 2; f++) {
         vb_drop_all();
         ib_drop_all();
-        s_geom_keep = f == 0;
+        host_opt_set(HOST_OPT_GEOM, f == 0);
         for (i = 0; i < 1000; i++)
             bad += !raw_object(i, 4, 0);
         flip();
@@ -306,7 +306,7 @@ static void geometry_caches(void)
         made[f] = s_st.vao_new - made[f];
         flip();
     }
-    s_geom_keep = 1;
+    host_opt_set(HOST_OPT_GEOM, 1);
     printf("13. 1000 objects again the next frame: %u vertex arrays made, %u with the old caches\n",
            made[0], made[1]);
     CHECK(bad == 0 && made[0] == 0 && made[1] >= 1000);
