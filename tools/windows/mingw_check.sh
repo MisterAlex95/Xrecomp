@@ -11,7 +11,7 @@
 #     'apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null &&
 #      cp -r /src /work/t && cd /work/t && sh tools/windows/mingw_check.sh /work/check'
 # then run the .exe it names with wine (from its folder: the game data is game/default.xbe beside it).
-# The Windows download itself is built with MSVC on GitHub's windows runner (.github/workflows/desktop.yml).
+# Nothing builds the Windows toolkit in CI since 0.19.12 (docs/desktop/windows.md).
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=${1:-$(mktemp -d)}

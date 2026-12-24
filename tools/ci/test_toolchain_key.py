@@ -1,5 +1,5 @@
 """toolchain_key.sh (XBA-125): the CI rebuilds the on-device toolchain only when its key changes, so the key must move
-with what the toolchain is built from and stay put otherwise. Runs with the rest of `pytest tools/` in the linux job."""
+with what the toolchain is built from and stay put otherwise. Runs with the rest of `pytest tools/` in the tests job."""
 import os
 import shutil
 import subprocess

@@ -17,8 +17,7 @@ runtime and the pipeline. For this fork:
 - A bug on a device: say which device, Android version and APK (About shows the version), and attach
   `adb logcat -s xboxrecomp SDL AndroidRuntime DEBUG`. For a failed Prepare, its `prepare.log`
   ([docs/android/prepare.md](docs/android/prepare.md)).
-- On GitHub, a pull request runs the Linux build and tests (`.github/workflows/linux.yml`). The full CI (arm64,
-  Android, macOS) runs on the maintainers' own machine and never runs someone else's code unreviewed: a maintainer
+- On GitHub, a pull request runs the tests (`.github/workflows/tests.yml`). The full CI (with the Android builds) runs on the maintainers' own machine and never runs someone else's code unreviewed: a maintainer
   runs it once your branch is on Gitea.
 - Work language: English (code, comments, commits). Contributions are MIT ([LICENSE](LICENSE)).
 

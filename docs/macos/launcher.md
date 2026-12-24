@@ -32,18 +32,18 @@ it lists and plays Game Boy Advance, PlayStation, Nintendo 64 and GameCube games
 
 ## Install
 
-macOS 14 or later. Download `xrecomp-v<version>-macos-arm64.zip` (Apple silicon) from the
-[latest release](https://github.com/MisterAlex95/Xrecomp/releases/latest) and unzip it; on an Intel Mac, build it
-(below). The app is not notarized, so clear the quarantine flag first ([why](#building-and-checking)):
+macOS 14 or later, from a checkout (the releases have no Mac download since 0.19.12; older ones keep theirs):
 
 ```bash
-xattr -dr com.apple.quarantine XRecomp
-open XRecomp/XRecomp.app
+bash macos/scripts/build-app.sh             # macos/build/XRecomp.app (« Building and checking » below)
+open macos/build/XRecomp.app
 ```
 
-Keep `XRecomp.app` in its `XRecomp` folder: it drives the toolkit around it. On first start it sets up its own Python
-environment (Setup › **Create it**), then prepares and plays your library. To build it from a checkout instead:
-`bash macos/scripts/build-app.sh` ([Building and checking](#building-and-checking)).
+The app drives the toolkit of that checkout. On first start it sets up its own Python environment (Setup ›
+**Create it**), then prepares and plays your library.
+
+A downloaded app (0.19.11 or earlier) stays in its `XRecomp` folder, the toolkit it drives. It is not notarized, so
+clear the quarantine flag first ([why](#building-and-checking)): `xattr -dr com.apple.quarantine XRecomp`.
 
 ## Features
 
@@ -104,13 +104,11 @@ bash macos/scripts/build-app.sh      # macos/build/XRecomp.app, ad-hoc signed
   [`docs/images/xrecomp-icon.svg`](../images/xrecomp-icon.svg) (`scripts/mkicon.swift` + `iconutil`) and signs ad hoc
   (`codesign -s -`). Built and run on the same Mac it needs no Developer ID or notarization. The app is not
   sandboxed: it spawns compilers and reads your folders.
-- **Published build**: GitHub's `.github/workflows/desktop.yml` runs `check.sh`, then `build-app.sh` with
-  `XBA_APP_PORTABLE=1` (no `XBAToolkitPath`: the path of the runner means nothing on your Mac) and
-  `XBA_APP_VERSION=<release>`, puts the app inside the toolkit folder (`tools/ci/package_toolkit.sh`, with
-  `tools/VERSION` for the commit) and checks that it finds that folder by itself (`toolkit_source` `bundle`) before
-  zipping it ([releases](../releases/README.md)). Downloaded, it carries the quarantine flag: without
-  `xattr -dr com.apple.quarantine`, Gatekeeper blocks it and App Translocation would run it from a read-only copy
-  elsewhere, where the folders above it hold no toolkit (Setup then asks for one).
+- **Portable build** (what the releases carried up to 0.19.11): `check.sh`, then `build-app.sh` with
+  `XBA_APP_PORTABLE=1` (no `XBAToolkitPath`) and `XBA_APP_VERSION=<release>`, the app put inside a toolkit folder made
+  by `tools/ci/package_toolkit.sh`, which it finds by itself (`toolkit_source` `bundle`). Downloaded, it carries the
+  quarantine flag: without `xattr -dr com.apple.quarantine`, Gatekeeper blocks it and App Translocation would run it
+  from a read-only copy elsewhere, where the folders above it hold no toolkit (Setup then asks for one).
 
 ## Layout of the code
 
@@ -436,10 +434,8 @@ Linux and Windows have no launcher (the `xrecomp` command line and the game wind
   the repo or the app. The one thing that leaves the Mac is a report the player chooses to send ([Send
   report](#send-report)): one scrubbed log, no game data. The checks use synthetic bytes and `tools/conformance/test.xbe` (ours).
 - Linux CI is unaffected: `macos/` is not referenced by the root `CMakeLists.txt` and holds no Python.
-- Mac CI: Gitea's `.gitea/workflows/macos.yml` builds the toolkit's C libraries with AppleClang on the Mac runner at
-  every push to main (not the Swift package). The Swift package is built and checked by GitHub's
-  `.github/workflows/desktop.yml` (`check.sh`, then `build-app.sh`) on pushes to main and release tags of the public
-  mirror. `check.sh` on a Mac is the gate before a change lands.
+- No Mac CI since 0.19.12: `check.sh` on a Mac is the gate before a change to the launcher lands, and a change to the
+  toolkit's C code is not compiled with AppleClang unless someone does it.
 
 ## Prepare interface
 

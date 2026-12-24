@@ -3,7 +3,7 @@
 # (XBAToolkitPath), the icon from docs/images/xrecomp-icon.svg, and an ad-hoc signature (built and run on the same
 # Mac: no Developer ID, no notarization). Command Line Tools are enough.
 #   bash macos/scripts/build-app.sh
-# Environment, for the published build (.github/workflows/desktop.yml):
+# Environment, for a portable build (docs/macos/launcher.md):
 #   XBA_APP_VERSION=0.2.0   CFBundleShortVersionString (default 0.1.0)
 #   XBA_APP_PORTABLE=1      no XBAToolkitPath: the app finds the toolkit in the folders above it (the downloaded
 #                           folder it sits in), not at the path of the machine that built it

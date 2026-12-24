@@ -49,10 +49,10 @@ Every push to `main` and every PR runs `.gitea/workflows/ci.yml`, which builds
    (the root build lists only two of them); a skip (exit 77) is fine, a failure fails the run;
 3. `pytest tools/` passes (clang on the PATH: the lifter tests compile with it, as the NDK does).
 
-On pushes to `main` (and by hand), a second job cross-compiles everything for arm64 and runs the tests under qemu-user
-(`tools/docker/linux-arm64.Dockerfile`); it is red on any failure that is not listed in `tools/ci/arm64-expected.txt`
-(see [baseline-arm64.md](baseline-arm64.md)). PRs that touch the toolkit also compile it with the NDK. The whole
-gating, Android jobs included: [toolchain.md « CI gating »](toolchain.md#ci-gating).
+PRs that touch the toolkit also compile it with the NDK. The whole gating, Android jobs included:
+[toolchain.md « CI gating »](toolchain.md#ci-gating). No CI job runs the code on arm64 since 0.19.12: by hand, before a
+change to code only arm64 has, build `tools/docker/linux-arm64.Dockerfile`, which cross-compiles everything and runs the
+tests under qemu-user ([baseline-arm64.md](baseline-arm64.md)).
 
 Locally:
 

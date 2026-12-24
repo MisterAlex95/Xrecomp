@@ -1,5 +1,5 @@
 #!/bin/sh
-# Smoke test of a Linux release archive (.github/workflows/desktop.yml, XBA-87), from the archive as a user has it:
+# Smoke test of a Linux release archive (tools/ci/package_toolkit.sh, XBA-87; by hand since 0.19.12), from the archive as a user has it:
 #
 #   sh tools/ci/smoke_linux_package.sh ARCHIVE [--cmake]
 #
