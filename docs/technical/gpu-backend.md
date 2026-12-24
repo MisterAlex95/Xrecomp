@@ -28,7 +28,7 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `src/gpu/nv2a_gl_context.c` | Headless context: CGL (macOS), EGL pbuffer or surfaceless (Android, Linux); loss detection. |
 | `src/gpu/nv2a_rt.h` | A colour surface in guest memory: its layout, its pixels to and from RGBA8, what the guest CPU changed. Used by both back ends; no graphics API. |
 | `src/gpu/nv2a_gpu.c` | Which back end draws (`RECOMP_GPU`): Vulkan, with OpenGL behind it, or OpenGL. |
-| `src/gpu/nv2a_vk.c`, `nv2a_vk_dev.c`, `nv2a_vk_pipe.c`, `nv2a_vk_tex.c`, `nv2a_vk_geom.c` | The Vulkan back end ([below](#vulkan-experimental)) and the device under it. |
+| `src/gpu/nv2a_vk.c`, `nv2a_vk_pipe.c`, `nv2a_vk_tex.c`, `nv2a_vk_geom.c` | The Vulkan back end ([below](#vulkan-experimental)), on [the Vulkan layer](vulkan-layer.md) (`src/vk/`). |
 | `src/gpu/vk_shaders/`, `nv2a_vk_spv.h` | Its fixed shaders and their SPIR-V, written by `tools/gen_vk_shaders.sh`. |
 | `src/gpu/nv2a_gl_api.h` | GL headers per platform: `OpenGL/gl3.h`, `GLES3/gl3.h`, libepoxy. |
 | `tests/nv2a_gl_shader` | 400 random combiner programs through the generated shaders, each pixel compared with `nv2a_rc_eval`. |
@@ -1689,7 +1689,7 @@ channels alone needs a pipeline with a write mask.
 **Shaders.** The generator is OpenGL's (`nv2a_gl_shader.c`), so a combiner rule
 is written once: `nv2a_vk_fragment_text` puts the same body behind Vulkan's
 inputs, four textures (set 0) and one block of constants (set 1), and
-`nv2a_vk_glsl.cpp` turns it into SPIR-V. The vertex shader is one of ours,
+`src/vk/host_vk_glsl.cpp` turns it into SPIR-V. The vertex shader is one of ours,
 compiled ahead (`vk_shaders/tri.vert`, `tools/gen_vk_shaders.sh`). A pipeline is
 made per shader and render state (`nv2a_vk_pipe.c`); what titles change all the
 time (viewport, scissor, blend colour, depth bias, stencil masks and reference)
@@ -1699,7 +1699,7 @@ is dynamic.
 rules and variables: a batch waits up to 4 ms for its pipeline
 (`RECOMP_GPU_SHADER_WAIT_MS`), 8 ms a frame, and is then left out until it is
 there. `RECOMP_GPU_ASYNC_SHADERS=0` makes them at the draw. Two files in
-`<save dir>/shadercache/<title id>/` (`nv2a_vk_store.c`): `vulkan.list`, the
+`<save dir>/shadercache/<title id>/` (`src/vk/host_vk_store.c`): `vulkan.list`, the
 SPIR-V of every shader and the state of every pipeline, written as they appear;
 `vulkan.cache`, the driver's own pipeline cache, for this very driver only. The
 next run makes the list's pipelines ahead, from its first frame; a batch that

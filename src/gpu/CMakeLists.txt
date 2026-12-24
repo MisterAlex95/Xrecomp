@@ -49,9 +49,8 @@ option(XBR_NV2A_VULKAN "Build the Xbox's Vulkan renderer (needs C++)" ${_xbr_vk_
 if(XBR_NV2A_VULKAN)
     include(${CMAKE_CURRENT_SOURCE_DIR}/nv2a_vk.cmake)
     target_sources(xbox_gpu PRIVATE ${NV2A_VK_SOURCES})
-    target_include_directories(xbox_gpu PRIVATE ${NV2A_VK_INCLUDES})
     target_compile_definitions(xbox_gpu PRIVATE XBR_NV2A_VULKAN=1)
-    target_link_libraries(xbox_gpu PUBLIC ${CMAKE_DL_LIBS} glslang_spv)
+    target_link_libraries(xbox_gpu PUBLIC host_vk)
 endif()
 # The shader badge's counter (XBA-314): the warm-up and the programs compiled report into it.
 include(${XBOXRECOMP_SRC_DIR}/platform/host_shader_progress.cmake)

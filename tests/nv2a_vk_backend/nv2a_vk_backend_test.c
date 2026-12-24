@@ -13,13 +13,13 @@
  * changes hundreds. TEST_EACH=1 keeps a picture a batch and says what each batch is, to find the one that differs;
  * TEST_SCENE=9-12,17 runs those scenes; TEST_TIMES=n draws n times the batches.
  *
- * nv2a_vk_dev.c is included, not linked, to lose the device. The executor is linked for its texture decoder; the back
+ * vk/host_vk_dev.c is included, not linked, to lose the device. The executor is linked for its texture decoder; the back
  * ends register here, not there (CMakeLists.txt). */
-#include "../../src/gpu/nv2a_vk_dev.c"
+#include "../../src/vk/host_vk_dev.c"
 #include "nv2a_backend.h"
 #include "nv2a_gpu.h"
 #include "nv2a_vk.h"
-#include "nv2a_hash.h"
+#include "platform/host_hash.h"
 #include "nv2a_vk_pipe.h"
 #include "platform/host_measure.h"
 #include "d3d/d3d8_swizzle.h"
@@ -1270,7 +1270,7 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         if (ffp) {
             key[at].skin = pr == at ? key[at].skin : 0;
             pb.ffp = &key[at];
-            pb.hash = nv2a_hash4((const uint8_t *)&key[at], sizeof key[at]) | 2;
+            pb.hash = host_hash4((const uint8_t *)&key[at], sizeof key[at]) | 2;
             /* clip = the position in pixels times w; the matrices blended leave it near the surface. */
             for (k = 0; k < 4; k++)
                 set_con(k, k == 0 ? m->scale[0] : 0, k == 1 ? m->scale[1] : 0, k == 2 ? m->scale[2] * zmax / 16777215.0f
@@ -1286,7 +1286,7 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         } else {
             pb.ins = (const uint32_t (*)[4])ins[pr];
             pb.ins_count = len[pr];
-            pb.hash = nv2a_hash4((const uint8_t *)ins[pr], len[pr] * 16) | 2;
+            pb.hash = host_hash4((const uint8_t *)ins[pr], len[pr] * 16) | 2;
             set_con(0, m->scale[0], m->scale[1], m->scale[2] * zmax / 16777215.0f, m->scale[3]);
             set_con(1, m->add[0], m->add[1], m->add[2] * zmax / 16777215.0f, 0);
             set_con(48, 0.2f, 0.25f, 0.3f, 0.25f);
@@ -1516,9 +1516,9 @@ static void cut(const char *dir, const char *name, long by, int flip)
 }
 
 /* Scenes 9 and 21 on Vulkan alone, `runs` times without a break; the last one's pictures are to be the first call's. */
-static NvVkPipeStats kept_run(const char *what, int runs)
+static HostVkMakerStats kept_run(const char *what, int runs)
 {
-    NvVkPipeStats s;
+    HostVkMakerStats s;
     uint32_t i, bad = 0, n;
 
     memset(&s, 0, sizeof s);
@@ -1533,14 +1533,14 @@ static NvVkPipeStats kept_run(const char *what, int runs)
         run_scene(21);
         for (i = 0; runs && i < 100; i++) {     /* let the worker finish */
             struct timespec t = { 0, 100000000 };
-            uint32_t made = nv_vk_pipe_stats().made;
+            uint32_t made = host_vk_maker_stats().made;
             nanosleep(&t, NULL);
-            if (nv_vk_pipe_stats().made == made && i > 3)
+            if (host_vk_maker_stats().made == made && i > 3)
                 break;
         }
     }
-    s = nv_vk_pipe_stats();
-    CHECK(nv_vk_errors() <= 0);
+    s = host_vk_maker_stats();
+    CHECK(host_vk_errors() <= 0);
     nv2a_vk_uninstall();
     for (i = 0; s_side && i < s_npic[0]; i++) {
         n = s_pic[0][i].w * s_pic[0][i].h;
@@ -1599,7 +1599,7 @@ static int switched(void)
     }
     printf("switched between OpenGL and Vulkan: %u of 19200 pixels differ by more than 8\n", n);
     CHECK(n <= 200);
-    CHECK(nv_vk_errors() <= 0);
+    CHECK(host_vk_errors() <= 0);
     /* The device goes while it draws for Compare: OpenGL again, and nothing more to compare with. */
     CHECK(host_opt_only_off("vulkan") == 0);
     s_be->flip();
@@ -1620,7 +1620,7 @@ static int switched(void)
 static int kept(void)
 {
     char dir[] = "/tmp/nv2a-vk-XXXXXX", rm[64];
-    NvVkPipeStats a, b;
+    HostVkMakerStats a, b;
 
     if (!mkdtemp(dir))
         return 1;
@@ -1760,10 +1760,10 @@ int main(void)
                first[i + 1] - first[i], total, bad, worst);
         CHECK(off == 0);
     }
-    printf("%d batches; validation: %d errors%s\n", s_batches / 2, nv_vk_errors(), nv_vk_errors() < 0 ? " (layer not installed)" : "");
-    CHECK(nv_vk_errors() <= 0);
+    printf("%d batches; validation: %d errors%s\n", s_batches / 2, host_vk_errors(), host_vk_errors() < 0 ? " (layer not installed)" : "");
+    CHECK(host_vk_errors() <= 0);
     if (getenv("XBR_NEED_VULKAN"))
-        CHECK(nv_vk_errors() == 0);
+        CHECK(host_vk_errors() == 0);
     nv2a_vk_uninstall();
     printf("%s\n", s_fail ? "FAILED" : "ok");
     return s_fail;

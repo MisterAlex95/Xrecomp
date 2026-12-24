@@ -1,5 +1,5 @@
-/* The Vulkan device under the Vulkan render back end (nv2a_vk_dev.h). */
-#include "nv2a_vk_dev.h"
+/* The Vulkan device under the Vulkan render back end (vk/host_vk_dev.h). */
+#include "host_vk_dev.h"
 #include "../../consoles/n64/runtime/n64_vk_driver.h"   /* a driver the player chose */
 
 #include <dlfcn.h>
@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-NvVk vk;
+HostVk vk;
 
 static void *s_lib;
 static int s_dead, s_validate, s_errors;
@@ -23,7 +23,7 @@ typedef struct {
     VkImage img;
     VkImageView view;
     VkFramebuffer fb;
-    NvVkMem mem;
+    HostVkMem mem;
     VkSampler sampler;
     VkPipeline pipe;
 } Trash;
@@ -43,7 +43,7 @@ typedef struct {
     int busy;                           /* submitted, not seen done */
     Trash *trash;
     uint32_t ntrash, trash_cap;
-    NvVkBuf chunk[CHUNKS];
+    HostVkBuf chunk[CHUNKS];
     uint32_t nchunk, cur;
     size_t used;                        /* of chunk[cur] */
     VkDescriptorPool sets[MAX_POOLS];
@@ -61,7 +61,7 @@ static void lost(const char *what, VkResult r)
     s_dead = 1;
 }
 
-static void mem_free(const NvVkMem *m);
+static void mem_free(const HostVkMem *m);
 
 static void trash_run(Slot *s)
 {
@@ -124,7 +124,7 @@ static void begin(VkCommandBuffer c, int *on)
     *on = 1;
 }
 
-VkCommandBuffer nv_vk_cmd(void)
+VkCommandBuffer host_vk_cmd(void)
 {
     Slot *s = &s_slot[s_at];
 
@@ -133,7 +133,7 @@ VkCommandBuffer nv_vk_cmd(void)
     return s->cmd;
 }
 
-VkCommandBuffer nv_vk_pre(void)
+VkCommandBuffer host_vk_pre(void)
 {
     Slot *s = &s_slot[s_at];
 
@@ -142,7 +142,7 @@ VkCommandBuffer nv_vk_pre(void)
     return s->pre;
 }
 
-uint64_t nv_vk_now(void) { return s_serial + 1; }
+uint64_t host_vk_now(void) { return s_serial + 1; }
 
 /* The next slot, its previous work done and its leftovers gone: objects freed between submits go there. */
 static void slot_next(void)
@@ -161,7 +161,7 @@ static void slot_next(void)
     s->pool_cur = s->pool_used = 0;
 }
 
-uint64_t nv_vk_submit(void)
+uint64_t host_vk_submit(void)
 {
     Slot *s = &s_slot[s_at];
     VkCommandBuffer c[2];
@@ -187,7 +187,7 @@ uint64_t nv_vk_submit(void)
     return s_serial;
 }
 
-int nv_vk_wait(uint64_t serial)
+int host_vk_wait(uint64_t serial)
 {
     int i;
 
@@ -197,7 +197,7 @@ int nv_vk_wait(uint64_t serial)
     return !s_dead;
 }
 
-int nv_vk_done(uint64_t serial)
+int host_vk_done(uint64_t serial)
 {
     int i;
 
@@ -207,8 +207,8 @@ int nv_vk_done(uint64_t serial)
     return serial <= s_serial;
 }
 
-int nv_vk_dead(void) { return s_dead; }
-int nv_vk_errors(void) { return s_validate ? s_errors : -1; }
+int host_vk_dead(void) { return s_dead; }
+int host_vk_errors(void) { return s_validate ? s_errors : -1; }
 
 /* ---- memory -------------------------------------------------------------- */
 
@@ -238,7 +238,7 @@ static struct {
     int type;
     Range *free;                        /* in order, never touching */
     uint32_t n, cap;
-    NvVkBuf buf;                        /* a block of vertices is one buffer (type VERTICES) */
+    HostVkBuf buf;                        /* a block of vertices is one buffer (type VERTICES) */
 } s_block[MAX_BLOCKS];
 
 static int range_insert(int b, uint32_t at, Range r)
@@ -264,7 +264,7 @@ static void range_remove(int b, uint32_t at)
 }
 
 /* A piece of block b, cut from its first free range that holds it. */
-static int block_take(int b, const VkMemoryRequirements *req, NvVkMem *m)
+static int block_take(int b, const VkMemoryRequirements *req, HostVkMem *m)
 {
     uint32_t i;
 
@@ -296,7 +296,7 @@ static int block_take(int b, const VkMemoryRequirements *req, NvVkMem *m)
     return 0;
 }
 
-static int mem_alloc(const VkMemoryRequirements *req, NvVkMem *m)
+static int mem_alloc(const VkMemoryRequirements *req, HostVkMem *m)
 {
     int t = memory_type(req->memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), b, spare = -1;
     VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req->size, (uint32_t)t };
@@ -328,7 +328,7 @@ static int mem_alloc(const VkMemoryRequirements *req, NvVkMem *m)
     return vk.AllocateMemory(vk.device, &ai, NULL, &m->mem) == VK_SUCCESS;
 }
 
-static void mem_free(const NvVkMem *m)
+static void mem_free(const HostVkMem *m)
 {
     int b = m->block;
     uint32_t i;
@@ -364,7 +364,7 @@ static void mem_free(const NvVkMem *m)
     }
 }
 
-static int buf_make(NvVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryPropertyFlags like)
+static int buf_make(HostVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryPropertyFlags like)
 {
     VkBufferCreateInfo ci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size, usage,
                               VK_SHARING_MODE_EXCLUSIVE, 0, NULL };
@@ -398,7 +398,7 @@ static int buf_make(NvVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryP
     return 1;
 }
 
-void nv_vk_buf_free(NvVkBuf *b)
+void host_vk_buf_free(HostVkBuf *b)
 {
     Trash t = { .buf = b->buf, .mem = { b->mem, -1, 0, 0 } };
 
@@ -407,7 +407,7 @@ void nv_vk_buf_free(NvVkBuf *b)
     memset(b, 0, sizeof *b);
 }
 
-int nv_vk_piece_make(NvVkPiece *p, size_t n)
+int host_vk_piece_make(HostVkPiece *p, size_t n)
 {
     VkMemoryRequirements req = { (n + 15) & ~(size_t)15, 16, 0 };
     Range all = { 0, BLOCK };
@@ -440,7 +440,7 @@ int nv_vk_piece_make(NvVkPiece *p, size_t n)
     return 1;
 }
 
-void nv_vk_piece_free(NvVkPiece *p)
+void host_vk_piece_free(HostVkPiece *p)
 {
     Trash t = { .mem = p->mem };
 
@@ -449,15 +449,15 @@ void nv_vk_piece_free(NvVkPiece *p)
     memset(p, 0, sizeof *p);
 }
 
-int nv_vk_readback_buf(NvVkBuf *b, size_t size)
+int host_vk_readback_buf(HostVkBuf *b, size_t size)
 {
     if (b->buf && b->size >= size)
         return 1;
-    nv_vk_buf_free(b);
+    host_vk_buf_free(b);
     return buf_make(b, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
 }
 
-void nv_vk_buf_invalidate(NvVkBuf *b)
+void host_vk_buf_invalidate(HostVkBuf *b)
 {
     VkMappedMemoryRange r = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, b->mem, 0, VK_WHOLE_SIZE };
 
@@ -465,7 +465,7 @@ void nv_vk_buf_invalidate(NvVkBuf *b)
         vk.InvalidateMappedMemoryRanges(vk.device, 1, &r);
 }
 
-void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
+void *host_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
 {
     Slot *s = &s_slot[s_at];
     size_t at = (s->used + align - 1) / align * align;
@@ -478,17 +478,17 @@ void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
         /* A HOST_COHERENT type that is HOST_VISIBLE always exists (the specification), so nothing is flushed. */
         if (s->nchunk == CHUNKS) {
             /* The last one, still in use by this very command buffer, makes room for a bigger one. */
-            nv_vk_buf_free(&s->chunk[--s->nchunk]);
+            host_vk_buf_free(&s->chunk[--s->nchunk]);
             s->cur = s->nchunk;
         }
-        if (!buf_make(&s->chunk[s->nchunk], (n > CHUNK_MIN ? n : CHUNK_MIN) + NV_VK_PAST,
+        if (!buf_make(&s->chunk[s->nchunk], (n > CHUNK_MIN ? n : CHUNK_MIN) + HOST_VK_PAST,
                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
                           | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
             s->used = 0;
             return NULL;
         }
-        s->chunk[s->nchunk++].size -= NV_VK_PAST;
+        s->chunk[s->nchunk++].size -= HOST_VK_PAST;
     }
     *buf = s->chunk[s->cur].buf;
     *off = at;
@@ -496,14 +496,14 @@ void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
     return s->chunk[s->cur].map + at;
 }
 
-void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off)
+void *host_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off)
 {
-    return nv_vk_stream(n, 16, buf, off);
+    return host_vk_stream(n, 16, buf, off);
 }
 
 /* ---- descriptor sets ----------------------------------------------------- */
 
-VkDescriptorSet nv_vk_set(VkDescriptorSetLayout layout)
+VkDescriptorSet host_vk_set(VkDescriptorSetLayout layout)
 {
     Slot *s = &s_slot[s_at];
     static const VkDescriptorPoolSize size[2] = {
@@ -532,7 +532,7 @@ VkDescriptorSet nv_vk_set(VkDescriptorSetLayout layout)
 
 /* ---- images -------------------------------------------------------------- */
 
-VkImageView nv_vk_view(const NvVkImg *i, VkImageAspectFlags aspect, VkComponentSwizzle alpha)
+VkImageView host_vk_view(const HostVkImg *i, VkImageAspectFlags aspect, VkComponentSwizzle alpha)
 {
     VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, i->img,
                                  i->d ? VK_IMAGE_VIEW_TYPE_3D
@@ -545,7 +545,7 @@ VkImageView nv_vk_view(const NvVkImg *i, VkImageAspectFlags aspect, VkComponentS
     return vk.CreateImageView(vk.device, &vi, NULL, &v) == VK_SUCCESS ? v : VK_NULL_HANDLE;
 }
 
-static int image_make(NvVkImg *i, VkImageUsageFlags usage)
+static int image_make(HostVkImg *i, VkImageUsageFlags usage)
 {
     VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL,
                              i->layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u,
@@ -560,7 +560,7 @@ static int image_make(NvVkImg *i, VkImageUsageFlags usage)
         goto fail;
     vk.GetImageMemoryRequirements(vk.device, i->img, &req);
     if (!mem_alloc(&req, &i->mem) || vk.BindImageMemory(vk.device, i->img, i->mem.mem, i->mem.off) != VK_SUCCESS
-        || !(i->view = nv_vk_view(i, i->aspect, VK_COMPONENT_SWIZZLE_IDENTITY)))
+        || !(i->view = host_vk_view(i, i->aspect, VK_COMPONENT_SWIZZLE_IDENTITY)))
         goto fail;
     return 1;
 fail:
@@ -572,7 +572,7 @@ fail:
     return 0;
 }
 
-int nv_vk_img_make(NvVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage)
+int host_vk_img_make(HostVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage)
 {
     memset(i, 0, sizeof *i);
     i->format = format;
@@ -582,7 +582,7 @@ int nv_vk_img_make(NvVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageU
     return image_make(i, usage);
 }
 
-int nv_vk_tex_make(NvVkImg *i, uint32_t w, uint32_t h, uint32_t d, int cube, uint32_t levels, VkFormat format)
+int host_vk_tex_make(HostVkImg *i, uint32_t w, uint32_t h, uint32_t d, int cube, uint32_t levels, VkFormat format)
 {
     memset(i, 0, sizeof *i);
     i->format = format;
@@ -594,7 +594,7 @@ int nv_vk_tex_make(NvVkImg *i, uint32_t w, uint32_t h, uint32_t d, int cube, uin
     return image_make(i, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 }
 
-void nv_vk_img_free(NvVkImg *i)
+void host_vk_img_free(HostVkImg *i)
 {
     Trash t = { .img = i->img, .view = i->view, .mem = i->mem };
 
@@ -603,7 +603,7 @@ void nv_vk_img_free(NvVkImg *i)
     memset(i, 0, sizeof *i);
 }
 
-void nv_vk_view_free(VkImageView v)
+void host_vk_view_free(VkImageView v)
 {
     Trash t = { .view = v };
 
@@ -611,21 +611,21 @@ void nv_vk_view_free(VkImageView v)
         trash_add(t);
 }
 
-void nv_vk_fb_free(VkFramebuffer fb)
+void host_vk_fb_free(VkFramebuffer fb)
 {
     Trash t = { .fb = fb };
 
     trash_add(t);
 }
 
-void nv_vk_sampler_free(VkSampler s)
+void host_vk_sampler_free(VkSampler s)
 {
     Trash t = { .sampler = s };
 
     trash_add(t);
 }
 
-void nv_vk_pipeline_free(VkPipeline p)
+void host_vk_pipeline_free(VkPipeline p)
 {
     Trash t = { .pipe = p };
 
@@ -663,7 +663,7 @@ static void layout_use(VkImageLayout l, VkPipelineStageFlags *stage, VkAccessFla
     }
 }
 
-static void img_to(VkCommandBuffer c, NvVkImg *i, VkImageLayout layout)
+static void img_to(VkCommandBuffer c, HostVkImg *i, VkImageLayout layout)
 {
     VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, 0, i->layout, layout,
                                VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, i->img,
@@ -676,17 +676,17 @@ static void img_to(VkCommandBuffer c, NvVkImg *i, VkImageLayout layout)
     i->layout = layout;
 }
 
-void nv_vk_img_to(NvVkImg *i, VkImageLayout layout)
+void host_vk_img_to(HostVkImg *i, VkImageLayout layout)
 {
     if (layout == i->layout && (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
                                 || layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
         return;                         /* reads do not wait for reads */
-    img_to(nv_vk_cmd(), i, layout);
+    img_to(host_vk_cmd(), i, layout);
 }
 
-void nv_vk_img_pre(NvVkImg *i, VkImageLayout layout)
+void host_vk_img_pre(HostVkImg *i, VkImageLayout layout)
 {
-    img_to(nv_vk_pre(), i, layout);
+    img_to(host_vk_pre(), i, layout);
 }
 
 /* ---- start --------------------------------------------------------------- */
@@ -776,7 +776,7 @@ static int instance_make(PFN_vkGetInstanceProcAddr gipa, char *why, size_t n)
         return 0;
     }
 #define F(n) vk.n = (PFN_vk##n)gipa(vk.instance, "vk" #n);
-    NV_VK_INSTANCE_FNS(F)
+    HOST_VK_INSTANCE_FNS(F)
 #undef F
     if (s_validate) {
         VkDebugUtilsMessengerCreateInfoEXT mi = {
@@ -922,10 +922,10 @@ static int device_make(char *why, size_t n)
         return 0;
     }
 #define F(n) vk.n = (PFN_vk##n)vk.GetDeviceProcAddr(vk.device, "vk" #n);
-    NV_VK_DEVICE_FNS(F)
+    HOST_VK_DEVICE_FNS(F)
 #undef F
 #define F(f) if (!vk.f) { snprintf(why, n, "%s has no vk" #f, vk.props.deviceName); return 0; }
-    NV_VK_DEVICE_FNS(F)
+    HOST_VK_DEVICE_FNS(F)
 #undef F
     vk.GetDeviceQueue(vk.device, vk.family, 0, &vk.queue);
     for (i = 0; i < SLOTS; i++) {
@@ -954,40 +954,40 @@ static int device_make(char *why, size_t n)
  * here, not in the game. */
 static int self_test(char *why, size_t n)
 {
-    NvVkImg img;
-    NvVkBuf b;
+    HostVkImg img;
+    HostVkBuf b;
     VkClearColorValue c = { { 1.0f, 0.0f, 0.0f, 1.0f } };
     VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     VkBufferImageCopy cp = { 0, 0, 0, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { 16, 16, 1 } };
     int ok;
 
     memset(&b, 0, sizeof b);
-    if (!nv_vk_img_make(&img, 16, 16, VK_FORMAT_R8G8B8A8_UNORM,
+    if (!host_vk_img_make(&img, 16, 16, VK_FORMAT_R8G8B8A8_UNORM,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                             | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-        || !nv_vk_readback_buf(&b, 16 * 16 * 4)) {
-        nv_vk_img_free(&img);
+        || !host_vk_readback_buf(&b, 16 * 16 * 4)) {
+        host_vk_img_free(&img);
         snprintf(why, n, "%s: no memory for a test picture", vk.props.deviceName);
         return 0;
     }
     memset(b.map, 0, b.size);
-    nv_vk_img_to(&img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vk.CmdClearColorImage(nv_vk_cmd(), img.img, img.layout, &c, 1, &all);
-    nv_vk_img_to(&img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    vk.CmdCopyImageToBuffer(nv_vk_cmd(), img.img, img.layout, b.buf, 1, &cp);
+    host_vk_img_to(&img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vk.CmdClearColorImage(host_vk_cmd(), img.img, img.layout, &c, 1, &all);
+    host_vk_img_to(&img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    vk.CmdCopyImageToBuffer(host_vk_cmd(), img.img, img.layout, b.buf, 1, &cp);
     {
         VkMemoryBarrier m = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT,
                               VK_ACCESS_HOST_READ_BIT };
-        vk.CmdPipelineBarrier(nv_vk_cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m,
+        vk.CmdPipelineBarrier(host_vk_cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m,
                               0, NULL, 0, NULL);
     }
-    ok = nv_vk_wait(nv_vk_submit());
+    ok = host_vk_wait(host_vk_submit());
     if (ok) {
-        nv_vk_buf_invalidate(&b);
+        host_vk_buf_invalidate(&b);
         ok = b.map[0] == 0xFF && b.map[1] == 0 && b.map[16 * 16 * 4 - 1] == 0xFF && b.map[16 * 16 * 4 - 2] == 0;
     }
-    nv_vk_buf_free(&b);
-    nv_vk_img_free(&img);
+    host_vk_buf_free(&b);
+    host_vk_img_free(&img);
     if (!ok)
         snprintf(why, n, "%s: the test picture came back wrong", vk.props.deviceName);
     return ok;
@@ -998,7 +998,7 @@ static int start_with(PFN_vkGetInstanceProcAddr gipa, char *why, size_t n)
     s_dead = 0;
     if (instance_make(gipa, why, n) && device_make(why, n) && self_test(why, n))
         return 1;
-    nv_vk_close();
+    host_vk_close();
     return 0;
 }
 
@@ -1018,12 +1018,12 @@ static PFN_vkGetInstanceProcAddr system_driver(void)
     return s_lib ? (PFN_vkGetInstanceProcAddr)dlsym(s_lib, "vkGetInstanceProcAddr") : NULL;
 }
 
-int nv_vk_open(char *why, size_t n)
+int host_vk_open(const char *who, char *why, size_t n)
 {
     PFN_vkGetInstanceProcAddr gipa;
     void *own;
 
-    n64_vk_driver_set_log("xbox: Vulkan");
+    n64_vk_driver_set_log(who);
     if ((own = n64_vk_driver_open()) != NULL) {
         if (start_with((PFN_vkGetInstanceProcAddr)own, why, n)) {
             n64_vk_driver_done("ok");
@@ -1041,7 +1041,7 @@ int nv_vk_open(char *why, size_t n)
     return start_with(gipa, why, n);
 }
 
-void nv_vk_close(void)
+void host_vk_close(void)
 {
     int i;
     uint32_t c;

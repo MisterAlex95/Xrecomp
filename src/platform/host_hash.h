@@ -1,7 +1,7 @@
-/* The hash both render back ends tell by whether guest memory (a texture, a vertex range) changed. Not cryptographic;
+/* The hash the render back ends tell by whether guest memory (a texture, a vertex range) changed. Not cryptographic;
  * a collision costs a stale texture. */
-#ifndef XBOXRECOMP_NV2A_HASH_H
-#define XBOXRECOMP_NV2A_HASH_H
+#ifndef XRECOMP_HOST_HASH_H
+#define XRECOMP_HOST_HASH_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +9,7 @@
 
 /* Four independent lanes: one multiply chain is latency bound, and textures (every sampled one hashed once a frame)
  * and vertex ranges (~3 MB a frame in Oakvale) are the bulk of what is hashed. No statistics: the callers count. */
-static inline uint64_t nv2a_hash4(const uint8_t *p, size_t n)
+static inline uint64_t host_hash4(const uint8_t *p, size_t n)
 {
     uint64_t h0 = 0x9E3779B97F4A7C15ull ^ n, h1 = 0xC2B2AE3D27D4EB4Full,
              h2 = 0x165667B19E3779F9ull, h3 = 0x27D4EB2F165667C5ull, w[4];

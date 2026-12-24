@@ -64,7 +64,7 @@
 #include "nv2a_gl_scale.h"
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
-#include "nv2a_hash.h"         /* nv2a_hash4 */
+#include "platform/host_hash.h"         /* host_hash4 */
 #include "nv2a_shader_dir.h"
 #include "nv2a_rt.h"           /* guest surface <-> RGBA pixels, shared with nv2a_vk.c */
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
@@ -2181,12 +2181,12 @@ static void tex_make_room(void)
 
 static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
 {
-    uint64_t h = nv2a_hash4(guest(t->offset), bytes);
+    uint64_t h = host_hash4(guest(t->offset), bytes);
     s_st.hashes_kb += bytes >> 10;
     s_st.hash_tex_b += bytes;
     host_tally(HOST_COUNT_HASHED_BYTES, bytes);
     if (t->color == 0x0B && t->palette) {        /* the palette is content too */
-        h ^= nv2a_hash4(guest(t->palette), 1024) * 31u;
+        h ^= host_hash4(guest(t->palette), 1024) * 31u;
         s_st.hashes_kb += 1;
         s_st.hash_tex_b += 1024;
     }
@@ -5088,13 +5088,13 @@ static GlVao *s_vao_cache;          /* NV_GL_MAX_VAO, allocated at first use */
 static uint32_t s_nvao;
 static int s_vbo_on;                /* RECOMP_GPU_VBO, default on */
 
-/* Vertex ranges and index lists: nv2a_hash4, counted. */
+/* Vertex ranges and index lists: host_hash4, counted. */
 static uint64_t vb_hash(const uint8_t *p, size_t n)
 {
     s_st.vbo_hash_kb += (uint32_t)(n >> 10);
     s_st.hash_vtx_b += n;
     host_tally(HOST_COUNT_HASHED_BYTES, n);
-    return nv2a_hash4(p, n);
+    return host_hash4(p, n);
 }
 
 static void vao_drop_all(void)
@@ -5369,7 +5369,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
 
 static GlVao *vao_get(const GlVaoKey *k)
 {
-    uint64_t h = nv2a_hash4((const uint8_t *)k, sizeof *k);
+    uint64_t h = host_hash4((const uint8_t *)k, sizeof *k);
     uint32_t i, a, slot;
     GlVao *e = NULL;
     static const GLenum gl_type[4] = { GL_FLOAT, GL_UNSIGNED_BYTE, GL_SHORT, GL_INT };

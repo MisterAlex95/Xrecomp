@@ -1,6 +1,6 @@
 /* See nv2a_vk_geom.h. */
 #include "nv2a_vk_geom.h"
-#include "nv2a_hash.h"
+#include "platform/host_hash.h"
 #include "platform/host_measure.h"
 
 #include <string.h>
@@ -14,7 +14,7 @@ typedef struct {
     uint64_t hash;
     uint32_t since;                     /* the frame these bytes were first seen in */
     uint32_t checked, used;             /* frames */
-    NvVkPiece kept;                     /* kept.buf: these bytes, from frame to frame */
+    HostVkPiece kept;                     /* kept.buf: these bytes, from frame to frame */
     uint64_t in;                        /* else: the command buffer they were copied for */
     VkBuffer buf;
     VkDeviceSize off;
@@ -35,7 +35,7 @@ static void forget(Entry *e)
 {
     if (e->kept.buf) {
         s_bytes -= e->len;
-        nv_vk_piece_free(&e->kept);
+        host_vk_piece_free(&e->kept);
     }
 }
 
@@ -70,7 +70,7 @@ static uint64_t hash(const uint8_t *p, uint32_t n)
 {
     s_st.hashed += n;
     host_tally(HOST_COUNT_HASHED_BYTES, n);
-    return nv2a_hash4(p, n);
+    return host_hash4(p, n);
 }
 
 static void sent(uint32_t n)
@@ -114,7 +114,7 @@ int nv_vk_geom_get(const uint8_t *guest, uint32_t va, uint32_t len, uint32_t fra
     }
     e->checked = e->used = frame;
     /* The same bytes a frame later: worth a place of their own. */
-    if (!e->kept.buf && e->since != frame && nv_vk_piece_make(&e->kept, len + PAST)) {
+    if (!e->kept.buf && e->since != frame && host_vk_piece_make(&e->kept, len + PAST)) {
         memcpy(e->kept.map, guest, len);
         s_bytes += len;
         sent(len);
@@ -124,11 +124,11 @@ int nv_vk_geom_get(const uint8_t *guest, uint32_t va, uint32_t len, uint32_t fra
         *off = e->kept.mem.off;
         return 1;
     }
-    if (e->in != nv_vk_now()) {
-        if (!(p = nv_vk_stream(len + PAST, 16, &e->buf, &e->off)))
+    if (e->in != host_vk_now()) {
+        if (!(p = host_vk_stream(len + PAST, 16, &e->buf, &e->off)))
             return 0;
         memcpy(p, guest, len);
-        e->in = nv_vk_now();
+        e->in = host_vk_now();
         sent(len);
     }
     *buf = e->buf;

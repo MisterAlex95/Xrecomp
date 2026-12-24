@@ -3,7 +3,7 @@
 #define XBOXRECOMP_NV2A_VK_TEX_H
 
 #include "nv2a_backend.h"
-#include "nv2a_vk_dev.h"
+#include "vk/host_vk_dev.h"
 
 typedef struct NvVkTex NvVkTex;
 

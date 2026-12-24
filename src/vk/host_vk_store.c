@@ -1,7 +1,6 @@
-/* See nv2a_vk_store.h. */
-#include "nv2a_vk_store.h"
-#include "nv2a_hash.h"
-#include "nv2a_shader_dir.h"
+/* See vk/host_vk_store.h. */
+#include "host_vk_store.h"
+#include "platform/host_hash.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,17 +42,18 @@ static uint8_t *slurp(const char *name, size_t *n)
     return b;
 }
 
-int nv_vk_store_open(uint64_t kind, void (*record)(uint32_t type, const uint8_t *p, size_t n))
+int host_vk_store_open(const char *dir, uint64_t kind, void (*record)(uint32_t type, const uint8_t *p, size_t n))
 {
     const char *e = getenv("RECOMP_GPU_SHADER_CACHE");
-    ListHead h = { "NV2AVKSH", kind };
+    ListHead h = { "XRVKLIST", kind };
     char p[1024];
     size_t n = 0, at = sizeof h;
     uint8_t *b;
 
     s_dir[0] = 0;
-    if ((e && strcmp(e, "0") == 0) || !nv2a_shader_dir(s_dir, sizeof s_dir))
+    if ((e && strcmp(e, "0") == 0) || strlen(dir) >= sizeof s_dir)
         return 0;
+    strcpy(s_dir, dir);
     path(p, sizeof p, "vulkan.list");
     b = slurp("vulkan.list", &n);
     if (!b || n < sizeof h || n > MAX_LIST || memcmp(b, &h, sizeof h) != 0) {
@@ -68,7 +68,7 @@ int nv_vk_store_open(uint64_t kind, void (*record)(uint32_t type, const uint8_t 
     while (n - at >= sizeof(RecordHead)) {
         RecordHead r;
         memcpy(&r, b + at, sizeof r);
-        if (r.bytes > n - at - sizeof r || nv2a_hash4(b + at + sizeof r, r.bytes) != r.hash)
+        if (r.bytes > n - at - sizeof r || host_hash4(b + at + sizeof r, r.bytes) != r.hash)
             break;
         record(r.type, b + at + sizeof r, r.bytes);
         at += sizeof r + r.bytes;
@@ -79,7 +79,7 @@ int nv_vk_store_open(uint64_t kind, void (*record)(uint32_t type, const uint8_t 
     return 1;
 }
 
-void nv_vk_store_put(uint32_t type, const void *a, size_t na, const void *b, size_t nb)
+void host_vk_store_put(uint32_t type, const void *a, size_t na, const void *b, size_t nb)
 {
     RecordHead r = { type, (uint32_t)(na + nb), 0 };
     char p[1024];
@@ -91,7 +91,7 @@ void nv_vk_store_put(uint32_t type, const void *a, size_t na, const void *b, siz
     memcpy(w + sizeof r, a, na);
     if (nb)
         memcpy(w + sizeof r + na, b, nb);
-    r.hash = nv2a_hash4(w + sizeof r, na + nb);
+    r.hash = host_hash4(w + sizeof r, na + nb);
     memcpy(w, &r, sizeof r);
     path(p, sizeof p, "vulkan.list");
     if ((f = fopen(p, "ab")) != NULL) {
@@ -106,17 +106,17 @@ static CacheHead cache_head(const uint8_t *data, size_t n)
     CacheHead h;
 
     memset(&h, 0, sizeof h);
-    memcpy(h.magic, "NV2AVKPC", 8);
+    memcpy(h.magic, "XRVKPIPE", 8);
     h.vendor = vk.props.vendorID;
     h.device = vk.props.deviceID;
     h.driver = vk.props.driverVersion;
     h.bytes = (uint32_t)n;
     memcpy(h.uuid, vk.props.pipelineCacheUUID, sizeof h.uuid);
-    h.hash = nv2a_hash4(data, n);
+    h.hash = host_hash4(data, n);
     return h;
 }
 
-void nv_vk_store_cache_load(void)
+void host_vk_store_cache_load(void)
 {
     VkPipelineCacheCreateInfo ci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL };
     VkPipelineCache c = VK_NULL_HANDLE;
@@ -138,7 +138,7 @@ void nv_vk_store_cache_load(void)
     free(b);
 }
 
-void nv_vk_store_cache_save(void)
+void host_vk_store_cache_save(void)
 {
     char p[1024], t[1024];
     uint8_t *b = NULL;
@@ -162,4 +162,4 @@ void nv_vk_store_cache_save(void)
     free(b);
 }
 
-void nv_vk_store_close(void) { s_dir[0] = 0; }
+void host_vk_store_close(void) { s_dir[0] = 0; }

@@ -1,6 +1,6 @@
 /* See nv2a_vk_tex.h. */
 #include "nv2a_vk_tex.h"
-#include "nv2a_hash.h"
+#include "platform/host_hash.h"
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_measure.h"
 
@@ -14,7 +14,7 @@ struct NvVkTex {
     uint32_t offset, color, width, height, pitch, palette, cube, levels, depth;    /* key; depth: 0 for one slice */
     uint32_t bytes;                     /* 0: a free entry */
     uint64_t hash;
-    NvVkImg img;
+    HostVkImg img;
     uint32_t checked, used;             /* frames of the last hash and of the last use */
     uint32_t changed, serial;           /* frame its bytes last changed; the targets' last write when it went up */
     int changes;                        /* they changed after the entry was made */
@@ -30,7 +30,7 @@ struct NvVkTex {
 static NvVkTex s_tex[MAX_TEX];
 static int s_bucket[BUCKETS], s_ntex, s_started;
 static const NvVkTex *s_bound[4];       /* what each unit sampled last */
-static NvVkImg s_white;
+static HostVkImg s_white;
 static int s_bilinear, s_mips, s_recheck_frame;
 static uint32_t s_uploads, s_kb;
 
@@ -89,7 +89,7 @@ static void entry_free(int i)
             *at = e->next;
             break;
         }
-    nv_vk_img_free(&e->img);
+    host_vk_img_free(&e->img);
     memset(e, 0, sizeof *e);
     s_ntex--;
 }
@@ -113,11 +113,11 @@ static NvVkTex *entry_new(uint32_t frame)
 
 static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
 {
-    uint64_t h = nv2a_hash4(guest(t->offset), bytes);
+    uint64_t h = host_hash4(guest(t->offset), bytes);
 
     host_tally(HOST_COUNT_HASHED_BYTES, bytes);
     if (t->color == 0x0B && t->palette)          /* the palette is content too */
-        h ^= nv2a_hash4(guest(t->palette), 1024) * 31u;
+        h ^= host_hash4(guest(t->palette), 1024) * 31u;
     return h;
 }
 
@@ -177,7 +177,7 @@ static int upload(NvVkTex *e, const Nv2aTexture *t)
     for (f = 0; f < faces; f++)
         for (l = 0; l < nlev; l++)
             total += (level_bytes(&lv[f][l], block) + 15) & ~(size_t)15;
-    if (!nlev || !(p = (uint8_t *)nv_vk_staging(total, &buf, &off)))
+    if (!nlev || !(p = (uint8_t *)host_vk_staging(total, &buf, &off)))
         return 0;
     for (f = 0; f < faces; f++)
         for (l = 0; l < nlev; l++) {
@@ -192,13 +192,13 @@ static int upload(NvVkTex *e, const Nv2aTexture *t)
             cp[n++] = c;
             at += (size + 15) & ~(size_t)15;
         }
-    if (e->img.img && (e->cmd == nv_vk_now() || e->img.levels != nlev || e->img.format != fmt))
-        nv_vk_img_free(&e->img);
-    if (!e->img.img && !nv_vk_tex_make(&e->img, t->width, t->height, e->depth, e->cube != 0, nlev, fmt))
+    if (e->img.img && (e->cmd == host_vk_now() || e->img.levels != nlev || e->img.format != fmt))
+        host_vk_img_free(&e->img);
+    if (!e->img.img && !host_vk_tex_make(&e->img, t->width, t->height, e->depth, e->cube != 0, nlev, fmt))
         return 0;
-    nv_vk_img_pre(&e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vk.CmdCopyBufferToImage(nv_vk_pre(), buf, e->img.img, e->img.layout, n, cp);
-    nv_vk_img_pre(&e->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    host_vk_img_pre(&e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vk.CmdCopyBufferToImage(host_vk_pre(), buf, e->img.img, e->img.layout, n, cp);
+    host_vk_img_pre(&e->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     s_uploads++;
     s_kb += (uint32_t)(total >> 10);
     host_tally(HOST_COUNT_SENT_BYTES, total);
@@ -288,7 +288,7 @@ int nv_vk_tex_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_t frame,
     if (!e || e->failed || !e->img.img)
         return 0;
     s_bound[unit] = e;
-    e->cmd = nv_vk_now();
+    e->cmd = host_vk_now();
     *view = e->img.view;
     *levels = e->img.levels;
     return 1;
@@ -348,7 +348,7 @@ VkSampler nv_vk_sampler(const Nv2aTexture *t, uint32_t shade, uint32_t levels, i
             return s_samp[i].s;
     if (s_nsamp == MAX_SAMPLERS) {
         while (s_nsamp)
-            nv_vk_sampler_free(s_samp[--s_nsamp].s);
+            host_vk_sampler_free(s_samp[--s_nsamp].s);
     }
     memset(&ci, 0, sizeof ci);
     ci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -387,11 +387,11 @@ VkImageView nv_vk_tex_white(void)
     VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 
     if (!s_white.img) {
-        if (!nv_vk_tex_make(&s_white, 1, 1, 0, 0, 1, VK_FORMAT_B8G8R8A8_UNORM))
+        if (!host_vk_tex_make(&s_white, 1, 1, 0, 0, 1, VK_FORMAT_B8G8R8A8_UNORM))
             return VK_NULL_HANDLE;
-        nv_vk_img_pre(&s_white, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        vk.CmdClearColorImage(nv_vk_pre(), s_white.img, s_white.layout, &v, 1, &all);
-        nv_vk_img_pre(&s_white, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        host_vk_img_pre(&s_white, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vk.CmdClearColorImage(host_vk_pre(), s_white.img, s_white.layout, &v, 1, &all);
+        host_vk_img_pre(&s_white, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     return s_white.view;
 }
@@ -406,8 +406,8 @@ void nv_vk_tex_drop(void)
         if (s_tex[i].bytes)
             entry_free(i);
     while (s_nsamp)
-        nv_vk_sampler_free(s_samp[--s_nsamp].s);
-    nv_vk_img_free(&s_white);
+        host_vk_sampler_free(s_samp[--s_nsamp].s);
+    host_vk_img_free(&s_white);
     memset(s_bound, 0, sizeof s_bound);
 }
 

@@ -1,7 +1,7 @@
 # glslang (vendored, cut down)
 
 Khronos' reference GLSL compiler. The Xbox's Vulkan renderer (`src/gpu/nv2a_vk.c`) writes a shader per effect a game
-uses, as GLSL, and this turns it into the SPIR-V Vulkan takes (`src/gpu/nv2a_vk_glsl.cpp`, its only caller).
+uses, as GLSL, and this turns it into the SPIR-V Vulkan takes (`src/vk/host_vk_glsl.cpp`, its only caller).
 
 ## Source
 
@@ -20,7 +20,7 @@ parser (`glslang_tab.cpp`) is Bison output, under Bison's exception, which allow
 
 Kept: the GLSL front end, the SPIR-V writer, the Unix threading file. Left out: the HLSL front end, reflection's C
 interface, the optimiser glue (no SPIRV-Tools), the disassembler, the command line tools, the tests, the grammar source,
-the resource limits table (ours is in `nv2a_vk_glsl.cpp`) and the headers none of what is left includes. No source file
+the resource limits table (ours is in `host_vk_glsl.cpp`) and the headers none of what is left includes. No source file
 is changed. `glslang/build_info.h` is what upstream's `build_info.py` writes for this version, and `CMakeLists.txt` is
 ours.
 

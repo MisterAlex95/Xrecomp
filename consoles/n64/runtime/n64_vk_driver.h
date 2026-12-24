@@ -46,7 +46,7 @@ int n64_vk_driver_selected(void);
 void *n64_vk_driver_open(void);
 
 /* What the log lines start with ("n64: Vulkan RDP" by default): the Xbox's Vulkan renderer opens the same drivers
- * (src/gpu/nv2a_vk_dev.c). A string that stays. */
+ * (src/vk/host_vk_dev.c). A string that stays. */
 void n64_vk_driver_set_log(const char *who);
 
 /* The selected driver's id ("" when none). */

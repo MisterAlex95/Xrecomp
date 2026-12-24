@@ -6,7 +6,7 @@
 #include "nv2a_backend.h"
 #include "nv2a_gl_shader.h"
 #include "nv2a_gl_vsh.h"
-#include "nv2a_vk_dev.h"
+#include "vk/host_vk_maker.h"
 
 /* What a pass draws into: a colour target, a depth surface or both. */
 enum { NV_VK_COLOR = 1, NV_VK_DEPTH = 2 };
@@ -31,10 +31,6 @@ extern VkDescriptorSetLayout nv_vk_set_layout[3];   /* the four textures; Nv2aVk
 /* pass[kind]: a render pass of each NV_VK_* mix, for as long as this runs. 0: the device refuses the first shaders. */
 int nv_vk_pipe_start(const VkRenderPass pass[4]);
 void nv_vk_pipe_stop(void);             /* with the device idle */
-/* At the flip: a new frame's waiting time, what the title keeps on disk opened the first time and written now and
- * then. */
-void nv_vk_pipe_frame(void);
-
 /* The vertex shader for a program or the fixed-function unit, its inputs in `formats` (nv2a_vk_vsh_attr): a number for
  * NvVkInputs.vsh, 0 when it cannot be made. *info: what it reads. */
 uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *info);
@@ -42,17 +38,9 @@ uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *
 /* The pipeline for a batch into passes compatible with pass[kind] (bpp: of the colour target). Dynamic: the viewport,
  * the scissor, the line width, the depth bias, the blend colour, the stencil masks and reference.
  * in: a program's batch, clipped at both ends of the viewport's depths; NULL: vertices the CPU transformed, not clipped.
- *
- * Shaders and pipelines are made on a thread of their own. A batch whose pipeline is not there waits for it a few
- * milliseconds at most and is then left out, as nv2a_gl.c does and for its reasons (RECOMP_GPU_SHADER_WAIT_MS,
- * RECOMP_GPU_ASYNC_SHADERS=0). */
-enum { NV_VK_PIPE_READY, NV_VK_PIPE_LATER, NV_VK_PIPE_NEVER, NV_VK_PIPE_CPU /* its vertex shader cannot be made */ };
+ * HOST_VK_* (host_vk_maker.h): a batch whose pipeline is not there in time is left out, as nv2a_gl.c does and for its
+ * reasons; HOST_VK_NO_VS: the CPU runs its program. */
 int nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uint32_t prim, uint32_t bpp, int kind,
                const NvVkInputs *in, VkPipeline *p);
-
-/* Since the start: shaders compiled, shaders read from disk, pipelines made for a batch, pipelines made ahead from
- * the last run's list; microseconds batches waited. */
-typedef struct { uint32_t compiled, loaded, made, ahead, waited_us; } NvVkPipeStats;
-NvVkPipeStats nv_vk_pipe_stats(void);
 
 #endif

@@ -1,16 +1,11 @@
 /* See nv2a_vk_pipe.h. */
 #include "nv2a_vk_pipe.h"
-#include "nv2a_vk_glsl.h"
 #include "nv2a_vk_spv.h"
-#include "nv2a_vk_store.h"
-#include "nv2a_hash.h"
-#include "platform/host_shader_progress.h"
+#include "nv2a_shader_dir.h"
 
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 extern void xbox_HostThreadFloat(const char *role);     /* kernel_thread.c */
 extern void recomp_host_cpus_untrack(void);             /* host_cpus.c */
@@ -19,24 +14,9 @@ VkPipelineLayout nv_vk_layout;
 VkDescriptorSetLayout nv_vk_set_layout[3];
 
 /* Tables, open addressing; what is in one stays in place until all of it goes (drop). Powers of two. */
-#define MAX_CODE 4096
 #define MAX_SHADERS 2048
 #define MAX_VSH 512
-#define MAX_PIPES 4096
 #define TEXT_CAP (128u << 10)
-
-/* A shader by its text. The executor puts it there; then the maker (the worker, or the executor without one) has it. */
-typedef struct {
-    uint64_t hash;                      /* 0: empty */
-    int fragment;
-    char *text;                         /* until it is compiled */
-    uint32_t *spv;                      /* from disk, until it is a module */
-    size_t bytes;
-    VkShaderModule mod;
-    int state;                          /* 0 to do, 1 mod is there, -1 it cannot be made */
-} Code;
-static Code *s_code;
-static uint32_t s_ncode;
 
 /* The title's fragment states, and the programs, to their code. */
 static struct { int used; Nv2aGlShaderKey key; uint32_t code; } *s_shader;
@@ -51,7 +31,7 @@ static uint32_t s_nvsh;
 
 /* A pipeline, by the text of its shaders: the same from one run to the next (it is written to disk as it is). */
 typedef struct {
-    uint64_t fs, vs;                    /* Code.hash; vs 0: vertices the CPU transformed */
+    HostVkKey code;                     /* vs 0: vertices the CPU transformed */
     NvVkInputs in;                      /* in.vsh 0 */
     uint32_t kind, prim;
     uint32_t blend, src, dst, eq, mask;
@@ -59,46 +39,13 @@ typedef struct {
     uint32_t stencil, st_func, st_fail, st_zfail, st_zpass;
     uint32_t cull, front, bias;
 } PipeKey;
-enum { P_EMPTY, P_QUEUED, P_MAKING, P_READY, P_FAILED, P_FAILED_VS };
-typedef struct {
-    PipeKey k;
-    uint32_t fs, vs;                    /* in s_code */
-    VkPipeline p;
-    int state;                          /* P_*; atomic, the maker publishes the last three */
-    int next[2];                        /* in the queues it is in */
-    int known;                          /* the list on disk has it */
-} Pipe;
-static Pipe *s_pipe;
-static uint32_t s_npipe;
 
 static VkRenderPass s_rp[4];
 static VkShaderModule s_vs;
 static char *s_text;
 static int s_cull;
 
-/* The worker and what it has to do: LIVE, for a batch that waits, goes before AHEAD, the last run's pipelines. */
-enum { LIVE, AHEAD };
-static pthread_t s_worker;
-static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t s_cv = PTHREAD_COND_INITIALIZER, s_idle = PTHREAD_COND_INITIALIZER;
-static struct { int head, tail; } s_queue[2];
-static int s_worker_on, s_quit, s_busy, s_save;
-
-static int s_store;                     /* 0 not opened, 1 open, -1 nothing is kept */
-static uint32_t s_unsaved, s_frames;    /* pipelines the driver's cache has and the disk has not; flips since */
-static uint32_t s_wait_max_us, s_wait_left_us;
-static NvVkPipeStats s_st;
-
 #define STORE_VERSION 1u                /* another glslang, or another meaning of what is written: one more */
-enum { REC_FRAGMENT = 1, REC_VERTEX = 2, REC_PIPE = 3 };
-
-static uint64_t now_us(void)
-{
-    struct timespec t;
-
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-}
 
 static VkShaderModule module(const uint32_t *code, size_t bytes)
 {
@@ -108,37 +55,10 @@ static VkShaderModule module(const uint32_t *code, size_t bytes)
     return vk.CreateShaderModule(vk.device, &ci, NULL, &m) == VK_SUCCESS ? m : VK_NULL_HANDLE;
 }
 
-/* ---- making (the worker, or the executor without one) -------------------- */
-
-static int code_make(Code *c)
+/* On the worker. */
+static VkPipeline make(const void *key, VkShaderModule vs, VkShaderModule fs)
 {
-    char log[1024] = "";
-
-    if (c->state)
-        return c->state > 0;
-    if (!c->spv) {
-        c->spv = nv2a_vk_glsl(c->text, c->fragment, &c->bytes, log, sizeof log);
-        __atomic_add_fetch(&s_st.compiled, 1, __ATOMIC_RELAXED);
-        if (c->spv)
-            nv_vk_store_put(c->fragment ? REC_FRAGMENT : REC_VERTEX, &c->hash, sizeof c->hash, c->spv, c->bytes);
-    } else {
-        __atomic_add_fetch(&s_st.loaded, 1, __ATOMIC_RELAXED);
-    }
-    if (c->spv)
-        c->mod = module(c->spv, c->bytes);
-    if (!c->mod)
-        fprintf(stderr, "  [GPUVK] a %s does not compile, %s: %s\n", c->fragment ? "shader" : "vertex program",
-                c->fragment ? "its batches are left out" : "the CPU runs it", c->spv ? "the driver refuses it" : log);
-    free(c->text);
-    free(c->spv);
-    c->text = NULL;
-    c->spv = NULL;
-    c->state = c->mod ? 1 : -1;
-    return c->mod != VK_NULL_HANDLE;
-}
-
-static VkPipeline make(const PipeKey *k, VkShaderModule vs, VkShaderModule fs)
-{
+    const PipeKey *k = (const PipeKey *)key;
     static const VkVertexInputAttributeDescription at[8] = {
         { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Nv2aVertexFull, pos) },
         { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Nv2aVertexFull, d0) },
@@ -158,7 +78,7 @@ static VkPipeline make(const PipeKey *k, VkShaderModule vs, VkShaderModule fs)
         VK_DYNAMIC_STATE_STENCIL_REFERENCE };
     VkPipelineShaderStageCreateInfo st[2] = {
         { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
-          vs, "main", NULL },
+          vs ? vs : s_vs, "main", NULL },
         { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
           fs, "main", NULL } };
     VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -170,7 +90,7 @@ static VkPipeline make(const PipeKey *k, VkShaderModule vs, VkShaderModule fs)
     VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
                                              NULL, 0, 1, NULL, 1, NULL };
     VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        NULL, 0, vk.on.depthClamp && !k->vs, VK_FALSE, VK_POLYGON_MODE_FILL, k->cull, (VkFrontFace)k->front, k->bias,
+        NULL, 0, vk.on.depthClamp && !k->code.vs, VK_FALSE, VK_POLYGON_MODE_FILL, k->cull, (VkFrontFace)k->front, k->bias,
         0.0f, 0.0f, 0.0f, 1.0f };
     /* Lines as OpenGL draws them (one pixel a step), where the device can. */
     VkPipelineRasterizationLineStateCreateInfoEXT ln = {
@@ -191,7 +111,7 @@ static VkPipeline make(const PipeKey *k, VkShaderModule vs, VkShaderModule fs)
         NULL, &vp, &rs, &ms, &ds, &bs, &dy, nv_vk_layout, s_rp[k->kind], 0, VK_NULL_HANDLE, -1 };
     VkPipeline p = VK_NULL_HANDLE;
 
-    if (k->vs) {
+    if (k->code.vs) {
         for (i = 0; i < 16; i++)
             if (k->in.inputs & 1u << i) {
                 VkVertexInputAttributeDescription a = { i, k->in.bind[i], (VkFormat)k->in.format[i], k->in.off[i] };
@@ -217,148 +137,24 @@ static VkPipeline make(const PipeKey *k, VkShaderModule vs, VkShaderModule fs)
     return p;
 }
 
-static void pipe_make(Pipe *e)
+static int valid(const void *key)
 {
-    int state = P_READY;
+    const PipeKey *k = (const PipeKey *)key;
 
-    if (e->k.vs && !code_make(&s_code[e->vs]))
-        state = P_FAILED_VS;
-    else if (!code_make(&s_code[e->fs])
-             || !(e->p = make(&e->k, e->k.vs ? s_code[e->vs].mod : s_vs, s_code[e->fs].mod)))
-        state = P_FAILED;
-    if (state == P_READY && !e->known)
-        nv_vk_store_put(REC_PIPE, &e->k, sizeof e->k, NULL, 0);
-    __atomic_store_n(&e->state, state, __ATOMIC_RELEASE);
+    return k->kind >= 1 && k->kind <= 3 && k->in.nbind <= 16;
 }
 
-/* ---- the worker ---------------------------------------------------------- */
-
-static void queue_put(int q, uint32_t i)        /* s_mu held */
+static void worker_thread(int starts)
 {
-    s_pipe[i].next[q] = -1;
-    if (s_queue[q].tail >= 0)
-        s_pipe[s_queue[q].tail].next[q] = (int)i;
+    if (starts)
+        xbox_HostThreadFloat("shader worker");          /* off the guest's core, as the executor */
     else
-        s_queue[q].head = (int)i;
-    s_queue[q].tail = (int)i;
+        recomp_host_cpus_untrack();
 }
 
-static int queue_take(int q)
-{
-    int i = s_queue[q].head;
+static const HostVkMaking s_making = { STORE_VERSION, sizeof(PipeKey), make, valid, nv2a_shader_dir, worker_thread };
 
-    if (i >= 0 && (s_queue[q].head = s_pipe[i].next[q]) < 0)
-        s_queue[q].tail = -1;
-    return i;
-}
-
-static void *worker(void *arg)
-{
-    (void)arg;
-    xbox_HostThreadFloat("shader worker");      /* off the guest's core, as the executor */
-    pthread_mutex_lock(&s_mu);
-    for (;;) {
-        int ahead = s_queue[LIVE].head < 0, i = queue_take(ahead ? AHEAD : LIVE), todo;
-        if (i < 0 && !s_save) {
-            s_busy = 0;
-            pthread_cond_broadcast(&s_idle);
-            if (s_quit)
-                break;
-            pthread_cond_wait(&s_cv, &s_mu);
-            continue;
-        }
-        s_busy = 1;
-        if (i < 0) {
-            s_save = 0;
-            pthread_mutex_unlock(&s_mu);
-            nv_vk_store_cache_save();
-        } else {
-            todo = s_pipe[i].state == P_QUEUED;         /* a batch may have asked for one that was AHEAD */
-            if (todo)
-                __atomic_store_n(&s_pipe[i].state, P_MAKING, __ATOMIC_RELAXED);
-            pthread_mutex_unlock(&s_mu);
-            if (todo)
-                pipe_make(&s_pipe[i]);
-            if (todo)
-                __atomic_add_fetch(ahead ? &s_st.ahead : &s_st.made, 1, __ATOMIC_RELAXED);
-            if (ahead)
-                host_shader_progress_done(1);
-        }
-        pthread_mutex_lock(&s_mu);
-    }
-    pthread_mutex_unlock(&s_mu);
-    recomp_host_cpus_untrack();
-    return NULL;
-}
-
-/* Nothing queued and nothing in the making, for as long as the caller queues nothing. */
-static void quiet(void)
-{
-    int i;
-
-    if (!s_worker_on)
-        return;
-    pthread_mutex_lock(&s_mu);
-    while (queue_take(LIVE) >= 0)
-        ;
-    while ((i = queue_take(AHEAD)) >= 0)
-        host_shader_progress_done(1);
-    while (s_busy)
-        pthread_cond_wait(&s_idle, &s_mu);
-    pthread_mutex_unlock(&s_mu);
-}
-
-static void store_open(void);
-
-/* ---- the tables ---------------------------------------------------------- */
-
-/* A full table: all of them start over. What the GPU still uses is freed once it is done. */
-static void drop(void)
-{
-    uint32_t i;
-
-    quiet();
-    for (i = 0; s_pipe && i < MAX_PIPES; i++)
-        if (s_pipe[i].p)
-            nv_vk_pipeline_free(s_pipe[i].p);
-    for (i = 0; s_code && i < MAX_CODE; i++) {
-        if (s_code[i].mod)
-            vk.DestroyShaderModule(vk.device, s_code[i].mod, NULL);     /* a pipeline does not need it any more */
-        free(s_code[i].text);
-        free(s_code[i].spv);
-    }
-    if (s_pipe) memset(s_pipe, 0, MAX_PIPES * sizeof *s_pipe);
-    if (s_code) memset(s_code, 0, MAX_CODE * sizeof *s_code);
-    if (s_shader) memset(s_shader, 0, MAX_SHADERS * sizeof *s_shader);
-    if (s_vsh) memset(s_vsh, 0, MAX_VSH * sizeof *s_vsh);
-    s_npipe = s_ncode = s_nshader = s_nvsh = 0;
-}
-
-/* Where the code of this hash is, or goes. */
-static uint32_t code_at(uint64_t h)
-{
-    uint32_t at = (uint32_t)(h ^ h >> 32) & (MAX_CODE - 1);
-
-    while (s_code[at].hash && s_code[at].hash != h)
-        at = (at + 1) & (MAX_CODE - 1);
-    return at;
-}
-
-/* s_text's. */
-static uint32_t code_of_text(int fragment)
-{
-    uint64_t h = (nv2a_hash4((const uint8_t *)s_text, strlen(s_text)) & ~1ull) | 2u | (uint64_t)fragment;
-    uint32_t at = code_at(h);
-
-    if (!s_code[at].hash) {
-        s_code[at].fragment = fragment;
-        s_code[at].text = strdup(s_text);
-        s_code[at].state = s_code[at].text ? 0 : -1;
-        s_code[at].hash = h;
-        s_ncode++;
-    }
-    return at;
-}
+/* ---- the title's states to their code ------------------------------------ */
 
 static uint32_t shader_get(const Nv2aGlShaderKey *key)
 {
@@ -371,7 +167,7 @@ static uint32_t shader_get(const Nv2aGlShaderKey *key)
         s_text[0] = 0;                  /* it will not compile, which is said once */
     s_shader[at].used = 1;
     s_shader[at].key = *key;
-    s_shader[at].code = code_of_text(1);
+    s_shader[at].code = host_vk_code(s_text, 1);
     s_nshader++;
     return s_shader[at].code;
 }
@@ -379,9 +175,12 @@ static uint32_t shader_get(const Nv2aGlShaderKey *key)
 /* Room for one more of everything. Before a batch's first lookup: its numbers stay good until the next. */
 static void room(void)
 {
-    if (s_ncode >= MAX_CODE / 4 * 3 || s_nshader >= MAX_SHADERS / 4 * 3 || s_nvsh >= MAX_VSH / 4 * 3
-        || s_npipe >= MAX_PIPES / 4 * 3)
-        drop();
+    if (!host_vk_maker_full() && s_nshader < MAX_SHADERS / 4 * 3 && s_nvsh < MAX_VSH / 4 * 3)
+        return;
+    host_vk_maker_drop();
+    memset(s_shader, 0, MAX_SHADERS * sizeof *s_shader);
+    memset(s_vsh, 0, MAX_VSH * sizeof *s_vsh);
+    s_nshader = s_nvsh = 0;
 }
 
 uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *info)
@@ -389,7 +188,7 @@ uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *
     uint64_t h = (pb->hash ^ (formats * 0xC2B2AE3D27D4EB4Full)) | 1;
     uint32_t at;
 
-    store_open();
+    host_vk_maker_open();
     room();
     for (at = (uint32_t)(h ^ h >> 32) & (MAX_VSH - 1); s_vsh[at].hash; at = (at + 1) & (MAX_VSH - 1))
         if (s_vsh[at].hash == h && s_vsh[at].count == pb->ins_count && s_vsh[at].formats == formats)
@@ -404,7 +203,7 @@ uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *
                                 : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, NV2A_GL_VSH_VULKAN, formats, s_text,
                                                        TEXT_CAP, &s_vsh[at].info)) != 0;
         if (s_vsh[at].ok)
-            s_vsh[at].code = code_of_text(0);
+            s_vsh[at].code = host_vk_code(s_text, 0);
     }
     *info = s_vsh[at].info;
     return s_vsh[at].ok ? at + 1 : 0;
@@ -506,91 +305,6 @@ static void key_of(PipeKey *k, uint32_t shade, const Nv2aRenderState *rs, uint32
     }
 }
 
-/* Where the pipeline of this key is, or goes. */
-static uint32_t pipe_at(const PipeKey *k)
-{
-    uint64_t h = nv2a_hash4((const uint8_t *)k, sizeof *k);
-    uint32_t at = (uint32_t)(h ^ h >> 32) & (MAX_PIPES - 1);
-
-    while (__atomic_load_n(&s_pipe[at].state, __ATOMIC_RELAXED) != P_EMPTY
-           && memcmp(&s_pipe[at].k, k, sizeof *k) != 0)
-        at = (at + 1) & (MAX_PIPES - 1);
-    return at;
-}
-
-/* ---- what the title keeps on disk ---------------------------------------- */
-
-static void record(uint32_t type, const uint8_t *p, size_t n)
-{
-    if (type == REC_PIPE && n == sizeof(PipeKey) && s_npipe < MAX_PIPES / 2) {
-        PipeKey k;
-        uint32_t at, fs, vs;
-        memcpy(&k, p, sizeof k);
-        fs = code_at(k.fs);
-        vs = k.vs ? code_at(k.vs) : 0;
-        at = pipe_at(&k);
-        if (s_pipe[at].state != P_EMPTY || !s_code[fs].hash || (k.vs && !s_code[vs].hash) || k.kind < 1 || k.kind > 3
-            || k.in.nbind > 16)
-            return;
-        s_pipe[at].k = k;
-        s_pipe[at].fs = fs;
-        s_pipe[at].vs = vs;
-        s_pipe[at].known = 1;
-        s_pipe[at].state = P_QUEUED;
-        s_npipe++;
-        if (s_worker_on) {
-            queue_put(AHEAD, at);       /* the worker is not told yet */
-            host_shader_progress_expect(1);
-        }
-    } else if ((type == REC_FRAGMENT || type == REC_VERTEX) && n > sizeof(uint64_t) && n % 4 == 0
-               && s_ncode < MAX_CODE / 2) {
-        uint64_t h;
-        uint32_t at;
-        memcpy(&h, p, sizeof h);
-        at = code_at(h);
-        if (!h || s_code[at].hash || !(s_code[at].spv = (uint32_t *)malloc(n - sizeof h)))
-            return;
-        s_code[at].bytes = n - sizeof h;
-        memcpy(s_code[at].spv, p + sizeof h, s_code[at].bytes);
-        s_code[at].fragment = type == REC_FRAGMENT;
-        s_code[at].hash = h;
-        s_ncode++;
-    }
-}
-
-/* The first time something is drawn: the title is in memory then, and its directory known. */
-static void store_open(void)
-{
-    if (s_store)
-        return;
-    host_shader_progress_reset();
-    pthread_mutex_lock(&s_mu);
-    s_store = nv_vk_store_open((uint64_t)STORE_VERSION << 32 | sizeof(PipeKey), record) ? 1 : -1;
-    if (s_store > 0)
-        nv_vk_store_cache_load();
-    pthread_cond_signal(&s_cv);
-    pthread_mutex_unlock(&s_mu);
-    if (s_store > 0)
-        fprintf(stderr, "  [GPUVK] %u shaders and %u pipelines from the last runs\n", s_ncode, s_npipe);
-}
-
-void nv_vk_pipe_frame(void)
-{
-    uint32_t made = __atomic_load_n(&s_st.ahead, __ATOMIC_RELAXED) + __atomic_load_n(&s_st.made, __ATOMIC_RELAXED);
-
-    store_open();
-    s_wait_left_us = s_wait_max_us * 2u;
-    /* A title is ended by killing it: the driver's cache is written while it runs, when it has something new. */
-    if (++s_frames >= 600 && made != s_unsaved && s_store > 0 && s_worker_on) {
-        s_frames = 0;
-        s_unsaved = made;
-        pthread_mutex_lock(&s_mu);
-        s_save = 1;
-        pthread_cond_signal(&s_cv);
-        pthread_mutex_unlock(&s_mu);
-    }
-}
-
 /* ---- the executor's side ------------------------------------------------- */
 
 int nv_vk_pipe_start(const VkRenderPass pass[4])
@@ -602,17 +316,10 @@ int nv_vk_pipe_start(const VkRenderPass pass[4])
     VkPushConstantRange pr = { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(NvVkPush) };
     VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 3, nv_vk_set_layout,
                                       1, &pr };
-    const char *cull = getenv("RECOMP_GPU_CULL"), *async = getenv("RECOMP_GPU_ASYNC_SHADERS");
-    const char *wait = getenv("RECOMP_GPU_SHADER_WAIT_MS");
-    double ms = wait && *wait ? atof(wait) : 4.0;
+    const char *cull = getenv("RECOMP_GPU_CULL");
     uint32_t i;
 
     s_cull = !(cull && strcmp(cull, "0") == 0);
-    s_wait_max_us = ms <= 0 ? 0 : ms >= 600000.0 ? 600000000u : (uint32_t)(ms * 1000.0);
-    s_wait_left_us = s_wait_max_us * 2u;
-    memset(&s_st, 0, sizeof s_st);
-    s_store = 0;
-    s_unsaved = s_frames = 0;
     for (i = 0; i < 4; i++) {
         s_rp[i] = pass[i];
         tex[i] = ub;
@@ -630,37 +337,18 @@ int nv_vk_pipe_start(const VkRenderPass pass[4])
         || vk.CreatePipelineLayout(vk.device, &li, NULL, &nv_vk_layout) != VK_SUCCESS)
         return 0;
     s_vs = module(spv_tri_vert, sizeof spv_tri_vert);
-    s_code = (Code *)calloc(MAX_CODE, sizeof *s_code);
     s_shader = calloc(MAX_SHADERS, sizeof *s_shader);
     s_vsh = calloc(MAX_VSH, sizeof *s_vsh);
-    s_pipe = (Pipe *)calloc(MAX_PIPES, sizeof *s_pipe);
     s_text = (char *)malloc(TEXT_CAP);
-    if (!s_vs || !s_code || !s_shader || !s_vsh || !s_pipe || !s_text)
-        return 0;
-    s_queue[0].head = s_queue[0].tail = s_queue[1].head = s_queue[1].tail = -1;
-    s_quit = s_busy = s_save = 0;
-    s_worker_on = !(async && strcmp(async, "0") == 0) && pthread_create(&s_worker, NULL, worker, NULL) == 0;
-    return 1;
+    s_nshader = s_nvsh = 0;
+    return s_vs && s_shader && s_vsh && s_text && host_vk_maker_start(&s_making);
 }
 
 void nv_vk_pipe_stop(void)
 {
     int i;
 
-    quiet();
-    if (s_worker_on) {
-        pthread_mutex_lock(&s_mu);
-        s_quit = 1;
-        pthread_cond_signal(&s_cv);
-        pthread_mutex_unlock(&s_mu);
-        pthread_join(s_worker, NULL);
-        s_worker_on = 0;
-    }
-    if (s_store > 0 && !nv_vk_dead() && s_st.made + s_st.ahead != s_unsaved)
-        nv_vk_store_cache_save();
-    nv_vk_store_close();
-    s_store = 0;
-    drop();
+    host_vk_maker_stop();
     if (s_vs) vk.DestroyShaderModule(vk.device, s_vs, NULL);
     if (nv_vk_layout) vk.DestroyPipelineLayout(vk.device, nv_vk_layout, NULL);
     for (i = 0; i < 3; i++) {
@@ -669,98 +357,30 @@ void nv_vk_pipe_stop(void)
     }
     s_vs = VK_NULL_HANDLE;
     nv_vk_layout = VK_NULL_HANDLE;
-    free(s_code);
     free(s_shader);
     free(s_vsh);
-    free(s_pipe);
     free(s_text);
-    s_code = NULL;
     s_shader = NULL;
     s_vsh = NULL;
-    s_pipe = NULL;
     s_text = NULL;
-}
-
-/* Is it made, now or within the batch's and the frame's waiting time? */
-static int wait_for(Pipe *e)
-{
-    uint64_t t0 = now_us(), spent = 0;
-    uint32_t budget = s_wait_max_us < s_wait_left_us ? s_wait_max_us : s_wait_left_us;
-
-    while (budget && __atomic_load_n(&e->state, __ATOMIC_ACQUIRE) < P_READY) {
-        struct timespec nap = { 0, 100000 };
-        if ((spent = now_us() - t0) >= budget)
-            break;
-        nanosleep(&nap, NULL);
-    }
-    s_wait_left_us = spent < s_wait_left_us ? s_wait_left_us - (uint32_t)spent : 0;
-    s_st.waited_us += (uint32_t)spent;
-    return __atomic_load_n(&e->state, __ATOMIC_ACQUIRE) >= P_READY;
 }
 
 int nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uint32_t prim, uint32_t bpp, int kind,
                const NvVkInputs *in, VkPipeline *p)
 {
-    uint32_t fs, vs = 0, at;
+    uint32_t fs, vs = HOST_VK_NO_CODE;
     PipeKey k;
-    Pipe *e;
-    int state;
 
-    store_open();
+    host_vk_maker_open();
     if (!in)
         room();                         /* else nv_vk_vsh made it */
     fs = shader_get(key);
     memset(&k, 0, sizeof k);
-    k.fs = s_code[fs].hash;
     if (in) {
         vs = s_vsh[in->vsh - 1].code;
-        k.vs = s_code[vs].hash;
         k.in = *in;
         k.in.vsh = 0;                   /* a place in this run's table */
     }
     key_of(&k, key->shade, rs, prim, bpp, kind);
-    at = pipe_at(&k);
-    e = &s_pipe[at];
-    state = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
-    if (state < P_READY) {
-        int fresh = state == P_EMPTY;
-        if (fresh) {
-            e->k = k;
-            e->fs = fs;
-            e->vs = vs;
-            s_npipe++;
-            host_shader_progress_live();        /* the badge: "COMPILING... (n)" */
-        }
-        if (s_worker_on) {
-            /* One that is AHEAD in the queue comes first now, once: it stays in both, and is made once. */
-            pthread_mutex_lock(&s_mu);
-            if (fresh || (__atomic_load_n(&e->state, __ATOMIC_RELAXED) == P_QUEUED && e->known == 1)) {
-                __atomic_store_n(&e->state, P_QUEUED, __ATOMIC_RELAXED);
-                e->known *= 2;
-                queue_put(LIVE, at);
-                pthread_cond_signal(&s_cv);
-            }
-            pthread_mutex_unlock(&s_mu);
-            if (!wait_for(e))
-                return NV_VK_PIPE_LATER;
-        } else {
-            pipe_make(e);
-            s_st.made++;
-        }
-        state = e->state;
-    }
-    *p = e->p;
-    return state == P_READY ? NV_VK_PIPE_READY : state == P_FAILED_VS ? NV_VK_PIPE_CPU : NV_VK_PIPE_NEVER;
-}
-
-NvVkPipeStats nv_vk_pipe_stats(void)
-{
-    NvVkPipeStats r;
-
-    r.compiled = __atomic_load_n(&s_st.compiled, __ATOMIC_RELAXED);
-    r.loaded = __atomic_load_n(&s_st.loaded, __ATOMIC_RELAXED);
-    r.made = __atomic_load_n(&s_st.made, __ATOMIC_RELAXED);
-    r.ahead = __atomic_load_n(&s_st.ahead, __ATOMIC_RELAXED);
-    r.waited_us = s_st.waited_us;       /* the caller's thread writes it */
-    return r;
+    return host_vk_pipe(&k, fs, vs, p);
 }

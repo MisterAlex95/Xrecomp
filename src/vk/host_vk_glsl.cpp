@@ -1,5 +1,5 @@
-/* See nv2a_vk_glsl.h. */
-#include "nv2a_vk_glsl.h"
+/* See vk/host_vk_glsl.h. */
+#include "host_vk_glsl.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -57,7 +57,7 @@ static size_t strip(unsigned int *w, size_t n)
     return n < 5 ? 0 : to;
 }
 
-extern "C" uint32_t *nv2a_vk_glsl(const char *text, int fragment, size_t *bytes, char *log, size_t n)
+extern "C" uint32_t *host_vk_glsl(const char *text, int fragment, size_t *bytes, char *log, size_t n)
 {
     static const bool ready = glslang::InitializeProcess();    /* once, whatever the thread; never undone */
     static const TBuiltInResource res = limits();

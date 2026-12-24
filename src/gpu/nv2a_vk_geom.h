@@ -2,7 +2,7 @@
 #ifndef XBOXRECOMP_NV2A_VK_GEOM_H
 #define XBOXRECOMP_NV2A_VK_GEOM_H
 
-#include "nv2a_vk_dev.h"
+#include "vk/host_vk_dev.h"
 
 /* Guest bytes [va, va + len) in a buffer for the open command buffer, at a multiple of 16 in *buf; up to 4 bytes may be
  * read past them. A range that stays the same from one frame to the next is kept there, checked once a frame

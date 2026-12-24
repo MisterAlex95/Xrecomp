@@ -7,7 +7,7 @@ enable_testing()
 find_package(Threads REQUIRED)
 set(GPU ../../src/gpu)
 include(${GPU}/nv2a_vk.cmake)
-list(FILTER NV2A_VK_SOURCES EXCLUDE REGEX "nv2a_vk_dev\\.c$")     # the test includes it
+# (The test includes host_vk_dev.c: host_vk's own copy is then left out of the link.)
 set(KERNEL ../../src/kernel)
 # The executor decodes the textures; the back ends register with the test, not with it.
 set_source_files_properties(${KERNEL}/nv2a_pb_exec.c PROPERTIES COMPILE_DEFINITIONS
@@ -15,14 +15,13 @@ set_source_files_properties(${KERNEL}/nv2a_pb_exec.c PROPERTIES COMPILE_DEFINITI
 add_executable(nv2a-vk-backend-test nv2a_vk_backend_test.c ${NV2A_VK_SOURCES}
     ${GPU}/nv2a_gpu.c
     ${GPU}/nv2a_gl.c ${GPU}/nv2a_gl_context.c ${GPU}/nv2a_gl_scale.c ${GPU}/nv2a_gl_shader.c ${GPU}/nv2a_gl_vsh.c
-    ../../src/platform/host_shader_progress.c ../../src/platform/host_measure.c ../../src/platform/host_cpus.c
+    ../../src/platform/host_measure.c ../../src/platform/host_cpus.c
     ${KERNEL}/nv2a_pb_exec.c ${KERNEL}/guest_clock.c ${KERNEL}/nv2a_coverage.c ${KERNEL}/recomp_status.c
     ${KERNEL}/recomp_discovery.c ${KERNEL}/nv2a_vsh_interp.c ${KERNEL}/nv2a_combiner.c ${KERNEL}/nv2a_flip_hold.c)
 target_compile_definitions(nv2a-vk-backend-test PRIVATE XBR_NV2A_VULKAN=1)
-target_include_directories(nv2a-vk-backend-test PRIVATE ${GPU} ../../src/kernel ../../src ../../src/platform
-    ${NV2A_VK_INCLUDES})
+target_include_directories(nv2a-vk-backend-test PRIVATE ${GPU} ../../src/kernel ../../src ../../src/platform)
 target_compile_options(nv2a-vk-backend-test PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Wno-unused-parameter>)
-target_link_libraries(nv2a-vk-backend-test PRIVATE Threads::Threads ${CMAKE_DL_LIBS} glslang_spv)
+target_link_libraries(nv2a-vk-backend-test PRIVATE Threads::Threads ${CMAKE_DL_LIBS} host_vk)
 if(APPLE)
     target_link_libraries(nv2a-vk-backend-test PRIVATE "-framework OpenGL" m)
 elseif(ANDROID)
