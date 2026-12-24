@@ -105,4 +105,8 @@
     <string name="SIMPLE_LANGUAGE">The language the console tells the game. A game only has the languages on its disc.</string>
     <string name="SIMPLE_RUMBLE">The controller vibrates when the game asks for it.</string>
     <string name="SIMPLE_REWIND">Go back a few seconds while playing, with the Rewind shortcut (see Controls).</string>
+    <plurals name="SHELF_GAMES">
+        <item quantity="one">%d game</item>
+        <item quantity="other">%d games</item>
+    </plurals>
 </resources>

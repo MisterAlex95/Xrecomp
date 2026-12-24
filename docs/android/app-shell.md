@@ -1933,6 +1933,11 @@ With it on:
   interface off, a profile is ignored.
 - **Before / after** (`CompareView`): the console's own resolution on the left, the choice on the right, on a picture of
   the game (a kept frame, a saved game's, its cover) or on an example that says it is one. A simulation, not a render.
+- **In-game menu** (`GameMenu.band`): a band at the bottom, the game in sight above it. Its actions are side by side
+  (left / right, A), the same ones as the drawer's; Save state and Load state show each slot's picture large; Settings
+  and the other pages are lists, whose values left / right step as before.
+- **Second screen on the library** (`RowsPanel`): the selected game and its action, the plan of the rows (a tap goes to
+  one), the game being prepared. The other screens, and the panel in a game, are unchanged.
 
 ## Game library
 

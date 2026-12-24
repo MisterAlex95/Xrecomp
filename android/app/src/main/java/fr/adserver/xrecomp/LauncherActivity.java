@@ -7751,8 +7751,21 @@ public class LauncherActivity extends Activity {
         shelfMeta.setText(libBadges ? e.console().badge() + " · " + meta : meta);
     }
 
+    /** « Name · Compiling · 42 % … » of the game being prepared, or null. */
+    private String prepareLine() {
+        for (LibraryScreen.Entry e : libEntries) {
+            if (e.chip != GameState.Chip.PREPARING)
+                continue;
+            PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(this, e.tid));
+            return e.title() + " · " + (s != null && s.running() ? progressLine(s) : LibraryScreen.chipText(this, e));
+        }
+        return null;
+    }
+
     /** The selected game being prepared: its step and what is left, each time the launcher polls. */
     private void shelfProgress() {
+        if (companion != null && shelves != null)
+            companion.prepareLine(prepareLine());
         LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
         if (e == null || e.chip != GameState.Chip.PREPARING)
             return;
@@ -8769,6 +8782,21 @@ public class LauncherActivity extends Activity {
             if (b != null && e.tid.equals(focusTid) && screen == Screen.LIBRARY && !isDestroyed())
                 libCompanion(e);
         });
+        companion.noRows();
+        if (shelves != null) {   // the new interface: the plan of the rows under the game
+            List<String> names = new ArrayList<>(), counts = new ArrayList<>();
+            for (LibraryShelves.Shelf s : shelves.shelves()) {
+                names.add(s.title != 0 ? getString(s.title) : s.text);
+                counts.add(getResources().getQuantityString(R.plurals.SHELF_GAMES, s.games.size(), s.games.size()));
+            }
+            companion.rows(names, counts, shelves.row(), Poster.hue(e.remote != null ? e.console().id : e.tid), i -> {
+                if (shelves != null && screen == Screen.LIBRARY) {
+                    shelves.toRow(i);
+                    shelves.requestFocusFromTouch();
+                }
+            });
+            companion.prepareLine(prepareLine());
+        }
         companion.library(e.title(), LibraryScreen.chipText(this, e), LibraryScreen.chipColor(e), art,
                           primaryLabel(e));
     }

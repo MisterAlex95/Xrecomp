@@ -158,6 +158,12 @@ final class ShelvesView extends View {
         return shelves.isEmpty() ? null : shelves.get(row).games.get(place(row));
     }
 
+    /** To row r, on the game it was left at (the second screen's plan). */
+    void toRow(int r) {
+        if (r >= 0 && r < shelves.size())
+            select(r, place(r), true);
+    }
+
     /** Selects the game at i of row r, scrolls to it and tells the listener. */
     void select(int r, int i, boolean byHand) {
         if (shelves.isEmpty())

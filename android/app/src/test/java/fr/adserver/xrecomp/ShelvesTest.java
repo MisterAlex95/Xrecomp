@@ -324,6 +324,33 @@ public class ShelvesTest {
             }
     }
 
+    /** The second screen: the selected game, its action, and the plan of the rows; a tap goes to one. */
+    @Test
+    public void secondScreen() throws Exception {
+        org.robolectric.shadows.ShadowDisplayManager.addDisplay("w1240dp-h1080dp-mdpi");
+        library(60);
+        LauncherActivity a = launch();
+        RowsPanel p = (RowsPanel)a.companionForTest().screen().content();
+        assertEquals(name(0), p.titleForTest());
+        PanelView.Button ready = null;
+        for (int i = 0; i < a.shelvesForTest().shelves().size(); i++)
+            if (p.button(RowsPanel.ROW + i).label.equals(app.getString(shelf(a, "ready").title)))
+                ready = p.button(RowsPanel.ROW + i);
+        p.onAction(ready);
+        idle(400);
+        assertEquals("ready", a.shelvesForTest().shelfId());
+        p = (RowsPanel)a.companionForTest().screen().content();
+        assertEquals(a.shelvesForTest().selected().title(), p.titleForTest());
+        p.preparing(name(4) + " · Compilation · 42 %");
+        TestSupport.screenshot(p, "shelves-second");
+        a.goForTest(LauncherActivity.Screen.SETTINGS);
+        idle(300);
+        assertTrue(a.companionForTest().screen().content() instanceof LauncherPanel);
+        a.goForTest(LauncherActivity.Screen.LIBRARY);
+        idle(400);
+        assertTrue(a.companionForTest().screen().content() instanceof RowsPanel);
+    }
+
     /** What opening costs, the grid of before and the rows, with sixty games (a comparison, printed). */
     @Test
     public void cost() throws Exception {

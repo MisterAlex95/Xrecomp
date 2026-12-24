@@ -105,4 +105,8 @@
     <string name="SIMPLE_LANGUAGE">La langue que la console annonce au jeu. Un jeu n\'a que les langues de son disque.</string>
     <string name="SIMPLE_RUMBLE">La manette vibre quand le jeu le demande.</string>
     <string name="SIMPLE_REWIND">Revenir quelques secondes en arrière en jouant, avec le raccourci de retour (voir Commandes).</string>
+    <plurals name="SHELF_GAMES">
+        <item quantity="one">%d jeu</item>
+        <item quantity="other">%d jeux</item>
+    </plurals>
 </resources>

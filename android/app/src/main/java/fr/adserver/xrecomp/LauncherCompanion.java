@@ -41,6 +41,38 @@ final class LauncherCompanion {
     /** The focused library game instead of Home, and its action. */
     private boolean library;
     private Runnable libraryPrimary;
+    /** The new interface's rows (RowsPanel) on the library, null: LauncherPanel. */
+    private java.util.List<String> rowNames, rowCounts;
+    private int row, hue;
+    private java.util.function.IntConsumer rowPick;
+    private String prepareLine;
+
+    /** Before library(): the rows' names, what they hold, the current one, and what a tap on one does. */
+    void rows(java.util.List<String> names, java.util.List<String> counts, int current, int hue,
+              java.util.function.IntConsumer pick) {
+        rowNames = names;
+        rowCounts = counts;
+        row = current;
+        this.hue = hue;
+        rowPick = pick;
+    }
+
+    void noRows() {
+        rowNames = null;
+    }
+
+    /** The game being prepared, on the rows' panel (null: none). */
+    void prepareLine(String line) {
+        prepareLine = line;
+        if (screen.content() instanceof RowsPanel)
+            ((RowsPanel)screen.content()).preparing(line);
+    }
+
+    private void fillRows(RowsPanel p) {
+        p.rows(rowNames, rowCounts, row);
+        p.game(title, status, statusColor, art, hue, libraryAction);
+        p.preparing(prepareLine);
+    }
 
     LauncherCompanion(Activity activity, LauncherPanel.Actions actions) {
         this.activity = activity;
@@ -103,7 +135,9 @@ final class LauncherCompanion {
         preparing = false;
         artOnly = false;
         View v = screen.content();
-        if (was && v instanceof LauncherPanel)
+        if (was && rowNames != null && v instanceof RowsPanel)
+            fillRows((RowsPanel)v);
+        else if (was && rowNames == null && v instanceof LauncherPanel)
             fill((LauncherPanel)v);
         else
             screen.rebuild();
@@ -126,6 +160,10 @@ final class LauncherCompanion {
         View v = screen.content();
         if (v instanceof LauncherPanel)
             ((LauncherPanel)v).setArtOnly(true);
+        else if (v instanceof RowsPanel) {
+            library = false;
+            screen.rebuild();
+        }
     }
 
     /** The game's title image (null: none); shown at once, and with the next home(). */
@@ -209,6 +247,17 @@ final class LauncherCompanion {
             GuidePanel g = new GuidePanel(c);
             fillGuide(g);
             return g;
+        }
+        if (library && rowNames != null) {
+            RowsPanel r = new RowsPanel(c, () -> {
+                if (libraryPrimary != null)
+                    libraryPrimary.run();
+            }, i -> {
+                if (rowPick != null)
+                    rowPick.accept(i);
+            });
+            fillRows(r);
+            return r;
         }
         LauncherPanel p = new LauncherPanel(c, () -> {
             if (library) {
