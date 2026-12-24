@@ -107,6 +107,35 @@ app): Nintendo DS, PSP, PlayStation 2, Dreamcast, Nintendo 3DS and Windows PC ga
 > library » grades every game you own (prepared, boots, in game) in a report with no game data
 > ([compat runner](docs/technical/compat-runner.md)); what changed is in the [release notes](docs/releases/README.md).
 
+## 📟 Will it run on my device?
+
+**Estimates, 2026-12-24**, not promises: only the AYN Thor has been tested. Every device needs Android 11 or later,
+a 64-bit ARM chip and OpenGL ES 3.0. RAM is the device's total; **Prepare**, done once per game, needs 2 GB of free
+storage and can need more memory than the game. The details, every handheld and the sources:
+[docs/android/devices.md](docs/android/devices.md).
+
+| Console | RAM to play: min / recommended | RAM to Prepare: min / recommended | Minimum chip | Recommended chip |
+|---|---|---|---|---|
+| **Xbox** | 4 / 8 GB | 4 / 8 GB | Snapdragon 865 | Snapdragon 8 Gen 2 |
+| **Xbox 360** (no retail game playable yet) | 6 / 12 GB | 6 / 12 GB | Snapdragon 8 Gen 2 | Snapdragon 8 Elite |
+| **GameCube** | 3 / 6 GB | 4 / 6 GB | Snapdragon 865 | Snapdragon 8 Gen 2 |
+| **Nintendo 64** | 3 / 4 GB | 3 / 4 GB | Cortex-A76 at 2.4 GHz, Vulkan 1.1 | Snapdragon 865 with a Turnip driver |
+| **PlayStation** | 2 / 3 GB | 3 / 4 GB | four Cortex-A55 | Cortex-A75 class |
+| **Game Boy Advance** | 2 / 3 GB | 2 / 3 GB | four Cortex-A55 | any newer chip |
+
+| Android handhelds | Xbox | Xbox 360 | GameCube | N64 | PS1, GBA |
+|---|---|---|---|---|---|
+| **AYN Thor** (Snapdragon 8 Gen 2) | **tested** | borderline | borderline | **tested** | **tested** |
+| AYN Odin 3, KONKR Pocket FIT 8 Elite | should work | borderline | should work | borderline | should work |
+| Retroid Pocket 6, Pocket Nova, AYANEO Pocket DS / ACE / S2 | should work | borderline | borderline | should work | should work |
+| Snapdragon 865: Thor Lite, Retroid Pocket 5, MANGMI Pocket Max / AIR X Pro | borderline | unlikely | borderline | should work | should work |
+| Anbernic RG 477M / 477V / 557 (Mali GPU, none tested) | borderline | unlikely | borderline | borderline | should work |
+| Retroid Pocket Classic, Anbernic RG 476H / RG Cube / RG 47G1, GameMT EX8 | unlikely | unlikely | unlikely | borderline | should work |
+| MANGMI AIR X, Retroid Pocket Duo Lite, Anbernic RG Rotate / RG VITA | unlikely | unlikely | unlikely | unlikely | should work |
+| MagicX Zero 40 (Android 10, 2 GB) | cannot | cannot | cannot | cannot | cannot |
+
+« Tested » means the hardware played at least one game of that console, not that every game runs.
+
 ## 🔧 How it works
 
 ```
