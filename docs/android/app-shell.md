@@ -3700,6 +3700,7 @@ next (`Gallery`).
 | Panel | What it does | Simple |
 |---|---|---|
 | Ambience (`AmbiencePanel`) | Soft lights in the colours of the picture's bottom edge (a 16 x 4 copy, `PixelCopy`, 4 a second), the time, the battery and what is left of it when the device says so | The colours of the game's last picture, no copy |
+| Disc (`DiscPanel`) | The game's picture on a disc that turns (20 drawings a second), the time played, the ring for the present hour; a touch pauses the game and opens its menu above, another goes on | The disc stands still |
 
 ### The setting « Bottom screen »
 

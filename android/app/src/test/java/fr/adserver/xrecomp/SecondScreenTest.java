@@ -397,6 +397,11 @@ public class SecondScreenTest {
         }
 
         @Override
+        public void pause() {
+            open = !open;
+        }
+
+        @Override
         public Bitmap picture() {
             return GamePageTest.scene(640, 480, 210);
         }

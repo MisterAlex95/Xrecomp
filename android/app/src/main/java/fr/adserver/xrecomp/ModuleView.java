@@ -60,6 +60,8 @@ final class ModuleView extends PanelView {
             module.start();
             if (module.stepMs(simple) > 0)
                 post(step);
+            else
+                module.step(simple);
         } else {
             module.stop();
         }
@@ -104,7 +106,7 @@ final class ModuleView extends PanelView {
         if (action == MotionEvent.ACTION_DOWN && shown == PanelBudget.Level.OFF && !budget.hot())
             budget.reset();
         follow();
-        if (dim || !running)
+        if (dim || shown == PanelBudget.Level.OFF)   // paused, it can be touched: it is how the game goes on
             return true;
         if (action == MotionEvent.ACTION_CANCEL) {
             for (int i = 0; i < e.getPointerCount(); i++)
@@ -116,6 +118,7 @@ final class ModuleView extends PanelView {
         for (int i = one ? e.getActionIndex() : 0; i < (one ? e.getActionIndex() + 1 : e.getPointerCount()); i++)
             if (module.touch(e.getPointerId(i), gridX(e, i), gridY(e, i), down))
                 invalidate();
+        follow();   // it may have paused the game
         return true;
     }
 

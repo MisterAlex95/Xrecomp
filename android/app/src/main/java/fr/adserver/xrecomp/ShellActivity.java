@@ -1180,6 +1180,11 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public void pause() {
+            menu.toggle("panel");
+        }
+
+        @Override
         public android.graphics.Bitmap picture() {
             long last = 0;
             int at = 0;

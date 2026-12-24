@@ -176,4 +176,9 @@
     <string name="PANEL_AMBIENCE_DETAIL">The game\'s colours, the time and the battery</string>
     <string name="AMBIENCE_CHARGING">Battery %1$d %%, charging</string>
     <string name="AMBIENCE_LEFT">Battery %1$d %%, about %2$d h %3$02d left</string>
+    <string name="PANEL_DISC">Disc</string>
+    <string name="PANEL_DISC_DETAIL">The game\'s disc turns; a touch pauses the game</string>
+    <string name="DISC_PLAYED">%1$s played</string>
+    <string name="DISC_PAUSE">Touch the disc to pause</string>
+    <string name="DISC_RESUME">Touch the disc to go on</string>
 </resources>

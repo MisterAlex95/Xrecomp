@@ -287,6 +287,29 @@ public class GalleryTest {
     }
 
     @Test
+    public void disc() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            Gallery g = only(DiscPanel.KIND);
+            DiscPanel d = (DiscPanel)((ModuleView)g.shown()).module();
+            float was = d.angleForTest();
+            idle(1000);
+            assertTrue("it turns", d.angleForTest() > was + 10);
+            shot(g, "disc-" + lang);
+            new PanelTesting(g).tap(new float[] { 60, 900 });
+            assertFalse("beside the disc", game.open);
+            new PanelTesting(g).tap(new float[] { 620, 200 });
+            assertTrue("paused", game.open);
+            float at = d.angleForTest();
+            idle(2000);
+            assertEquals("a paused game's disc stands still", at, d.angleForTest(), 0.01f);
+            TestSupport.screenshot(g, "gallery-disc-paused-" + lang);
+            new PanelTesting(g).tap(new float[] { 620, 200 });
+            assertFalse("it goes on", game.open);
+        }
+    }
+
+    @Test
     public void ambienceIsLegibleOnAnyPicture() {
         for (int colour : new int[] { 0xFFFFFFFF, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF, 0xFF000000 }) {
             game.frame = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888);

@@ -42,6 +42,9 @@ final class GamePanel extends CompanionPanel {
 
         boolean menuOpen();
 
+        /** Pauses the game, or goes on: the menu opens or closes above. */
+        void pause();
+
         /** The game's last picture (a saved game's, else its cover), null: its poster. */
         Bitmap picture();
 
@@ -108,9 +111,9 @@ final class GamePanel extends CompanionPanel {
     }
 
     /** « 48 min », « 1 h 05 ». */
-    private String minutes(long ms) {
+    static String minutes(Context c, long ms) {
         long m = Math.max(0, ms) / 60_000;
-        return m < 60 ? getContext().getString(R.string.PANEL_MINUTES, m) : fmt("%d h %02d", m / 60, m % 60);
+        return m < 60 ? c.getString(R.string.PANEL_MINUTES, m) : fmt("%d h %02d", m / 60, m % 60);
     }
 
     private String s(int id) {
@@ -219,7 +222,7 @@ final class GamePanel extends CompanionPanel {
         }
         b = button(SOUND);
         String vol = v + " %";
-        String min = minutes(game.playedMs());
+        String min = minutes(getContext(), game.playedMs());
         if (!min.equals(played)) {
             played = min;
             changed = true;
