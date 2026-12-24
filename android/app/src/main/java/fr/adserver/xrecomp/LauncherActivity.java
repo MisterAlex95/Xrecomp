@@ -1214,6 +1214,7 @@ public class LauncherActivity extends Activity {
         homeAgain = false;
         prepShown = null;
         prepStatus = null;
+        prepSteps = null;
         prepMeter = null;
         prepPct = prepMsg = prepEta = prepCaption = prepDetail = null;
         prepProgress = null;
@@ -2825,15 +2826,24 @@ public class LauncherActivity extends Activity {
     private void pageSteps(boolean disc, PrepareProtocol.Status ps, boolean running) {
         pageLabel(R.string.PAGE_PREPARING, null);
         Widgets.Flow f = new Widgets.Flow(this, 380, Widgets.StepCard.H);
-        int now = !running ? 0 : ps == null ? 1 : Math.max(1, PrepareProtocol.stage(ps.id));
         int[][] t = { { disc ? R.string.PAGE_STEP_DISC : R.string.PAGE_STEP_GAME, R.string.PAGE_STEP_READ_SUB },
                       { R.string.PAGE_STEP_TRANSLATE, R.string.PAGE_STEP_TRANSLATE_SUB },
                       { R.string.PAGE_STEP_COMPILE, R.string.PAGE_STEP_COMPILE_SUB },
                       { R.string.PAGE_STEP_PLAY, R.string.PAGE_STEP_PLAY_SUB } };
         for (int i = 0; i < t.length; i++)
             f.addView(new Widgets.StepCard(this, i + 1, getString(t[i][0]), getString(t[i][1]),
-                                           now == 0 || i + 1 > now ? -1 : i + 1 == now ? 0 : 1));
+                                           stepState(i + 1, ps, running)));
         page.addView(f, lp(MATCH, WRAP));
+        prepSteps = f;
+    }
+
+    /** The cards of the Preparing screen (pageSteps), which follow the status; null elsewhere. */
+    private ViewGroup prepSteps;
+
+    /** A stage's card: -1 to do, 0 now, 1 done. */
+    private static int stepState(int n, PrepareProtocol.Status ps, boolean running) {
+        int now = !running ? 0 : ps == null ? 1 : Math.max(1, PrepareProtocol.stage(ps.id));
+        return now == 0 || n > now ? -1 : n == now ? 0 : 1;
     }
 
     private void pageTile(Widgets.Flow flow, Icon icon, int name, String sub, Runnable click) {
@@ -5953,6 +5963,8 @@ public class LauncherActivity extends Activity {
 
     /** The progress bar's width on the Preparing screen. */
     static final int PREPARE_BAR_W = 960;
+    /** The percentage, the new interface's largest text of the screen. */
+    private static final int PREPARE_PCT = 104;
 
     /**
      * Preparing: Home's layout with the buttons replaced by the progress (so nothing jumps): the title, « Preparing ·
@@ -5974,7 +5986,8 @@ public class LauncherActivity extends Activity {
         progress.addView(prepMeter, lp(MATCH, 12));
         LinearLayout nums = rowLayout();
         nums.setGravity(Gravity.CENTER_VERTICAL);
-        prepPct = Theme.oneLine(Theme.text(this, Theme.T_TITLE, Theme.MEDIUM, Theme.TEXT, ""));
+        prepPct = Theme.oneLine(Theme.text(this, Theme.newUi ? PREPARE_PCT : Theme.T_TITLE,
+                                           Theme.newUi ? Theme.BOLD : Theme.MEDIUM, Theme.TEXT, ""));
         nums.addView(prepPct, lp(0, WRAP, 1));
         prepEta = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM, ""));
         nums.addView(prepEta, lp(WRAP, WRAP));
@@ -6006,7 +6019,10 @@ public class LauncherActivity extends Activity {
             addHint("Y", R.string.HINT_HIDE, this::leavePrepare);
             addHint("B", R.string.CANCEL, this::armCancelPrepare);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Theme.newUi && page != null)
+                pageSteps(romEntry == null || romEntry.console() != Console.GBA && romEntry.console() != Console.N64, s, true);
         } else {
+            prepSteps = null;
             progress.setVisibility(View.GONE);
             prepCaption.setVisibility(View.GONE);
             boolean cancelled = PrepareProtocol.CANCELLED.equals(s.state) || PrepareProtocol.RUNNING.equals(s.state)
@@ -6118,6 +6134,9 @@ public class LauncherActivity extends Activity {
                                                                 PrepareProtocol.formatEta(s.eta))
                                                     : getString(R.string.PREPARE_ETA_UNKNOWN));
         }
+        if (prepSteps != null)
+            for (int i = 0; i < prepSteps.getChildCount(); i++)
+                ((Widgets.StepCard)prepSteps.getChildAt(i)).setState(stepState(i + 1, s, running));
         if (dimmed)
             paintDim();
     }

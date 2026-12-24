@@ -1775,7 +1775,8 @@ final class Widgets {
     /** One stage of a Prepare on a game's page: its number (a check once done), its name, what happens in it. */
     static final class StepCard extends View {
         static final int H = 176;
-        private final int n, state;
+        private final int n;
+        private int state;
         private final String name;
         private final TextPaint nameP = textPaint(Theme.T_ROW - 2, Theme.BOLD, Theme.TEXT);
         private final TextPaint numP = textPaint(44, Theme.BOLD, Theme.WARN);
@@ -1792,6 +1793,13 @@ final class Widgets {
             this.subText = sub;
             this.state = state;
             setContentDescription(n + ". " + name + ", " + sub);
+        }
+
+        void setState(int state) {
+            if (state == this.state)
+                return;
+            this.state = state;
+            invalidate();
         }
 
         int stateForTest() {

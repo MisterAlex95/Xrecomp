@@ -362,6 +362,47 @@ public class GamePageTest {
         }
     }
 
+    private void status(String id, int step) throws Exception {
+        PrepareProtocol.Status s = new PrepareProtocol.Status();
+        s.titleId = TID;
+        s.state = PrepareProtocol.RUNNING;
+        s.id = id;
+        s.step = step;
+        s.n = 5;
+        s.pct = 42;
+        s.eta = 720;
+        s.code = s.msg = "";
+        s.startedAt = s.updatedAt = System.currentTimeMillis();
+        PrepareProtocol.writeStatus(PrepareService.statusFile(app, TID), s);
+    }
+
+    /** While it runs: the percentage in large and the same four cards, which follow the status. */
+    @Test
+    public void preparing() throws Exception {
+        game(true);
+        for (File f : Pack.packDir(app.getFilesDir(), TID).listFiles())
+            assertTrue(f.delete());
+        for (String q : new String[] { "fr-w837dp-h471dp-land-367dpi", "en-w640dp-h480dp-land-320dpi",
+                                       "fr-w411dp-h914dp-port-420dpi" }) {
+            TestSupport.device(q);
+            status("compile", 4);
+            LauncherActivity a = launch();
+            a.goForTest(LauncherActivity.Screen.PREPARE);
+            idle(400);
+            View root = a.getWindow().getDecorView();
+            TestSupport.screenshot(root, "preparing-" + q.substring(3, 8));
+            List<Widgets.StepCard> l = all(root, Widgets.StepCard.class);
+            assertEquals(4, l.size());
+            assertEquals("done", 1, l.get(0).stateForTest());
+            assertEquals("now", 0, l.get(PrepareProtocol.stage("compile") - 1).stateForTest());
+            assertEquals("to do", -1, l.get(3).stateForTest());
+            status("analyse", 1);
+            idle(2500);
+            assertEquals("now", 0, l.get(0).stateForTest());
+            assertEquals("to do", -1, l.get(2).stateForTest());
+        }
+    }
+
     /** Game settings: a profile chosen from its row, what the player set himself kept and named, before and after. */
     @Test
     public void settings() throws Exception {
