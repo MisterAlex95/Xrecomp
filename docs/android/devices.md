@@ -15,7 +15,7 @@ Words used:
 | cannot | a hard requirement is missing |
 
 A verdict is about the hardware, not about every game: a game that starts is not a playable game, and many games do not
-run on any device yet ([what runs today](../../README.md#-whats-running-today)).
+run on any device yet ([what runs today](../../README.md#what-works-today)).
 
 ## What the app requires
 

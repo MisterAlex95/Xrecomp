@@ -1,7 +1,7 @@
 # Changelog
 
 Releases of upstream [xboxrecomp](https://github.com/sp00nznet/xboxrecomp), which this fork follows (`tools/sync_upstream.sh`).
-The fork itself has no numbered releases: CI builds the app from `main` ([README](README.md#get-it)).
+The fork's own releases (`xrecomp-v<version>`) have their notes in [docs/releases](docs/releases/README.md).
 
 Versions start at v0.1.0 with the initial public release; earlier entries were
 reconstructed from the commit history, so they are dated by when the work
