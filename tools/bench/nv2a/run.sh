@@ -2,7 +2,8 @@
 # Builds bench.c with the toolkit's sources and runs its scenes; from the repository root:
 #   docker run --rm -v "$PWD":/src:ro xba-linux-deps bash /src/tools/bench/nv2a/run.sh [SRC]
 # SRC: another checkout to measure (default: this one). With valgrind on the PATH, also counts instructions a frame,
-# the figure to compare: times move with the machine's load.
+# the figure to compare: times move with the machine's load. Vulkan's too when SRC has it and there is a device (an image
+# with mesa-vulkan-drivers); APIS="1" or "vulkan": that one only.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${1:-$(cd "$HERE/../../.." && pwd)}
@@ -16,14 +17,25 @@ for f in gpu/nv2a_gl_context gpu/nv2a_gl_scale gpu/nv2a_gl_shader gpu/nv2a_gl_vs
          platform/host_cpus kernel/nv2a_vsh_interp kernel/nv2a_combiner kernel/nv2a_flip_hold; do
     clang $F $I -c "$SRC/src/$f.c" -o "$O/$(basename $f).o" & pids+=($!)
 done
+L=
+if [ -d "$SRC/src/vk" ]; then
+    # src/vk and glslang, from the smallest project that has them
+    cmake -S "$SRC/tests/host_vk" -B "$O/vk" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$O/vk" -j "${JOBS:-4}" --target host_vk >/dev/null
+    I="$I -I$SRC/third_party/parallel-rdp/vulkan-headers/include"; F="$F -DBENCH_VK -DXBR_NV2A_VULKAN=1"
+    for f in gpu/nv2a_gpu gpu/nv2a_vk gpu/nv2a_vk_geom gpu/nv2a_vk_pipe gpu/nv2a_vk_tex; do
+        clang $F $I -c "$SRC/src/$f.c" -o "$O/$(basename $f).o" & pids+=($!)
+    done
+    L="-Wl,--start-group $(find "$O/vk" -name '*.a' | tr '\n' ' ') -Wl,--end-group -lstdc++ -ldl"
+fi
 for p in "${pids[@]}"; do wait "$p"; done
-clang $F -no-pie $I "$O/bench.c" "$O"/*.o -o "$O/bench" -lepoxy -lm -lpthread
+clang $F -no-pie $I "$O/bench.c" "$O"/*.o $L -o "$O/bench" -lepoxy -lm -lpthread
 export EGL_PLATFORM=surfaceless MESA_GLES_VERSION_OVERRIDE=3.0
-for s in ${SCENES:-static small mixed dynamic walk}; do
+for s in ${SCENES:-static small mixed dynamic walk}; do for RECOMP_GPU in ${APIS:-1 ${L:+vulkan}}; do export RECOMP_GPU
     "$O/bench" "$s" "${BATCHES:-1000}" "${FRAMES:-200}" 2>/dev/null
     if command -v valgrind >/dev/null; then
         # 20 warm-up frames and 5 counted ones: 25 calls of frame()
         valgrind --tool=callgrind --callgrind-out-file="$O/cg" --toggle-collect=frame "$O/bench" "$s" "${BATCHES:-1000}" 5 >/dev/null 2>&1
         awk '/^(summary|totals):/ { printf "         %.2f million instructions a frame\n", $2 / 25e6; exit }' "$O/cg"
     fi
-done
+done; done
