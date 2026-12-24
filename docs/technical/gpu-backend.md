@@ -824,7 +824,7 @@ only when those two frames alone nearly fill it. Up to 0.19.11 a full cache
 was always dropped, and 768 vertex arrays were the limit: a scene of 1000
 objects made all of them again every frame (`tools/bench/nv2a`: 1000 arrays
 and 3000 attribute pointers a frame, now none).
-`RECOMP_GPU_GEOM_CACHE=0` is the old behaviour, for comparison. Attributes keep their guest formats
+`RECOMP_GPU_GEOM_CACHE=0` is the old behaviour, for comparison (as the Benchmark's Compare turns it off, `geom`). Attributes keep their guest formats
 (`nv2a_gl_vsh_attr`): floats as floats, unsigned bytes normalised by GL,
 D3DCOLOR as four normalised bytes swizzled `.zyxw` in the shader, normalised
 shorts as integers divided by 32767 in the shader (GL's own normalisation

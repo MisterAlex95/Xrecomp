@@ -15,6 +15,7 @@
 #include "host_window.h"
 #include "n64_rdp.h"
 #include "ps1_runtime.h"
+#include "platform/host_measure.h"
 #include "platform/host_perf_line.h"
 #include "platform/recomp_lifecycle.h"
 #include "platform/recomp_quit.h"
@@ -280,6 +281,30 @@ JNIEXPORT void JNICALL JNI_FN(nativeBenchMark)(JNIEnv *env, jclass cls)
     (void)env;
     (void)cls;
     host_perf_bench_mark();
+}
+
+/* The optimisations this game's runtime can turn off while it runs (host_measure.h), "" when none; and exactly one of
+ * them off from now ("none": every one on). For the Benchmark's Compare. */
+JNIEXPORT jstring JNICALL JNI_FN(nativeOptNames)(JNIEnv *env, jclass cls)
+{
+    char out[256] = "";
+    size_t n = 0;
+    (void)cls;
+    for (int i = 0; host_opt_name(i) && n < sizeof out; i++)
+        n += (size_t)snprintf(out + n, sizeof out - n, "%s%s", i ? " " : "", host_opt_name(i));
+    return (*env)->NewStringUTF(env, out);
+}
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeOptOff)(JNIEnv *env, jclass cls, jstring jname)
+{
+    (void)cls;
+    const char *name = jname ? (*env)->GetStringUTFChars(env, jname, NULL) : NULL;
+    int r = host_opt_only_off(name);
+    if (name) {
+        printf("xboxrecomp: benchmark: optimisation off: %s%s\n", name, r == 0 ? "" : " (unknown)");
+        (*env)->ReleaseStringUTFChars(env, jname, name);
+    }
+    return r == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL JNI_FN(nativeBenchTake)(JNIEnv *env, jclass cls, jstring jpath)

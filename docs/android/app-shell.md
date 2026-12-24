@@ -3376,12 +3376,17 @@ seconds are: the slow parts of the run.
 | `stage_<name>_ms` | millisecond | each stage of the runtime's perf line, and its rest (`stage_other_ms`, `stage_guest_ms`) |
 | `run_seconds` | second | time played (holds left out) |
 | Xbox 360: `gpu_ms`, `gpu_cpu_ms`, `gpu_wait_ms`, `resolve_ms`, `resolve_read_ms`, `resolve_write_ms`, `guest_cpu_ms`, `turns`, `gpu_time_ms` | ms (turns: none) | per guest frame: the perf line's gpu field (its thread CPU time and the rest, waiting), resolves, perf2's guest CPU and scheduler turns, the GPU timer when the driver has one |
+| Xbox: `guest_cpu_ms`, `exec_cpu_ms`, `apu_cpu_ms`, `other_cpu_ms` | millisecond | per frame: the CPU time (work, no waiting) of the title's threads together, of the thread that runs the GPU commands, of the sound, and of the rest of the process (the driver's threads, the window, the app). `guest_ms` is a wall time and mixes work and waiting: compare these |
+| Xbox: `draws`, `arrays_made`, `sent_kb`, `hashed_kb` | none | per frame: draw calls, vertex arrays created, bytes sent to the GL driver (textures, vertices, indices) and bytes hashed to find what changed, in KB |
+| Xbox: `rss_mb` | none | the process's memory in RAM at the window's end, in MB (the GPU's own allocations are not all in it) |
+| Benchmark: `battery_c`, `thermal` | none | the battery's temperature (°C) and Android's thermal status (0 none … 6) as the window ended |
 | N64: `rsp_ms`, `rsp_share_pct` | ms, percent | the RSP's time per N64 frame and its share of the wall time, over the run (not in a Benchmark) |
 
 Tags: `console`, `game_key` (the library key, as the crash reports), `device`, `android`, `abi`, `toolkit` (the
 pack's toolkit digest, 12 characters), `runtime` (the perf line's prefix), `benchmark` (`0` / `1`), `end` (`exited` /
 `abnormal`; a run), `state` (the Benchmark's state: a hash, or `boot`), `samples`, and the Xbox 360's `gpu_thread`
-(`on` / `off`) and `resolve_mode` (`eager` / `lazy`). Release and environment as the other reports. No title, path,
+(`on` / `off`) and `resolve_mode` (`eager` / `lazy`), the Xbox's `opt_off` (`none`, or the optimisation Compare turned
+off) and, for a comparison's pass, `compare` (8 random hex digits, the same for its passes) and `pass` (1, 2, …). Release and environment as the other reports. No title, path,
 file name, pid or install id.
 
 **Benchmark.** The page says what it does and where it starts from. **Start**:
@@ -3397,6 +3402,27 @@ game's next frame (`MenuNative.nativeBenchMark`); each second the menu asks the 
 15 min on the wall clock). Then the menu opens on the result: « 59.8 fps (5 %: 57.0) · p99 17.1 ms » (shown fps
 median, 5th percentile, frame time p99), what Send gives, **Send the result**, Back. Input is not blocked: the
 player is asked to leave the controls alone (the library check's pad script is not used here).
+
+**Compare the optimisations** (the Benchmark page; only for a game whose runtime offers some, the Xbox today, and with a
+save state). It answers « does this optimisation help on this device? » in one APK, on one scene. The newest state is
+loaded before each pass with everything on (`none`) or one optimisation off, there and back: `none, geom, geom, none`
+with one optimisation, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
+10 s that do not count (caches and shaders after the load), then the Benchmark's 60 s. The result shows both passes of
+each setting; **Send the result** posts every pass as its own `game` transaction (`compare`, `pass`, `opt_off`). Two
+passes of the same setting that differ as much as the two settings do mean no conclusion.
+- The defaults do not change: everything is on before, after, and when the comparison stops.
+- It waits while the menu is open or the app is away; a refused load is tried again, 10 times, a second apart; it stops
+  when the state is saved over, or from the menu (Benchmark › Stop the benchmark).
+- The optimisations: `src/platform/host_measure.h` (`HOST_OPT_*`). `geom`: the Xbox renderer's geometry caches
+  ([gpu-backend.md](../technical/gpu-backend.md), `RECOMP_GPU_GEOM_CACHE=0`). A new one adds its bit, its name, a
+  `host_opt_offer`, and reads `host_opt_on` where it acts; it must be safe to switch at any moment.
+
+Check on the device (Alex), Compare:
+1. An Xbox game, in a busy scene: menu › save a state, then menu › **Benchmark** › **Compare the optimisations**
+   (« 4 passes, about 5 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 4 … » and the same
+   scene.
+2. At the end the menu shows « Everything on: … » and « Without geom: … », two figures each. **Send the result**.
+3. Start it again, open the menu, Benchmark › **Stop the benchmark**: the game goes on, no pass follows.
 
 Check on the device (Alex):
 1. Settings › Advanced › Privacy › Send reports automatically **on**, Wi-Fi. Play a game 2 minutes, menu › Quit.

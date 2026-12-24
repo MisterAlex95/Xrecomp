@@ -47,6 +47,24 @@ public class GamePerfTest {
     private final List<byte[]> posted = new ArrayList<>();
     private boolean netOk = true;
 
+    @Test
+    public void comparePlanGoesThereAndBack() {
+        assertTrue(GamePerf.comparePlan(List.of()).isEmpty());
+        assertEquals(List.of("none", "geom", "geom", "none"), GamePerf.comparePlan(List.of("geom")));
+        List<String> plan = GamePerf.comparePlan(List.of("a", "b"));
+        assertEquals(List.of("none", "a", "b", "b", "a", "none"), plan);
+        List<GamePerf.Summary> done = new ArrayList<>();
+        for (int i = 0; i < plan.size(); i++) {
+            GamePerf.Summary s = new GamePerf.Summary();
+            s.guestFps = 30 + i;
+            s.frameP99 = 40 - i;
+            done.add(s);
+        }
+        assertEquals("On: 30.0 / 35.0 fps · p99 40.0 / 35.0 ms\nWithout a: 31.0 / 34.0 fps · p99 39.0 / 36.0 ms\n"
+                     + "Without b: 32.0 / 33.0 fps · p99 38.0 / 37.0 ms",
+                     GamePerf.compareText(plan, done, "On", "Without %1$s"));
+    }
+
     @Before
     public void setUp() {
         c = RuntimeEnvironment.getApplication();
