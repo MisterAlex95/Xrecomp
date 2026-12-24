@@ -154,6 +154,12 @@ final class LauncherCompanion {
         return screen;
     }
 
+    /** The player acts on the screen above: the panel below is looked at too. */
+    void wake() {
+        if (screen.content() instanceof PanelView)
+            ((PanelView)screen.content()).wake();
+    }
+
     /** Home: its title and status, Play greyed when it cannot start. */
     void home(String title, String status, int statusColor, boolean canPlay) {
         home(title, status, statusColor, canPlay, null);

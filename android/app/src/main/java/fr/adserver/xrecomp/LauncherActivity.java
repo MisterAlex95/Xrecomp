@@ -1523,6 +1523,8 @@ public class LauncherActivity extends Activity {
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         boolean once = e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled();
         lastInputAt = clock.getAsLong();
+        if (Theme.newUi && companion != null)
+            companion.wake();
         if (hkCapture != null && hotkeyCaptureKey(e))   // XBA-190: « press the buttons » takes every key
             return true;
         // The dimmed Preparing screen: the first key only wakes it (its release is swallowed too).

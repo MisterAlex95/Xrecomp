@@ -47,7 +47,7 @@ final class RowsPanel extends BoardPanel {
     private List<Face> faces = Collections.emptyList();
 
     RowsPanel(Context c, Runnable play, IntConsumer pick) {
-        super(c, LauncherPanel.DIM_MS);
+        super(c, DIM_MS);
         this.play = play;
         this.pick = pick;
         Button b = new Button(PLAY, Kind.TAP, 800, 52, 1180, 182, null, "", null);

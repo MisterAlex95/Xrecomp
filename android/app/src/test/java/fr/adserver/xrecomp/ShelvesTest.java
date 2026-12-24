@@ -364,6 +364,11 @@ public class ShelvesTest {
         assertEquals(a.shelvesForTest().selected().title(), p.titleForTest());
         p.preparing(name(4) + " · Compilation · 42 %");
         TestSupport.screenshot(p, "shelves-second");
+        // half a minute with nothing pressed: dark; the pad lights it up again, like a finger
+        idle(31_000);
+        assertTrue(p.isDimmed());
+        key(a, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertFalse(p.isDimmed());
         a.goForTest(LauncherActivity.Screen.SETTINGS);
         idle(300);
         assertTrue(a.companionForTest().screen().content() instanceof ExplainPanel);
