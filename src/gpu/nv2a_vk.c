@@ -23,6 +23,8 @@
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_measure.h"
+#include "video/fb_gpu_frame.h"
+#include "vk/host_vk_share.h"
 #include "platform/host_shader_progress.h"
 #ifdef XBOXRECOMP_LSFG
 #include "framegen/framegen_policy.h"   /* frame generation forces sync present */
@@ -156,7 +158,7 @@ static struct {
 
 static struct {
     uint32_t frames, clears, passes, submits, readbacks, seeds, seeds_skipped, merges, resolves, draws, tris, left_out,
-             programs, later, rt_direct, rt_copies, shadows;
+             programs, later, rt_direct, rt_copies, shadows, shared;
 } s_st;
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -1846,8 +1848,21 @@ static int vk_draw_program(const Nv2aSurface *s, const Nv2aBatch *b) { return !b
 
 /* ---- present ------------------------------------------------------------- */
 
-/* Target r's picture for the flip into the next buffer: for the window at its real size (an anti-aliased surface's
- * samples averaged, as nv2a_gl.c's present_source), or for guest memory at guest size. */
+/* The size target r's picture has in the window: its real one, *sw x *sh, with an anti-aliased surface's samples
+ * averaged (as nv2a_gl.c's present_source). */
+static void shown_size(const Rt *r, const Nv2aPresentSurface *now, uint32_t *w, uint32_t *h, uint32_t *sw, uint32_t *sh)
+{
+    uint32_t fx, fy;
+
+    *sw = px(r, r->l.w);
+    *sh = px(r, r->l.h);
+    nv2a_gl_aa_factors(now, &fx, &fy);
+    *w = *sw / fx;
+    *h = *sh / fy;
+}
+
+/* Target r's picture for the flip into the next buffer: for the window (shown_size), or for guest memory at guest
+ * size. */
 static void issue(Rt *r, const Nv2aPresentSurface *now, int host)
 {
     HostVkImg *src;
@@ -1855,16 +1870,11 @@ static void issue(Rt *r, const Nv2aPresentSurface *now, int host)
     int b = s_back_next;
 
     if (host) {
-        uint32_t fx, fy;
+        uint32_t sw, sh;
         rt_settle(r);
         src = &r->img;
-        w = px(r, r->l.w);
-        h = px(r, r->l.h);
-        nv2a_gl_aa_factors(now, &fx, &fy);
-        if (fx > 1 || fy > 1) {
-            uint32_t sw = w, sh = h;
-            w /= fx;
-            h /= fy;
+        shown_size(r, now, &w, &h, &sw, &sh);
+        if (sw != w || sh != h) {
             if (s_aa.img && (s_aa.w != w || s_aa.h != h))
                 host_vk_img_free(&s_aa);
             if (!s_aa.img && !host_vk_img_make(&s_aa, w, h, COLOR_FORMAT, COLOR_USAGE))
@@ -1923,6 +1933,96 @@ static int collect(Nv2aPresentSurface *ready)
     return 1;
 }
 
+/* Zero-copy (fb_gpu_frame.h): the window asks for the flip's picture, on this thread, before the flip is over. */
+static int (*s_wanted)(void);
+static struct {
+    Rt *r;                              /* NULL: no flip under way */
+    Nv2aPresentSurface surf;
+} s_zc;
+static XboxFbGpuFrame s_zc_frame;
+
+static int zc_put(const XboxFbGpuFrame *f, int slot)
+{
+    uint32_t w, h, sw, sh;
+
+    if (!s_zc.r || slot < 0 || slot >= HOST_VK_SHARE_SLOTS)
+        return 0;
+    rt_settle(s_zc.r);
+    pass_end();
+    shown_size(s_zc.r, &s_zc.surf, &w, &h, &sw, &sh);
+    if (w != f->w || h != f->h || !host_vk_share_put(slot, &s_zc.r->img, sw, sh, w, h))
+        return 0;
+    s_st.submits++;
+    s_st.shared++;
+    return 1;
+}
+
+/* The window needs the pixels after all (frame generation, the video overlay): read back now. */
+static const void *zc_pixels(const XboxFbGpuFrame *f, uint32_t *pitch, uint32_t *format)
+{
+    Nv2aPresentSurface got;
+
+    if (!s_zc.r)
+        return NULL;
+    issue(s_zc.r, &s_zc.surf, 1);
+    if (!collect(&got) || got.host_w != f->w || got.host_h != f->h)
+        return NULL;
+    *pitch = got.host_pitch;
+    *format = got.host_format;
+    return got.host_px;
+}
+
+/* Target r's picture goes to the window as an image both APIs see. 0 when the window cannot take one now. */
+static int zc_present(Rt *r, const Nv2aPresentSurface *now, Nv2aPresentSurface *ready)
+{
+    static int said = -1;
+    const char *no = NULL;
+    uint32_t w, h, sw, sh;
+    int on = s_wanted && host_vk_share_ok(&no);
+
+    if (s_wanted && on != said) {
+        said = on;
+        fprintf(stderr, "  [GPUVK] frames reach the window %s%s\n", on ? "as images it draws, without a copy by the CPU"
+                                                                         : "through the CPU: ", on ? "" : no);
+    }
+    if (!on || !s_wanted())
+        return 0;
+    shown_size(r, now, &w, &h, &sw, &sh);
+    if (!w || !h)
+        return 0;
+    if (s_readback_present || s_readback_all)
+        rt_readback(r);
+    s_pend.pending = 0;                 /* a read-back under way is not shown */
+    s_zc.r = r;
+    s_zc.surf = *now;
+    s_zc_frame.w = w;
+    s_zc_frame.h = h;
+    s_zc_frame.pixels = zc_pixels;
+    s_zc_frame.put = zc_put;
+    s_zc_frame.texture = host_vk_share_texture;
+    s_zc_frame.drawn = host_vk_share_drawn;
+    *ready = *now;
+    ready->host_px = &s_zc_frame;
+    ready->host_w = w;
+    ready->host_h = h;
+    ready->host_pitch = 0;
+    ready->host_format = NV2A_HOST_FORMAT_GPU;
+    r->shown_serial = r->serial;
+    return 1;
+}
+
+int nv2a_vk_present_share(int (*wanted)(void))
+{
+    char why[160] = "";
+
+    s_wanted = wanted && host_vk_share_window(why, sizeof why) ? wanted : NULL;
+    if (wanted && !s_wanted)
+        fprintf(stderr, "  [GPUVK] with Vulkan, frames reach the window through the CPU: %s\n", why);
+    return s_wanted != NULL;
+}
+
+void nv2a_vk_present_window_lost(void) { host_vk_share_window_lost(); }
+
 /* The flip's present (nv2a_backend_register_with_present), one frame behind unless told otherwise: the GPU then has a
  * whole frame's time to finish, and the CPU does not wait. A window gets the pixels straight, without a window they go
  * to guest memory. */
@@ -1948,6 +2048,8 @@ static int vk_present(const Nv2aPresentSurface *now, int sync, Nv2aPresentSurfac
         return 1;                       /* not the GPU's: guest memory is current */
     rt_seed(r);
     rt_cpu_check(r, 0);
+    if (!sync && zc_present(r, now, ready))
+        return 1;
     if (sync || (!host && s_present_sync)) {
         rt_readback(r);
         return 1;
@@ -1988,6 +2090,7 @@ static void targets_drop(void)
         if (s_depth[i].img.img)
             depth_free(&s_depth[i]);
     s_pend.pending = 0;
+    s_zc.r = NULL;
 }
 
 static void (*s_after_flip)(void);
@@ -1995,6 +2098,7 @@ void nv2a_vk_set_after_flip(void (*f)(void)) { s_after_flip = f; }
 
 static void vk_flip(void)
 {
+    s_zc.r = NULL;
     if (!host_vk_dead())
         (void)submit();                 /* the GPU starts on what is left */
     host_vk_maker_frame();
@@ -2008,11 +2112,11 @@ static void vk_flip(void)
         nv_vk_tex_stats(&up, &kb);
         fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn, %u waiting for their pipeline), %u triangles, %u clears, %u passes, %u submits,"
                         " %u read-backs, %u seeds (%u skipped), %u CPU writes merged, %u resolves,"
-                        " %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
+                        " %u frames shown without a copy, %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
                         " %u shaders compiled (%u from disk), %u pipelines made (%u ahead), %u us waited, %u vertex ranges sent (%u KB, %u KB hashed;"
                         " %u held, %u KB)\n",
                 s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.later, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
-                s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, up, kb, s_st.rt_direct,
+                s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, s_st.shared, up, kb, s_st.rt_direct,
                 s_st.rt_copies, s_st.shadows, p.compiled - was.compiled, p.loaded - was.loaded,
                 p.made - was.made, p.ahead - was.ahead, p.waited_us - was.waited_us, vn, vkb, vh, held, hkb);
         memset(&s_st, 0, sizeof s_st);

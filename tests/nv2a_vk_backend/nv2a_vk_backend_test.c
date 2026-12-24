@@ -4,7 +4,8 @@
  * have nothing to say.
  *
  * TEST_CASE=none: no Vulkan driver: RECOMP_GPU=vulkan installs OpenGL. TEST_CASE=lost: the device is lost between two
- * frames: OpenGL is registered in its place and draws. TEST_CASE=kept: shaders and pipelines from one run to the next. TEST_PICTURES=dir writes every picture as <dir>/<gl|vk>-<n>.bmp.
+ * frames: OpenGL is registered in its place and draws. TEST_CASE=kept: shaders and pipelines from one run to the next. TEST_WINDOW=1: frames for a window, as pixels;
+ * TEST_WINDOW=images: as images the window's OpenGL context draws. TEST_PICTURES=dir writes every picture as <dir>/<gl|vk>-<n>.bmp.
  *
  * Most scenes are batches drawn at random from a fixed seed, a picture every few: textures of every format, combiners,
  * stage modes, blending, depth, stencil, culling, points, lines, targets sampled. There a few pixels of a picture may
@@ -23,6 +24,12 @@
 #include "nv2a_vk_pipe.h"
 #include "platform/host_measure.h"
 #include "d3d/d3d8_swizzle.h"
+#include "video/fb_gpu_frame.h"
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+#define IMAGES 1
+#endif
 
 #include <stdint.h>
 #include <time.h>
@@ -192,6 +199,81 @@ static void keep(const char *name, const Nv2aSurface *s)
     s_be->flip();
 }
 
+#ifdef IMAGES
+/* The window's side of a zero-copy frame (fb_present_sdl.c), on this thread: its context is another one than the back
+ * end's, in whose share group OpenGL's is. */
+static EGLDisplay s_dpy;
+static EGLContext s_win;
+static uint32_t s_images;
+static int wanted(void) { return 1; }
+
+static int window_make(void)
+{
+    static const EGLint at[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE };
+    static const EGLint want[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
+    EGLConfig c;
+    EGLint n = 0;
+
+    s_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    return eglInitialize(s_dpy, NULL, NULL) && eglBindAPI(EGL_OPENGL_ES_API)
+        && eglChooseConfig(s_dpy, want, &c, 1, &n) && n
+        && (s_win = eglCreateContext(s_dpy, c, EGL_NO_CONTEXT, at)) != EGL_NO_CONTEXT
+        && eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, s_win) && nv2a_gpu_present_share(wanted, NULL);
+}
+
+static void image_show(const char *name, const XboxFbGpuFrame *f)
+{
+    static void *drawn[XBOX_FB_GPU_SLOTS];      /* OpenGL's: as the window hands them back */
+    uint32_t *o = picture(name, f->w, f->h), pitch, format, x, y;
+    int slot = (int)(s_images++ % XBOX_FB_GPU_SLOTS);
+    EGLContext own = eglGetCurrentContext();
+    GLuint tex = 0, fbo = 0;
+    void *made = NULL;
+    const uint8_t *px;
+    size_t i, off = 0, n = (size_t)f->w * f->h;
+
+    if (f->put)
+        CHECK(f->put(f, slot) == 1);
+    else
+        tex = f->render(f, slot, drawn[slot], &made);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, s_win);
+    if (f->put)
+        tex = f->texture(slot);
+    CHECK(tex != 0);
+    if (made) {
+        glClientWaitSync((GLsync)made, 0, 1000000000ull);
+        glDeleteSync((GLsync)made);
+    }
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glReadPixels(0, 0, (GLsizei)f->w, (GLsizei)f->h, GL_RGBA, GL_UNSIGNED_BYTE, o);
+    glDeleteFramebuffers(1, &fbo);
+    CHECK(glGetError() == GL_NO_ERROR);
+    if (f->put)
+        f->drawn(slot);
+    else {
+        drawn[slot] = (void *)glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+    }
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, own);
+    for (i = 0; i < n; i++) {
+        const uint8_t *p = (const uint8_t *)&o[i];
+        o[i] = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    }
+    /* A window that needs the pixels after all gets the same picture. */
+    px = (const uint8_t *)f->pixels(f, &pitch, &format);
+    CHECK(px != NULL);
+    for (y = 0; px && y < f->h; y++)
+        for (x = 0; x < f->w; x++) {
+            const uint8_t *p = px + (size_t)y * pitch + x * 4u;
+            int r = format == NV2A_HOST_FORMAT_RGBX8888 ? 0 : 2;
+            off += ((uint32_t)p[r] << 16 | (uint32_t)p[1] << 8 | p[2 - r]) != o[(size_t)y * f->w + x];
+        }
+    CHECK(off == 0);
+}
+#endif
+
 /* A flip as a game's: whatever comes out, a frame behind or not. */
 static void show(const char *name, const Nv2aSurface *s)
 {
@@ -201,6 +283,10 @@ static void show(const char *name, const Nv2aSurface *s)
     memset(&ready, 0, sizeof ready);
     if (!s_present(&now, 0, &ready)) {
         (void)picture("(nothing new)", 0, 0);
+#ifdef IMAGES
+    } else if (ready.host_format == NV2A_HOST_FORMAT_GPU && ready.host_px) {
+        image_show(name, (const XboxFbGpuFrame *)ready.host_px);
+#endif
     } else if (ready.host_px) {
         uint32_t *o = picture(name, ready.host_w, ready.host_h);
         for (y = 0; y < ready.host_h; y++)
@@ -1667,6 +1753,10 @@ int main(void)
     s_times = getenv("TEST_TIMES") ? atoi(getenv("TEST_TIMES")) : 1;
     if (getenv("TEST_WINDOW"))
         nv2a_gpu_set_display_size(1280, 960);
+#ifdef IMAGES
+    if (getenv("TEST_WINDOW") && !strcmp(getenv("TEST_WINDOW"), "images") && !window_make())
+        return skip("no context for the window, or it cannot share");
+#endif
 
     if (which && strcmp(which, "kept") == 0)
         return kept();
@@ -1711,6 +1801,12 @@ int main(void)
         first[SCENES] = s_npic[s_side];
     }
     CHECK(s_npic[0] == s_npic[1]);
+#ifdef IMAGES
+    if (s_win) {
+        printf("%u frames went to the window as images\n", s_images);
+        CHECK(s_images && s_images % 2 == 0);
+    }
+#endif
     for (i = 0; i < SCENES; i++) {
         uint32_t bad = 0, worst = 0, total = 0, off = 0;
         for (k = first[i]; k < first[i + 1]; k++) {

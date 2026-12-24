@@ -9,6 +9,7 @@
 | `host_vk_dev` | Opens Vulkan 1.1 at run time (the player's own driver too), proves it works, else says why. Command buffers, streamed memory, buffers and images, objects freed once the GPU is done with them. |
 | `host_vk_maker` | Shaders from GLSL text and pipelines from a key of the console's, made on a worker thread. A batch waits a few milliseconds at most. What a title used is made ahead at its next start. |
 | `host_vk_store` | The files behind that: `vulkan.list` and the driver's `vulkan.cache`, in a directory the console gives. |
+| `host_vk_share` | A finished frame as a texture of the window's OpenGL context, without the CPU (Android, Linux). |
 | `host_vk_glsl` | GLSL to SPIR-V. |
 
 A console brings:
@@ -22,4 +23,4 @@ A console brings:
 Users: the Xbox. The GameCube's GX renderer and the Xbox 360's, both OpenGL today, are the ones that could move to it. The
 Nintendo 64's Vulkan renderer (paraLLEl-RDP) has its own layer and stays on it.
 
-Limits today: one renderer per process, one queue; a finished frame still reaches the window through the CPU.
+Limits today: one renderer per process, one queue.

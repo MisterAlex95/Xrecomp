@@ -21,7 +21,7 @@
     F(DestroyInstance) F(EnumeratePhysicalDevices) F(GetPhysicalDeviceProperties) F(GetPhysicalDeviceFeatures) \
     F(GetPhysicalDeviceMemoryProperties) F(GetPhysicalDeviceQueueFamilyProperties) \
     F(GetPhysicalDeviceFormatProperties) F(GetPhysicalDeviceFeatures2) F(EnumerateDeviceExtensionProperties) \
-    F(CreateDevice) F(GetDeviceProcAddr)
+    F(CreateDevice) F(GetDeviceProcAddr) F(GetPhysicalDeviceProperties2) F(GetPhysicalDeviceImageFormatProperties2)
 #define HOST_VK_DEVICE_FNS(F) \
     F(DestroyDevice) F(GetDeviceQueue) F(QueueSubmit) F(DeviceWaitIdle) \
     F(CreateCommandPool) F(DestroyCommandPool) F(ResetCommandPool) F(AllocateCommandBuffers) \
@@ -62,6 +62,7 @@ typedef struct {
     VkPhysicalDeviceFeatures on;        /* of those, what is turned on; the back end does without the others */
     int border;                         /* VK_EXT_custom_border_color is on */
     int lines;                          /* VK_EXT_line_rasterization's Bresenham lines are on */
+    int share;                          /* it can share an image with OpenGL (host_vk_share.h) */
     int depth_linear;                   /* depth_format can be filtered */
     VkFormat depth_format;              /* D24S8, else D32FS8 */
     VkPipelineCache cache;

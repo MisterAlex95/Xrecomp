@@ -47,6 +47,12 @@ vk_test(nv2a-vk-sync TEST_SCENE=0-9,17 RECOMP_GPU_PRESENT=sync)
 # host: OpenGL hands its frames over the way Vulkan does.
 vk_test(nv2a-vk-window TEST_SCENE=0-9 TEST_WINDOW=1 RECOMP_GPU_PRESENT=host)
 vk_test(nv2a-vk-window-2x TEST_SCENE=0-9,17 TEST_WINDOW=1 RECOMP_GPU_SCALE=2)
+if(NOT APPLE AND NOT ANDROID)           # as images its OpenGL context draws (host_vk_share.h); in 3.0 Mesa does not
+                                        # say which driver it is, and the two must be the same
+    vk_test(nv2a-vk-images TEST_SCENE=0-9,17 TEST_WINDOW=images MESA_GLES_VERSION_OVERRIDE=3.2)
+    vk_test(nv2a-vk-images-2x TEST_SCENE=0-9 TEST_WINDOW=images MESA_GLES_VERSION_OVERRIDE=3.2
+            RECOMP_GPU_SCALE=2)
+endif()
 # Batches: a shader each or nearly, so they take the time of compiling them twice.
 vk_test(nv2a-vk-state TEST_SCENE=9-11)
 vk_test(nv2a-vk-textures TEST_SCENE=12)

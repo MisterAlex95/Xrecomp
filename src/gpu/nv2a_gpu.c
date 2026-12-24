@@ -7,6 +7,7 @@
 #include "nv2a_gl.h"
 #include "nv2a_vk.h"
 #include "platform/host_measure.h"
+#include "video/fb_gpu_frame.h"
 
 #ifndef XBR_NV2A_VULKAN                 /* a build without C++ */
 int nv2a_vk_install(void (*on_lost)(void))
@@ -18,6 +19,8 @@ int nv2a_vk_install(void (*on_lost)(void))
 void nv2a_vk_rest(void) {}
 void nv2a_vk_set_after_flip(void (*f)(void)) { (void)f; }
 void nv2a_vk_set_display_size(uint32_t w, uint32_t h) { (void)w; (void)h; }
+int nv2a_vk_present_share(int (*wanted)(void)) { (void)wanted; return 0; }
+void nv2a_vk_present_window_lost(void) {}
 #endif
 
 static int s_vulkan;                    /* the Vulkan back end is the one registered, else OpenGL's */
@@ -92,11 +95,16 @@ void nv2a_gpu_set_display_size(uint32_t w, uint32_t h)
 
 int nv2a_gpu_present_share(int (*wanted)(void), const char *refuse)
 {
-    /* Asked for with Vulkan too, which hands the window pixels: OpenGL may take over. */
-    return nv2a_gl_present_share(wanted, refuse);
+    /* Both, whichever draws: the other may take over. Each has its own way, and does without the other's. */
+    const char *e = getenv("RECOMP_GPU_ZERO_COPY");
+    int gl = nv2a_gl_present_share(wanted, refuse);
+
+    return (gl ? XBOX_FB_GPU_RENDER : 0)
+         | (nv2a_vk_present_share(refuse || (e && strcmp(e, "0") == 0) ? NULL : wanted) ? XBOX_FB_GPU_PUT : 0);
 }
 
 void nv2a_gpu_present_window_lost(void)
 {
     nv2a_gl_present_window_lost();
+    nv2a_vk_present_window_lost();
 }

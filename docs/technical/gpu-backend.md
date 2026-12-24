@@ -1746,9 +1746,15 @@ is signalled. Vertices, constants and descriptor sets live there too. Nothing wa
 but a read-back or a visibility count somebody needs now, and a CPU four submits
 ahead.
 
-**Present.** The window gets the pixels of the previous flip's frame
-(`Nv2aPresentSurface.host_px`); without a window they go to guest memory. The
-zero-copy path of OpenGL has no Vulkan counterpart yet.
+**Present.** As OpenGL's zero-copy present, without a shared context: the frame is
+blitted into an image both APIs see (`src/vk/host_vk_share.c`), and the window
+draws it with its own OpenGL context. On Android the image is an
+`AHardwareBuffer`; on Linux a file descriptor, when both drivers say they are the
+same one. The window waits for a Vulkan fence of the slot, the renderer for an EGL
+fence of the window's last draw. `[GPUVK] frames reach the window as images` or
+`through the CPU: <why>` says which way is used: when the drivers cannot, when the
+window needs pixels, or with `RECOMP_GPU_ZERO_COPY=0`, it gets the pixels of the
+previous flip's frame. Without a window they go to guest memory.
 
 **Checking it.** `RECOMP_GPU_VK_VALIDATE=1` turns on the Khronos validation layer
 where it is installed, synchronisation checks included, and logs what it says.

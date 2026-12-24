@@ -1,5 +1,6 @@
 /* The Vulkan device under the Vulkan render back end (vk/host_vk_dev.h). */
 #include "host_vk_dev.h"
+#include "host_vk_share.h"
 #include "../../consoles/n64/runtime/n64_vk_driver.h"   /* a driver the player chose */
 
 #include <dlfcn.h>
@@ -904,6 +905,11 @@ static int device_make(char *why, size_t n)
             ext[ci.enabledExtensionCount++] = VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME;
             ci.pNext = &lr;
         }
+        for (i = 0; (int)i < host_vk_share_exts.n && has_ext(p, count, host_vk_share_exts.name[i]); i++)
+            ;
+        vk.share = i && (int)i == host_vk_share_exts.n;
+        for (i = 0; vk.share && (int)i < host_vk_share_exts.n; i++)
+            ext[ci.enabledExtensionCount++] = host_vk_share_exts.name[i];
         free(p);
     }
     memset(&vk.on, 0, sizeof vk.on);
@@ -1049,6 +1055,7 @@ void host_vk_close(void)
     if (vk.device) {
         if (vk.DeviceWaitIdle)
             vk.DeviceWaitIdle(vk.device);
+        host_vk_share_close();
         for (i = 0; i < SLOTS; i++) {
             Slot *s = &s_slot[i];
             trash_run(s);

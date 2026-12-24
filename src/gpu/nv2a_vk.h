@@ -15,5 +15,9 @@ void nv2a_vk_set_after_flip(void (*f)(void));
 
 /* The window's drawable size, as nv2a_gl_set_display_size. */
 void nv2a_vk_set_display_size(uint32_t w, uint32_t h);
+/* The window's thread, its GL context current, before the executor starts: with wanted (as nv2a_gl_present_share), the
+ * window draws frames as images both APIs see (vk/host_vk_share.h): 1. NULL, or where the drivers cannot: 0, pixels. */
+int nv2a_vk_present_share(int (*wanted)(void));
+void nv2a_vk_present_window_lost(void);
 
 #endif
