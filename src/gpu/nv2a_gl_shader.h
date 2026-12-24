@@ -114,4 +114,14 @@ const char *nv2a_gl_vertex_body(void);
  *   with a DOT_ZW stage writes gl_FragDepth. */
 size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *key, char *buf, size_t cap);
 
+/* The same shader whole for Vulkan (#version 450 included): inputs at locations 0-6 (d0, d1, fog, t0..t3), textures
+ * u_t0..u_t3 at bindings 0-3 of set 0, and the constants in one std140 block, binding 0 of set 1, in this layout. */
+size_t nv2a_vk_fragment_text(const Nv2aGlShaderKey *key, char *buf, size_t cap);
+
+typedef struct {
+    float c0[8][4], c1[8][4], fc0[4], fc1[4], fogc[4], bm[4][4];
+    float bso[4][4], tscale[4][4];      /* two floats of each four */
+    float lodb[4], eye[3], aref;
+} Nv2aVkUniforms;
+
 #endif

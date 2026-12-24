@@ -20,7 +20,8 @@
 #define NV_VK_INSTANCE_FNS(F) \
     F(DestroyInstance) F(EnumeratePhysicalDevices) F(GetPhysicalDeviceProperties) F(GetPhysicalDeviceFeatures) \
     F(GetPhysicalDeviceMemoryProperties) F(GetPhysicalDeviceQueueFamilyProperties) \
-    F(GetPhysicalDeviceFormatProperties) F(EnumerateDeviceExtensionProperties) F(CreateDevice) F(GetDeviceProcAddr)
+    F(GetPhysicalDeviceFormatProperties) F(GetPhysicalDeviceFeatures2) F(EnumerateDeviceExtensionProperties) \
+    F(CreateDevice) F(GetDeviceProcAddr)
 #define NV_VK_DEVICE_FNS(F) \
     F(DestroyDevice) F(GetDeviceQueue) F(QueueSubmit) F(DeviceWaitIdle) \
     F(CreateCommandPool) F(DestroyCommandPool) F(ResetCommandPool) F(AllocateCommandBuffers) \
@@ -35,7 +36,12 @@
     F(CreatePipelineCache) F(DestroyPipelineCache) F(CreateGraphicsPipelines) F(DestroyPipeline) \
     F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyImage) F(CmdBlitImage) \
     F(CmdClearColorImage) F(CmdClearDepthStencilImage) F(CmdBeginRenderPass) F(CmdEndRenderPass) \
-    F(CmdClearAttachments) F(CmdBindPipeline) F(CmdSetViewport) F(CmdSetScissor) F(CmdPushConstants) F(CmdDraw)
+    F(CmdClearAttachments) F(CmdBindPipeline) F(CmdSetViewport) F(CmdSetScissor) F(CmdPushConstants) F(CmdDraw) \
+    F(CreateSampler) F(DestroySampler) F(CreateDescriptorSetLayout) F(DestroyDescriptorSetLayout) \
+    F(CreateDescriptorPool) F(DestroyDescriptorPool) F(ResetDescriptorPool) F(AllocateDescriptorSets) \
+    F(UpdateDescriptorSets) F(CmdBindDescriptorSets) F(CmdBindVertexBuffers) F(CmdSetBlendConstants) \
+    F(CmdSetDepthBias) F(CmdSetStencilCompareMask) F(CmdSetStencilWriteMask) F(CmdSetStencilReference) \
+    F(CmdSetLineWidth)
 
 typedef struct {
 #define F(n) PFN_vk##n n;
@@ -50,6 +56,10 @@ typedef struct {
     VkPhysicalDeviceProperties props;
     VkPhysicalDeviceMemoryProperties memory;
     VkPhysicalDeviceFeatures feat;      /* what the device has */
+    VkPhysicalDeviceFeatures on;        /* of those, what is turned on; the back end does without the others */
+    int border;                         /* VK_EXT_custom_border_color is on */
+    int lines;                          /* VK_EXT_line_rasterization's Bresenham lines are on */
+    int depth_linear;                   /* depth_format can be filtered */
     VkFormat depth_format;              /* D24S8, else D32FS8 */
     VkPipelineCache cache;
 } NvVk;
@@ -66,7 +76,11 @@ int nv_vk_errors(void);
 
 /* The open command buffer, begun when needed (outside a render pass unless the caller began one). */
 VkCommandBuffer nv_vk_cmd(void);
-/* Submits it; returns its serial (the last one's when nothing was recorded). */
+/* A second one the GPU runs before that one, whole: uploads go there and leave the render pass alone. */
+VkCommandBuffer nv_vk_pre(void);
+/* The serial the open command buffer will have. */
+uint64_t nv_vk_now(void);
+/* Submits both; returns its serial (the last one's when nothing was recorded). */
 uint64_t nv_vk_submit(void);
 /* Waits until the commands of `serial` are done (0: the device is lost). */
 int nv_vk_wait(uint64_t serial);
@@ -85,24 +99,48 @@ void nv_vk_buf_free(NvVkBuf *b);        /* once the GPU is done with it */
 /* Before the CPU reads what a finished submit wrote. */
 void nv_vk_buf_invalidate(NvVkBuf *b);
 
-/* n bytes the CPU fills now and the open command buffer copies from: gone once it is done. NULL: out of memory. */
+/* n bytes the CPU fills now and the open command buffers use (copies, vertices, uniforms), at a multiple of `align` in
+ * *buf: gone once they are done. NULL: out of memory. */
+void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off);
+/* The same, to copy from. */
 void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off);
 
-/* A 2D image of one level in memory of its own, with the layout it is in once the open command buffer has run. */
+/* A descriptor set for the open command buffer, gone once it is done. NULL: out of memory. */
+VkDescriptorSet nv_vk_set(VkDescriptorSetLayout layout);
+
+/* Device memory: a piece of a block shared with others (block >= 0), or an allocation of its own. */
+typedef struct {
+    VkDeviceMemory mem;
+    int block;
+    VkDeviceSize off, size;
+} NvVkMem;
+
+/* An image with the layout it is in once the open command buffer has run. */
 typedef struct {
     VkImage img;
-    VkImageView view;
-    VkDeviceMemory mem;
+    VkImageView view;                   /* all of it */
+    NvVkMem mem;
     VkFormat format;
     VkImageAspectFlags aspect;
-    uint32_t w, h;
+    uint32_t w, h, d;                   /* d: slices of a volume, 0 for a 2D image or a cube map */
+    uint32_t levels, layers;            /* layers: 6 for a cube map */
     VkImageLayout layout;
 } NvVkImg;
+/* A 2D image of one level. */
 int nv_vk_img_make(NvVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
+/* A texture: 2D, a volume (d) or a cube map (cube), with mip levels. */
+int nv_vk_tex_make(NvVkImg *i, uint32_t w, uint32_t h, uint32_t d, int cube, uint32_t levels, VkFormat format);
 void nv_vk_img_free(NvVkImg *i);        /* once the GPU is done with it */
+/* Another view of an image: some aspects only, alpha read as `alpha`. */
+VkImageView nv_vk_view(const NvVkImg *i, VkImageAspectFlags aspect, VkComponentSwizzle alpha);
+void nv_vk_view_free(VkImageView v);    /* once the GPU is done with it */
 /* A barrier that puts it in `layout` and orders what comes against what was done to it before. */
 void nv_vk_img_to(NvVkImg *i, VkImageLayout layout);
-/* The same for a framebuffer that goes with an image's view. */
+/* The same in nv_vk_pre's command buffer: only for an image the open command buffer has not used. */
+void nv_vk_img_pre(NvVkImg *i, VkImageLayout layout);
+/* The rest: freed once the GPU is done with them. */
 void nv_vk_fb_free(VkFramebuffer fb);
+void nv_vk_sampler_free(VkSampler s);
+void nv_vk_pipeline_free(VkPipeline p);
 
 #endif

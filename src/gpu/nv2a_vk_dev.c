@@ -23,8 +23,13 @@ typedef struct {
     VkImage img;
     VkImageView view;
     VkFramebuffer fb;
-    VkDeviceMemory mem;
+    NvVkMem mem;
+    VkSampler sampler;
+    VkPipeline pipe;
 } Trash;
+
+#define POOL_SETS 512
+#define MAX_POOLS 64
 
 #define CHUNKS 16
 #define CHUNK_MIN (4u << 20)
@@ -32,7 +37,7 @@ typedef struct {
 #define SLOTS 4
 typedef struct {
     VkCommandPool pool;
-    VkCommandBuffer cmd;
+    VkCommandBuffer cmd, pre;
     VkFence fence;
     uint64_t serial;                    /* of its last submit; 0: never */
     int busy;                           /* submitted, not seen done */
@@ -41,10 +46,12 @@ typedef struct {
     NvVkBuf chunk[CHUNKS];
     uint32_t nchunk, cur;
     size_t used;                        /* of chunk[cur] */
+    VkDescriptorPool sets[MAX_POOLS];
+    uint32_t npool, pool_cur, pool_used;
 } Slot;
 static Slot s_slot[SLOTS];
 static uint32_t s_at;
-static int s_recording;
+static int s_recording, s_pre;           /* cmd, pre: begun */
 static uint64_t s_serial;               /* the last submit's */
 
 static void lost(const char *what, VkResult r)
@@ -53,6 +60,8 @@ static void lost(const char *what, VkResult r)
         fprintf(stderr, "  [GPUVK] %s failed (%d)\n", what, (int)r);
     s_dead = 1;
 }
+
+static void mem_free(const NvVkMem *m);
 
 static void trash_run(Slot *s)
 {
@@ -64,7 +73,9 @@ static void trash_run(Slot *s)
         if (t->view) vk.DestroyImageView(vk.device, t->view, NULL);
         if (t->img) vk.DestroyImage(vk.device, t->img, NULL);
         if (t->buf) vk.DestroyBuffer(vk.device, t->buf, NULL);
-        if (t->mem) vk.FreeMemory(vk.device, t->mem, NULL);
+        if (t->sampler) vk.DestroySampler(vk.device, t->sampler, NULL);
+        if (t->pipe) vk.DestroyPipeline(vk.device, t->pipe, NULL);
+        mem_free(&t->mem);
     }
     s->ntrash = 0;
 }
@@ -101,24 +112,43 @@ static int slot_done(Slot *s, uint64_t timeout)
     return 1;
 }
 
-VkCommandBuffer nv_vk_cmd(void)
+/* The slot's command buffers, ready to be begun. */
+static void begin(VkCommandBuffer c, int *on)
 {
-    Slot *s = &s_slot[s_at];
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
                                     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
 
-    if (s_recording)
-        return s->cmd;
-    vk.ResetCommandPool(vk.device, s->pool, 0);
-    vk.BeginCommandBuffer(s->cmd, &bi);
-    s_recording = 1;
+    if (!s_recording && !s_pre)
+        vk.ResetCommandPool(vk.device, s_slot[s_at].pool, 0);
+    vk.BeginCommandBuffer(c, &bi);
+    *on = 1;
+}
+
+VkCommandBuffer nv_vk_cmd(void)
+{
+    Slot *s = &s_slot[s_at];
+
+    if (!s_recording)
+        begin(s->cmd, &s_recording);
     return s->cmd;
 }
+
+VkCommandBuffer nv_vk_pre(void)
+{
+    Slot *s = &s_slot[s_at];
+
+    if (!s_pre)
+        begin(s->pre, &s_pre);
+    return s->pre;
+}
+
+uint64_t nv_vk_now(void) { return s_serial + 1; }
 
 /* The next slot, its previous work done and its leftovers gone: objects freed between submits go there. */
 static void slot_next(void)
 {
     Slot *s;
+    uint32_t i;
 
     s_at = (s_at + 1) % SLOTS;
     s = &s_slot[s_at];
@@ -126,18 +156,25 @@ static void slot_next(void)
         trash_run(s);
     s->cur = 0;
     s->used = 0;
+    for (i = 0; i < s->npool && i <= s->pool_cur; i++)
+        vk.ResetDescriptorPool(vk.device, s->sets[i], 0);
+    s->pool_cur = s->pool_used = 0;
 }
 
 uint64_t nv_vk_submit(void)
 {
     Slot *s = &s_slot[s_at];
-    VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &s->cmd, 0, NULL };
-    VkResult r;
+    VkCommandBuffer c[2];
+    VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 0, c, 0, NULL };
+    VkResult r = VK_SUCCESS;
 
-    if (!s_recording)
+    if (!s_recording && !s_pre)
         return s_serial;
-    s_recording = 0;
-    r = vk.EndCommandBuffer(s->cmd);
+    if (s_pre)
+        r = vk.EndCommandBuffer(c[si.commandBufferCount++] = s->pre);
+    if (s_recording && r == VK_SUCCESS)
+        r = vk.EndCommandBuffer(c[si.commandBufferCount++] = s->cmd);
+    s_recording = s_pre = 0;
     if (r == VK_SUCCESS && !s_dead) {
         vk.ResetFences(vk.device, 1, &s->fence);
         r = vk.QueueSubmit(vk.queue, 1, &si, s->fence);
@@ -180,6 +217,138 @@ static int memory_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryProper
     return -1;
 }
 
+/* Images share blocks: a driver allows few allocations (4096 is common), and each costs a system call. */
+#define BLOCK ((VkDeviceSize)16 << 20)
+#define BLOCK_MAX_PIECE ((VkDeviceSize)4 << 20)     /* a bigger one gets memory of its own */
+#define MAX_BLOCKS 128
+typedef struct { VkDeviceSize off, size; } Range;
+static struct {
+    VkDeviceMemory mem;
+    int type;
+    Range *free;                        /* in order, never touching */
+    uint32_t n, cap;
+} s_block[MAX_BLOCKS];
+
+static int range_insert(int b, uint32_t at, Range r)
+{
+    if (s_block[b].n == s_block[b].cap) {
+        uint32_t cap = s_block[b].cap ? s_block[b].cap * 2 : 16;
+        Range *p = (Range *)realloc(s_block[b].free, cap * sizeof *p);
+        if (!p)
+            return 0;
+        s_block[b].free = p;
+        s_block[b].cap = cap;
+    }
+    memmove(&s_block[b].free[at + 1], &s_block[b].free[at], (s_block[b].n - at) * sizeof(Range));
+    s_block[b].free[at] = r;
+    s_block[b].n++;
+    return 1;
+}
+
+static void range_remove(int b, uint32_t at)
+{
+    s_block[b].n--;
+    memmove(&s_block[b].free[at], &s_block[b].free[at + 1], (s_block[b].n - at) * sizeof(Range));
+}
+
+/* A piece of block b, cut from its first free range that holds it. */
+static int block_take(int b, const VkMemoryRequirements *req, NvVkMem *m)
+{
+    uint32_t i;
+
+    for (i = 0; i < s_block[b].n; i++) {
+        Range r = s_block[b].free[i];
+        VkDeviceSize off = (r.off + req->alignment - 1) / req->alignment * req->alignment;
+        VkDeviceSize end = r.off + r.size;
+        if (off + req->size > end)
+            continue;
+        if (off > r.off && off + req->size < end) {     /* a range on both sides */
+            Range after = { off + req->size, end - off - req->size };
+            if (!range_insert(b, i + 1, after))
+                return 0;
+            s_block[b].free[i].size = off - r.off;
+        } else if (off > r.off) {
+            s_block[b].free[i].size = off - r.off;
+        } else if (off + req->size < end) {
+            s_block[b].free[i].off = off + req->size;
+            s_block[b].free[i].size = end - off - req->size;
+        } else {
+            range_remove(b, i);
+        }
+        m->mem = s_block[b].mem;
+        m->block = b;
+        m->off = off;
+        m->size = req->size;
+        return 1;
+    }
+    return 0;
+}
+
+static int mem_alloc(const VkMemoryRequirements *req, NvVkMem *m)
+{
+    int t = memory_type(req->memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), b, spare = -1;
+    VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req->size, (uint32_t)t };
+    Range all = { 0, BLOCK };
+
+    memset(m, 0, sizeof *m);
+    m->block = -1;
+    if (t < 0)
+        return 0;
+    for (b = 0; req->size <= BLOCK_MAX_PIECE && b < MAX_BLOCKS; b++) {
+        if (!s_block[b].mem) {
+            if (spare < 0)
+                spare = b;
+        } else if (s_block[b].type == t && block_take(b, req, m)) {
+            return 1;
+        }
+    }
+    if (spare >= 0) {
+        ai.allocationSize = BLOCK;
+        s_block[spare].n = 0;
+        if (range_insert(spare, 0, all)
+            && vk.AllocateMemory(vk.device, &ai, NULL, &s_block[spare].mem) == VK_SUCCESS) {
+            s_block[spare].type = t;
+            return block_take(spare, req, m);
+        }
+        s_block[spare].mem = VK_NULL_HANDLE;
+        ai.allocationSize = req->size;
+    }
+    return vk.AllocateMemory(vk.device, &ai, NULL, &m->mem) == VK_SUCCESS;
+}
+
+static void mem_free(const NvVkMem *m)
+{
+    int b = m->block;
+    uint32_t i;
+    Range r = { m->off, m->size };
+
+    if (!m->mem)
+        return;
+    if (b < 0) {
+        vk.FreeMemory(vk.device, m->mem, NULL);
+        return;
+    }
+    for (i = 0; i < s_block[b].n && s_block[b].free[i].off < r.off; i++)
+        ;
+    if (i && s_block[b].free[i - 1].off + s_block[b].free[i - 1].size == r.off) {
+        i--;
+        r.off = s_block[b].free[i].off;
+        r.size += s_block[b].free[i].size;
+        range_remove(b, i);
+    }
+    if (i < s_block[b].n && r.off + r.size == s_block[b].free[i].off) {
+        r.size += s_block[b].free[i].size;
+        range_remove(b, i);
+    }
+    if (r.size == BLOCK) {
+        vk.FreeMemory(vk.device, s_block[b].mem, NULL);
+        s_block[b].mem = VK_NULL_HANDLE;
+        s_block[b].n = 0;
+    } else if (!range_insert(b, i, r)) {
+        fprintf(stderr, "  [GPUVK] out of memory: a piece of GPU memory is lost\n");
+    }
+}
+
 static int buf_make(NvVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryPropertyFlags like)
 {
     VkBufferCreateInfo ci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size, usage,
@@ -214,7 +383,7 @@ static int buf_make(NvVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemoryP
 
 void nv_vk_buf_free(NvVkBuf *b)
 {
-    Trash t = { b->buf, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, b->mem };
+    Trash t = { .buf = b->buf, .mem = { b->mem, -1, 0, 0 } };
 
     if (b->buf)
         trash_add(t);                   /* freeing the memory unmaps it */
@@ -237,16 +406,14 @@ void nv_vk_buf_invalidate(NvVkBuf *b)
         vk.InvalidateMappedMemoryRanges(vk.device, 1, &r);
 }
 
-void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off)
+void *nv_vk_stream(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
 {
-    Slot *s;
+    Slot *s = &s_slot[s_at];
+    size_t at = (s->used + align - 1) / align * align;
 
-    (void)nv_vk_cmd();                  /* the buffer that will read it */
-    s = &s_slot[s_at];
-    n = (n + 15) & ~(size_t)15;
-    while (s->cur < s->nchunk && s->used + n > s->chunk[s->cur].size) {
+    while (s->cur < s->nchunk && at + n > s->chunk[s->cur].size) {
         s->cur++;
-        s->used = 0;
+        at = 0;
     }
     if (s->cur == s->nchunk) {
         /* A HOST_COHERENT type that is HOST_VISIBLE always exists (the specification), so nothing is flushed. */
@@ -256,75 +423,152 @@ void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off)
             s->cur = s->nchunk;
         }
         if (!buf_make(&s->chunk[s->nchunk], n > CHUNK_MIN ? n : CHUNK_MIN,
-                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+                          | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+            s->used = 0;
             return NULL;
+        }
         s->nchunk++;
-        s->used = 0;
     }
     *buf = s->chunk[s->cur].buf;
-    *off = s->used;
-    s->used += n;
-    return s->chunk[s->cur].map + *off;
+    *off = at;
+    s->used = at + n;
+    return s->chunk[s->cur].map + at;
+}
+
+void *nv_vk_staging(size_t n, VkBuffer *buf, VkDeviceSize *off)
+{
+    return nv_vk_stream(n, 16, buf, off);
+}
+
+/* ---- descriptor sets ----------------------------------------------------- */
+
+VkDescriptorSet nv_vk_set(VkDescriptorSetLayout layout)
+{
+    Slot *s = &s_slot[s_at];
+    static const VkDescriptorPoolSize size[2] = {
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, POOL_SETS * 4 },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, POOL_SETS } };
+    VkDescriptorPoolCreateInfo ci = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, POOL_SETS, 2, size };
+    VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, VK_NULL_HANDLE, 1,
+                                       &layout };
+    VkDescriptorSet set;
+
+    if (s->pool_used == POOL_SETS && s->pool_cur < MAX_POOLS - 1) {
+        s->pool_cur++;
+        s->pool_used = 0;
+    }
+    if (s->pool_cur == s->npool) {
+        if (vk.CreateDescriptorPool(vk.device, &ci, NULL, &s->sets[s->npool]) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+        s->npool++;
+    }
+    ai.descriptorPool = s->sets[s->pool_cur];
+    if (s->pool_used == POOL_SETS || vk.AllocateDescriptorSets(vk.device, &ai, &set) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    s->pool_used++;
+    return set;
 }
 
 /* ---- images -------------------------------------------------------------- */
 
-int nv_vk_img_make(NvVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage)
+VkImageView nv_vk_view(const NvVkImg *i, VkImageAspectFlags aspect, VkComponentSwizzle alpha)
 {
-    VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, format,
-                             { w, h, 1 }, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, usage,
-                             VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED };
-    VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, VK_NULL_HANDLE,
-                                 VK_IMAGE_VIEW_TYPE_2D, format,
+    VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, i->img,
+                                 i->d ? VK_IMAGE_VIEW_TYPE_3D
+                                 : i->layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D, i->format,
                                  { VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
-                                   VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY },
-                                 { 0, 0, 1, 0, 1 } };
-    VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, 0, 0 };
-    VkMemoryRequirements req;
-    int t;
+                                   VK_COMPONENT_SWIZZLE_IDENTITY, alpha },
+                                 { aspect, 0, i->levels, 0, i->layers } };
+    VkImageView v = VK_NULL_HANDLE;
 
-    memset(i, 0, sizeof *i);
-    i->format = format;
-    i->w = w;
-    i->h = h;
-    i->aspect = format == vk.depth_format ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
-                                          : VK_IMAGE_ASPECT_COLOR_BIT;
+    return vk.CreateImageView(vk.device, &vi, NULL, &v) == VK_SUCCESS ? v : VK_NULL_HANDLE;
+}
+
+static int image_make(NvVkImg *i, VkImageUsageFlags usage)
+{
+    VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL,
+                             i->layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u,
+                             i->d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D, i->format, { i->w, i->h, i->d ? i->d : 1 },
+                             i->levels, i->layers, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, usage,
+                             VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED };
+    VkMemoryRequirements req;
+
+    i->aspect = i->format == vk.depth_format ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
+                                             : VK_IMAGE_ASPECT_COLOR_BIT;
     if (vk.CreateImage(vk.device, &ci, NULL, &i->img) != VK_SUCCESS)
         goto fail;
     vk.GetImageMemoryRequirements(vk.device, i->img, &req);
-    t = memory_type(req.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = (uint32_t)t;
-    if (t < 0 || vk.AllocateMemory(vk.device, &ai, NULL, &i->mem) != VK_SUCCESS
-        || vk.BindImageMemory(vk.device, i->img, i->mem, 0) != VK_SUCCESS)
-        goto fail;
-    vi.image = i->img;
-    vi.subresourceRange.aspectMask = i->aspect;
-    if (vk.CreateImageView(vk.device, &vi, NULL, &i->view) != VK_SUCCESS)
+    if (!mem_alloc(&req, &i->mem) || vk.BindImageMemory(vk.device, i->img, i->mem.mem, i->mem.off) != VK_SUCCESS
+        || !(i->view = nv_vk_view(i, i->aspect, VK_COMPONENT_SWIZZLE_IDENTITY)))
         goto fail;
     return 1;
 fail:
     if (i->img)
         vk.DestroyImage(vk.device, i->img, NULL);
-    if (i->mem)
-        vk.FreeMemory(vk.device, i->mem, NULL);
+    mem_free(&i->mem);
+    fprintf(stderr, "  [GPUVK] no memory for a %ux%u image\n", i->w, i->h);
     memset(i, 0, sizeof *i);
-    fprintf(stderr, "  [GPUVK] no memory for a %ux%u image\n", w, h);
     return 0;
+}
+
+int nv_vk_img_make(NvVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage)
+{
+    memset(i, 0, sizeof *i);
+    i->format = format;
+    i->w = w;
+    i->h = h;
+    i->levels = i->layers = 1;
+    return image_make(i, usage);
+}
+
+int nv_vk_tex_make(NvVkImg *i, uint32_t w, uint32_t h, uint32_t d, int cube, uint32_t levels, VkFormat format)
+{
+    memset(i, 0, sizeof *i);
+    i->format = format;
+    i->w = w;
+    i->h = h;
+    i->d = d;
+    i->levels = levels;
+    i->layers = cube ? 6 : 1;
+    return image_make(i, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 }
 
 void nv_vk_img_free(NvVkImg *i)
 {
-    Trash t = { VK_NULL_HANDLE, i->img, i->view, VK_NULL_HANDLE, i->mem };
+    Trash t = { .img = i->img, .view = i->view, .mem = i->mem };
 
     if (i->img)
         trash_add(t);
     memset(i, 0, sizeof *i);
 }
 
+void nv_vk_view_free(VkImageView v)
+{
+    Trash t = { .view = v };
+
+    if (v)
+        trash_add(t);
+}
+
 void nv_vk_fb_free(VkFramebuffer fb)
 {
-    Trash t = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, fb, VK_NULL_HANDLE };
+    Trash t = { .fb = fb };
+
+    trash_add(t);
+}
+
+void nv_vk_sampler_free(VkSampler s)
+{
+    Trash t = { .sampler = s };
+
+    trash_add(t);
+}
+
+void nv_vk_pipeline_free(VkPipeline p)
+{
+    Trash t = { .pipe = p };
 
     trash_add(t);
 }
@@ -360,20 +604,30 @@ static void layout_use(VkImageLayout l, VkPipelineStageFlags *stage, VkAccessFla
     }
 }
 
-void nv_vk_img_to(NvVkImg *i, VkImageLayout layout)
+static void img_to(VkCommandBuffer c, NvVkImg *i, VkImageLayout layout)
 {
     VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, 0, i->layout, layout,
                                VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, i->img,
-                               { i->aspect, 0, 1, 0, 1 } };
+                               { i->aspect, 0, i->levels, 0, i->layers } };
     VkPipelineStageFlags from, to;
 
+    layout_use(i->layout, &from, &b.srcAccessMask);
+    layout_use(layout, &to, &b.dstAccessMask);
+    vk.CmdPipelineBarrier(c, from, to, 0, 0, NULL, 0, NULL, 1, &b);
+    i->layout = layout;
+}
+
+void nv_vk_img_to(NvVkImg *i, VkImageLayout layout)
+{
     if (layout == i->layout && (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
                                 || layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
         return;                         /* reads do not wait for reads */
-    layout_use(i->layout, &from, &b.srcAccessMask);
-    layout_use(layout, &to, &b.dstAccessMask);
-    vk.CmdPipelineBarrier(nv_vk_cmd(), from, to, 0, 0, NULL, 0, NULL, 1, &b);
-    i->layout = layout;
+    img_to(nv_vk_cmd(), i, layout);
+}
+
+void nv_vk_img_pre(NvVkImg *i, VkImageLayout layout)
+{
+    img_to(nv_vk_pre(), i, layout);
 }
 
 /* ---- start --------------------------------------------------------------- */
@@ -536,9 +790,14 @@ static int device_make(char *why, size_t n)
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, 0, 1, &prio };
     VkDeviceCreateInfo ci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &qi, 0, NULL, 0, NULL, NULL };
-    VkPhysicalDeviceFeatures on;
+    VkPhysicalDeviceCustomBorderColorFeaturesEXT bc = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT, NULL, VK_FALSE, VK_FALSE };
+    VkPhysicalDeviceLineRasterizationFeaturesEXT lr = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT, NULL, VK_FALSE, VK_FALSE, VK_FALSE, VK_FALSE,
+        VK_FALSE, VK_FALSE };
+    VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, NULL, vk.feat };
     VkExtensionProperties *p;
-    const char *ext[4];
+    const char *ext[8];
     VkPipelineCacheCreateInfo pi = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL };
     VkResult r;
 
@@ -564,10 +823,37 @@ static int device_make(char *why, size_t n)
         vk.EnumerateDeviceExtensionProperties(vk.phys, NULL, &count, p);
         if (has_ext(p, count, "VK_KHR_portability_subset"))      /* MoltenVK: must be turned on when it is there */
             ext[ci.enabledExtensionCount++] = "VK_KHR_portability_subset";
+        if (has_ext(p, count, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME)) {
+            f2.pNext = &bc;
+            vk.GetPhysicalDeviceFeatures2(vk.phys, &f2);
+            vk.border = bc.customBorderColors && bc.customBorderColorWithoutFormat;
+        }
+        if (vk.border) {
+            ext[ci.enabledExtensionCount++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
+            ci.pNext = &bc;
+        }
+        if (has_ext(p, count, VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME)) {
+            f2.pNext = &lr;
+            vk.GetPhysicalDeviceFeatures2(vk.phys, &f2);
+            vk.lines = lr.bresenhamLines != 0;
+        }
+        if (vk.lines) {
+            memset(&lr, 0, sizeof lr);
+            lr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT;
+            lr.bresenhamLines = VK_TRUE;
+            lr.pNext = (void *)ci.pNext;
+            ext[ci.enabledExtensionCount++] = VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME;
+            ci.pNext = &lr;
+        }
         free(p);
     }
-    memset(&on, 0, sizeof on);          /* features are turned on as the back end comes to use them */
-    ci.pEnabledFeatures = &on;
+    memset(&vk.on, 0, sizeof vk.on);
+    vk.on.depthClamp = vk.feat.depthClamp;
+    vk.on.largePoints = vk.feat.largePoints;
+    vk.on.wideLines = vk.feat.wideLines;
+    vk.on.textureCompressionBC = vk.feat.textureCompressionBC;
+    vk.depth_linear = format_has(vk.depth_format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+    ci.pEnabledFeatures = &vk.on;
     qi.queueFamilyIndex = vk.family;
     r = vk.CreateDevice(vk.phys, &ci, NULL, &vk.device);
     if (r != VK_SUCCESS) {
@@ -587,14 +873,17 @@ static int device_make(char *why, size_t n)
         VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL,
                                         VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, vk.family };
         VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, VK_NULL_HANDLE,
-                                           VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1 };
+                                           VK_COMMAND_BUFFER_LEVEL_PRIMARY, 2 };
+        VkCommandBuffer cb[2];
         VkFenceCreateInfo fi = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0 };
         if (vk.CreateCommandPool(vk.device, &pci, NULL, &s->pool) != VK_SUCCESS
-            || (ai.commandPool = s->pool, vk.AllocateCommandBuffers(vk.device, &ai, &s->cmd)) != VK_SUCCESS
+            || (ai.commandPool = s->pool, vk.AllocateCommandBuffers(vk.device, &ai, cb)) != VK_SUCCESS
             || vk.CreateFence(vk.device, &fi, NULL, &s->fence) != VK_SUCCESS) {
             snprintf(why, n, "no command buffers on %s", vk.props.deviceName);
             return 0;
         }
+        s->cmd = cb[0];
+        s->pre = cb[1];
     }
     if (vk.CreatePipelineCache(vk.device, &pi, NULL, &vk.cache) != VK_SUCCESS)
         vk.cache = VK_NULL_HANDLE;      /* pipelines compile without one */
@@ -708,8 +997,15 @@ void nv_vk_close(void)
                 vk.DestroyBuffer(vk.device, s->chunk[c].buf, NULL);
                 vk.FreeMemory(vk.device, s->chunk[c].mem, NULL);
             }
+            for (c = 0; c < s->npool; c++)
+                vk.DestroyDescriptorPool(vk.device, s->sets[c], NULL);
             if (s->fence) vk.DestroyFence(vk.device, s->fence, NULL);
             if (s->pool) vk.DestroyCommandPool(vk.device, s->pool, NULL);
+        }
+        for (i = 0; i < MAX_BLOCKS; i++) {
+            if (s_block[i].mem)
+                vk.FreeMemory(vk.device, s_block[i].mem, NULL);
+            free(s_block[i].free);
         }
         if (vk.cache)
             vk.DestroyPipelineCache(vk.device, vk.cache, NULL);
@@ -722,10 +1018,11 @@ void nv_vk_close(void)
         vk.DestroyInstance(vk.instance, NULL);
     }
     memset(s_slot, 0, sizeof s_slot);
+    memset(s_block, 0, sizeof s_block);
     memset(&vk, 0, sizeof vk);
     s_messenger = VK_NULL_HANDLE;
     s_at = 0;
-    s_recording = 0;
+    s_recording = s_pre = 0;
     s_serial = 0;
     /* s_lib stays open: drivers do not all survive being unloaded. */
 }

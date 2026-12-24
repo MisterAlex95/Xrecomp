@@ -6,7 +6,15 @@
  * TEST_CASE=none: no Vulkan driver: RECOMP_GPU=vulkan installs OpenGL. TEST_CASE=lost: the device is lost between two
  * frames: OpenGL is registered in its place and draws. TEST_PICTURES=dir writes every picture as <dir>/<gl|vk>-<n>.bmp.
  *
- * nv2a_vk_dev.c is included, not linked, to lose the device. */
+ * Most scenes are batches drawn at random from a fixed seed, a picture every few: textures of every format, combiners,
+ * stage modes, blending, depth, stencil, culling, points, lines, targets sampled. There a few pixels of a picture may
+ * differ (FAR_PIXELS): OpenGL maps depth and rows to -1..1 and back where Vulkan maps to 0..1, so a corner can round to
+ * the next 1/256 of a pixel, which moves the odd edge pixel or nearest texel. Anything wrong with a state or a shader
+ * changes hundreds. TEST_EACH=1 keeps a picture a batch and says what each batch is, to find the one that differs;
+ * TEST_SCENE=9-12,17 runs those scenes; TEST_TIMES=n draws n times the batches.
+ *
+ * nv2a_vk_dev.c is included, not linked, to lose the device. The executor is linked for its texture decoder; the back
+ * ends register here, not there (CMakeLists.txt). */
 #include "../../src/gpu/nv2a_vk_dev.c"
 #include "nv2a_backend.h"
 #include "nv2a_gpu.h"
@@ -25,10 +33,27 @@ static int s_fail;
 ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)s_mem; }
 const char *xbox_path_save_dir_utf8(void) { return NULL; }
 void xbox_HostThreadFloat(const char *role) { (void)role; }
-void recomp_host_cpus_untrack(void) {}
-int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *out) { (void)tex; (void)out; return 0; }
-uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex) { (void)tex; return 0; }
-int nv2a_backend_texture_level(const Nv2aTexture *t, uint32_t l, Nv2aTexture *o) { (void)t; (void)l; (void)o; return 0; }
+/* What the executor would call. */
+uint32_t g_xbox_image_lo, g_xbox_image_hi, g_xbox_stack_base, g_xbox_stack_size;
+uint32_t xbox_ContiguousAllocatedBytes(void) { return 0; }
+void xbox_FramebufferWindowSet(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
+void xbox_FramebufferWindowSetAA(uint32_t sy) { (void)sy; }
+void xbox_FramebufferWindowSetFormat(uint32_t f) { (void)f; }
+uint32_t xbox_Nv2aFenceWordVa(void) { return 0; }
+int nv2a_pb_dma_walk(void) { return 1; }
+void xbox_FramebufferWindowStart(void) {}
+void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+void xbox_FramebufferWindowFrameTris(uint32_t tris) { (void)tris; }
+void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
+int xbox_FramebufferWindowPresentHost(const void *px, uint32_t w, uint32_t h, uint32_t pitch, uint32_t format)
+{ (void)px; (void)w; (void)h; (void)pitch; (void)format; return 0; }
+void xbox_Nv2aFrameCounterFlip(void) {}
+int nv2a_pb_scan_in_call(void) { return 0; }
+uint32_t xbox_VblankCount(void) { return 0; }
+uint64_t xbox_HostNowNs(void) { return 0; }
+void xbox_HostSleepNs(uint64_t ns) { (void)ns; }
+uint32_t xbox_Nv2aFrameCountersOwned(void) { return 0; }
+volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset) { (void)offset; return NULL; }
 
 typedef int (*PresentFn)(const Nv2aPresentSurface *, int, Nv2aPresentSurface *);
 static const Nv2aBackend *s_be;
@@ -43,7 +68,7 @@ typedef struct {
     uint32_t w, h;
     uint32_t *px;                       /* 0xAARRGGBB */
 } Picture;
-#define MAX_PICTURES 256
+#define MAX_PICTURES 4096
 static Picture s_pic[2][MAX_PICTURES];
 static uint32_t s_npic[2];
 static int s_side;                      /* 0 OpenGL, 1 Vulkan */
@@ -389,12 +414,622 @@ static void scene_state(void)
     keep("after a load", &s);
 }
 
+/* ---- batches at random ------------------------------------------------------ */
+
+static uint32_t s_seed;
+static int s_each, s_batches, s_times = 1;
+
+static uint32_t rnd(uint32_t n)
+{
+    s_seed = s_seed * 1664525u + 1013904223u;
+    return (uint32_t)(((uint64_t)(s_seed >> 8) * n) >> 24);
+}
+
+static float rndf(float lo, float hi) { return lo + (hi - lo) * (float)rnd(4097) / 4096.0f; }
+static uint32_t rnd32(void) { return rnd(0x10000) << 16 | rnd(0x10000); }
+#define PICK(a) ((a)[rnd(sizeof(a) / sizeof(a)[0])])
+
+/* What a batch may have. */
+enum { R_BLEND = 1, R_DEPTH = 2, R_STENCIL = 4, R_TEX = 8, R_RC = 16, R_MODES = 32, R_CULL = 64, R_POINTS = 128,
+       R_ALPHA = 256, R_CLIP = 512, R_OFFSET = 1024, R_MASK = 2048, R_LINES = 4096, R_MIPS = 8192, R_NEAREST = 16384 };
+
+#define TEXS 24
+#define TEX_VA 0x800000u
+#define TEX_STEP 0x18000u
+static Nv2aTexture s_texs[TEXS];
+
+/* A texture of any format the decoder reads, over random bytes. */
+static Nv2aTexture rnd_texture(uint32_t va, uint32_t flags)
+{
+    static const uint32_t swz[] = { 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0E, 0x0F, 0x19, 0x1A,
+                                    0x3A, 0x3B, 0x3C };
+    static const uint32_t lin[] = { 0x10, 0x11, 0x12, 0x1E, 0x1C, 0x1D, 0x24, 0x3F };
+    static const uint32_t wraps[] = { 1, 2, 3, 4 };
+    Nv2aTexture t;
+    uint32_t i, v;
+
+    memset(&t, 0, sizeof t);
+    t.offset = va;
+    t.addr_u = PICK(wraps);
+    t.addr_v = PICK(wraps);
+    t.addr_p = PICK(wraps);
+    t.levels = 1;
+    if (rnd(3)) {
+        t.color = PICK(swz);
+        t.width = 1u << (2 + rnd(5));
+        t.height = 1u << (2 + rnd(5));
+        t.pitch = t.width * 4;
+        if (rnd(6) == 0) {
+            t.cube = 1;
+            t.height = t.width;
+        } else if (rnd(6) == 0 && (t.color < 0x0B || t.color > 0x0F)) {
+            t.width = t.height = 16;
+            t.depth = 8;
+        }
+        if (flags & R_MIPS)
+            for (t.levels = 1; (t.width | t.height | t.depth) >> t.levels; )
+                t.levels++;
+        t.palette = t.color == 0x0B ? TEX_VA - 0x1000 : 0;
+    } else {
+        t.color = PICK(lin);
+        t.width = 5 + rnd(60);
+        t.height = 5 + rnd(60);
+        t.pitch = 256 + 64 * rnd(3);
+    }
+    t.filter = (1 + rnd(2)) << 24 | (1 + rnd(flags & R_MIPS ? 6 : 2)) << 16;
+    if (flags & R_NEAREST)
+        t.filter = 1u << 24 | 1u << 16;
+    if (flags & R_MIPS) {
+        t.filter |= (rnd(0x400) - 0x200u) & 0x1FFF;
+        t.control0 = rnd(3) << 26 | (3 + rnd(5)) << 14;
+    }
+    if (rnd(4) == 0)
+        t.filter |= rnd(16) << 28;                  /* signed channels */
+    t.border_color = rnd(2);
+    t.border = rnd(2) ? rnd32() : rnd(2) ? 0xFF000000u : 0;
+    v = rnd32();
+    for (i = 0; i < TEX_STEP; i += 4) {             /* texels near one another, bar one bit in a while */
+        v += 0x00010203u;
+        if (rnd(8) == 0)
+            v ^= 1u << rnd(32);
+        put32(va + i, v);
+    }
+    return t;
+}
+
+static void rnd_textures(uint32_t flags)
+{
+    uint32_t i;
+
+    pattern(TEX_VA - 0x1000, 0x1000);               /* the palette */
+    for (i = 0; i < TEXS; i++)
+        s_texs[i] = rnd_texture(TEX_VA + i * TEX_STEP, flags);
+}
+
+static uint32_t rc_in(void)                         /* a combiner input: a register and a mapping */
+{
+    static const uint8_t reg[] = { 0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13 };
+    return (uint32_t)PICK(reg) | rnd(2) << 4 | rnd(8) << 5;
+}
+static uint32_t rc_ins(void) { return rc_in() << 24 | rc_in() << 16 | rc_in() << 8 | rc_in(); }
+static uint32_t rc_out(int rgb)
+{
+    static const uint8_t reg[] = { 0, 4, 5, 8, 9, 10, 11, 12, 13 };
+    static const uint8_t map[] = { 0, 8, 0x10, 0x18, 0x20, 0x30 };
+    uint32_t a = PICK(reg), b = PICK(reg), c = PICK(reg);
+    if (b == a) b = 0;                              /* two writes to one register: the last wins, not tested */
+    if (c == a || c == b) c = 0;
+    return a << 4 | b | c << 8 | (uint32_t)(PICK(map) | rnd(2) << 2) << 12
+         | (rgb ? (rnd(2) | rnd(2) << 1 | rnd(2) << 6 | rnd(2) << 7) << 12 : 0);
+}
+
+static void rnd_combiners(Nv2aCombiner *rc, int any)
+{
+    uint32_t i, n = any ? 1 + rnd(8) : 1;
+
+    memset(rc, 0, sizeof *rc);
+    rc->control = n | (rnd(2) | rnd(2) << 4 | rnd(2) << 8) << 8;
+    if (!any) {                                     /* diffuse times the textures that are on */
+        rc->color_icw[0] = 0x08040000u | 0x00000000u;
+        rc->alpha_icw[0] = 0x18140000u;
+        rc->color_ocw[0] = rc->alpha_ocw[0] = 0x000000C0u;
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        rc->color_icw[i] = rc_ins();
+        rc->alpha_icw[i] = rc_ins();
+        rc->color_ocw[i] = rc_out(1);
+        rc->alpha_ocw[i] = rc_out(0);
+    }
+    /* r0 has something at the end */
+    rc->color_ocw[n - 1] = (rc->color_ocw[n - 1] & ~0xFFFu) | 0xC00;
+    rc->alpha_ocw[n - 1] = (rc->alpha_ocw[n - 1] & ~0xFFFu) | 0xC00;
+    for (i = 0; i < 8; i++) {
+        rc->factor0[i] = rnd32();
+        rc->factor1[i] = rnd32();
+    }
+    if (rnd(2)) {
+        rc->final0 = rc_ins();
+        rc->final1 = rc_ins();
+    }
+    rc->final_c0 = rnd32();
+    rc->final_c1 = rnd32();
+}
+
+static const uint32_t funcs[] = { 0x200, 0x201, 0x202, 0x203, 0x204, 0x205, 0x206, 0x207 };
+
+static void rnd_state(Nv2aRenderState *r, uint32_t flags)
+{
+    static const uint32_t factors[] = { 0, 1, 0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x306, 0x307, 0x308,
+                                        0x8001, 0x8002, 0x8003, 0x8004 };
+    static const uint32_t eqs[] = { 0x8006, 0x8006, 0x8007, 0x8008, 0x800A, 0x800B };
+    static const uint32_t ops[] = { 0x1E00, 0, 0x1E01, 0x1E02, 0x1E03, 0x150A, 0x8507, 0x8508 };
+    static const uint32_t faces[] = { 0x404, 0x405, 0x408 };
+    uint32_t zeta = r->zeta_va;
+
+    memset(r, 0, sizeof *r);
+    r->zeta_va = zeta;
+    r->color_mask = 0x01010101u;
+    if ((flags & R_MASK) && rnd(3) == 0)
+        r->color_mask = rnd(2) | rnd(2) << 8 | rnd(2) << 16 | rnd(2) << 24;
+    if (flags & R_BLEND && rnd(4)) {
+        r->blend_enable = 1;
+        r->blend_src = PICK(factors);
+        r->blend_dst = PICK(factors);
+        r->blend_eq = PICK(eqs);
+        r->blend_color = rnd32();
+    }
+    if (flags & R_ALPHA && rnd(2)) {
+        r->alpha_test_enable = 1;
+        r->alpha_func = PICK(funcs);
+        r->alpha_ref = rnd(256);
+    }
+    if (flags & R_DEPTH) {
+        r->depth_test_enable = rnd(4) != 0;
+        r->depth_write = rnd(3) != 0;
+        r->depth_func = rnd(2) ? 0x203 : PICK(funcs);
+    }
+    if (flags & R_STENCIL && rnd(3)) {
+        r->stencil_enable = 1;
+        r->stencil_func = rnd(2) ? 0x207 : PICK(funcs);
+        r->stencil_ref = rnd(256);
+        r->stencil_func_mask = rnd(2) ? 0xFF : rnd(256);
+        r->stencil_write_mask = rnd(2) ? 0xFF : rnd(256);
+        r->stencil_fail = PICK(ops);
+        r->stencil_zfail = PICK(ops);
+        r->stencil_zpass = PICK(ops);
+    }
+    if (flags & R_CULL && rnd(3)) {
+        r->cull_enable = 1;
+        r->cull_face = PICK(faces);
+        r->front_face = 0x900 + rnd(2);
+    }
+    if (flags & R_OFFSET && rnd(2)) {
+        r->poly_offset_fill = 1;
+        r->poly_offset_factor = rndf(-4, 4);
+        r->poly_offset_units = rndf(-2000, 2000);
+    }
+}
+
+static void rnd_pixel(Nv2aPixelState *p, uint32_t flags)
+{
+    static const uint32_t modes[] = { 0, 1, 2, 3, 4, 5, 6, 7, 9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12 };
+    int i, k;
+
+    memset(p, 0, sizeof *p);
+    p->shade = flags & R_RC ? NV2A_SHADE_COMBINERS : flags & (R_TEX | R_ALPHA) ? NV2A_SHADE_MODULATE + rnd(2)
+                                                                               : NV2A_SHADE_MODULATE;
+    if (flags & (R_DEPTH | R_STENCIL) && p->shade == NV2A_SHADE_REPLACE)
+        p->shade = NV2A_SHADE_MODULATE;
+    rnd_combiners(&p->rc, flags & R_RC);
+    if (flags & R_TEX)
+        p->rc.control |= 0x100;     /* mux on r0's high bit: its low one is a coin toss for a filtered texel */
+    p->fog_color = rnd32();
+    for (i = 0; i < 4 && (flags & R_TEX); i++) {
+        Nv2aTexStage *t = &p->stage[i];
+        t->tex = s_texs[rnd(TEXS)];
+        t->valid = 1;
+        t->mode = t->tex.cube ? 3 : t->tex.depth ? 2 : 1 + rnd(2);
+        if (rnd(6) == 0)
+            t->mode = 0;
+        if ((flags & R_MODES) && rnd(3))
+            t->mode = PICK(modes);
+        for (k = 0; k < 4; k++)
+            t->bump_mat[k] = rndf(-0.2f, 0.2f);
+        t->bump_scale = rndf(0, 1);
+        t->bump_offset = rndf(0, 1);
+        p->rc.stage_program |= t->mode << i * 5;
+    }
+    p->clip_plane_mode = rnd32();
+    p->shadow_func = rnd(8);
+    p->other_stage_input = rnd(2) << 16 | rnd(3) << 20;
+    p->dot_mapping = rnd(8) | rnd(8) << 4 | rnd(8) << 8;
+    for (i = 0; i < 3; i++)
+        p->eye[i] = rndf(-1, 1);
+}
+
+static Nv2aVertexFull rnd_vertex(const Nv2aSurface *s, const Nv2aPixelState *p, float zmax, int flat_w)
+{
+    Nv2aVertexFull v;
+    int i, k;
+
+    memset(&v, 0, sizeof v);
+    v.pos[0] = rndf(-20, (float)s->width + 20);
+    v.pos[1] = rndf(-20, (float)s->height + 20);
+    v.pos[2] = rndf(-0.1f, 1.1f) * zmax;
+    v.pos[3] = flat_w ? 1.0f : rndf(0.5f, 8.0f);
+    for (i = 0; i < 4; i++) {
+        v.d0[i] = rndf(0, 1);
+        v.d1[i] = rndf(0, 1);
+    }
+    v.fog = rndf(0, 1);
+    for (i = 0; i < 4; i++) {
+        const Nv2aTexture *t = &p->stage[i].tex;
+        int texels = p->shade == NV2A_SHADE_REPLACE
+                  || !(d3d8_format_is_swizzled(t->color) || d3d8_format_dxt_block_bytes(t->color));
+        for (k = 0; k < 3; k++)
+            v.tex[i][k] = rndf(-1, 2) * (texels ? k ? (float)t->height : (float)t->width : 1.0f);
+        v.tex[i][3] = rnd(4) ? 1.0f : rndf(0.5f, 2.0f);
+    }
+    return v;
+}
+
+static void send(const Nv2aSurface *s, const Nv2aPixelState *p, const Nv2aVertexFull *v, uint32_t n, uint32_t prim,
+                 float size, uint32_t sprite)
+{
+    Nv2aBatch b;
+
+    memset(&b, 0, sizeof b);
+    b.count = n;
+    b.state = &s_rs;
+    b.full = v;
+    b.pixel = p;
+    b.prim = prim;
+    b.point_size = size;
+    b.point_sprite = sprite;
+    s_be->draw(s, &b);
+}
+
+static void say(const Nv2aPixelState *p, uint32_t prim)
+{
+    int i;
+
+    if (!s_each || !s_side)
+        return;
+    fprintf(stderr, "  picture %u: prim %u shade %u program %05X control %X final %08X %08X; blend %X %X %X %X,"
+                    " alpha %X, depth %X %X, stencil %X, cull %X %X\n", s_npic[1], prim, p->shade,
+            p->rc.stage_program, p->rc.control, p->rc.final0, p->rc.final1, s_rs.blend_enable, s_rs.blend_src,
+            s_rs.blend_dst, s_rs.blend_eq, s_rs.alpha_test_enable ? s_rs.alpha_func : 0,
+            s_rs.depth_test_enable ? s_rs.depth_func : 0, s_rs.depth_write,
+            s_rs.stencil_enable ? s_rs.stencil_func : 0, s_rs.cull_enable ? s_rs.cull_face : 0, s_rs.front_face);
+    for (i = 0; i < 4; i++)
+        if (p->stage[i].valid) {
+            const Nv2aTexture *t = &p->stage[i].tex;
+            fprintf(stderr, "    stage %d mode %X: format %02X %ux%ux%u%s, %u levels, filter %08X, lod %08X,"
+                            " wrap %u %u %u border %u %08X\n", i, p->stage[i].mode, t->color, t->width, t->height,
+                    t->depth, t->cube ? " cube" : "", t->levels, t->filter, t->control0, t->addr_u, t->addr_v,
+                    t->addr_p, t->border_color, t->border);
+        }
+}
+
+static void ground(Nv2aSurface s)
+{
+    clear(s, 0xF3, 0xFF305070u, (s.format >> 4 & 0xF) == 1 ? 0xC000 : 0xC0000010u);
+}
+
+/* n batches of `flags` on surface s, a picture every `every`. */
+static void batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, uint32_t every)
+{
+    Nv2aSurface whole = s;
+    float zmax = (s.format >> 4 & 0xF) == 1 ? 65535.0f : 16777215.0f;
+    uint32_t i, k;
+
+    for (i = 0; i < n * (uint32_t)s_times; i++) {
+        Nv2aVertexFull v[24];
+        Nv2aPixelState p;
+        uint32_t prim = NV2A_PRIM_TRIANGLES, count = 3 * (1 + rnd(4)), sprite = 0;
+        float size = 1;
+        rnd_state(&s_rs, flags);
+        rnd_pixel(&p, flags);
+        if (flags & R_POINTS && rnd(4)) {
+            prim = NV2A_PRIM_POINTS;
+            size = 1.0f + (float)rnd(12);
+            sprite = rnd(2);
+        } else if (flags & R_LINES && rnd(4)) {
+            prim = NV2A_PRIM_LINES;
+            count = 2 * (1 + rnd(6));
+        }
+        for (k = 0; k < count; k++)
+            v[k] = rnd_vertex(&s, &p, zmax, p.shade == NV2A_SHADE_REPLACE || prim != NV2A_PRIM_TRIANGLES);
+        s = whole;
+        if (flags & R_CLIP && rnd(2))
+            s = clip(whole, rnd(whole.width / 2), rnd(whole.height / 2), 1 + rnd(whole.width / 2),
+                     1 + rnd(whole.height / 2));
+        say(&p, prim);
+        send(&s, &p, v, count, prim, size, sprite);
+        s_batches++;
+        if (s_each || i % every == every - 1)
+            keep(name, &whole);
+        if (s_each || i % every == every - 1)
+            ground(whole);              /* a wrong pixel is counted once */
+    }
+}
+
+static void scene_triangles(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), h = surf(0x180000, 160, 120, 320, 2, 0x0123);
+
+    ground(s);
+    batches("triangles", s, R_CLIP | R_CULL, 40, 5);
+    ground(h);
+    batches("triangles, 16-bit", h, R_CLIP | R_CULL, 40, 5);
+}
+
+static void scene_blend(void)
+{
+    static const uint32_t formats[3] = { 0x0128, 0x0123, 0x0121 };
+    uint32_t i;
+
+    for (i = 0; i < 3; i++) {
+        Nv2aSurface s = surf(0x100000 + i * 0x40000, 160, 120, i ? 320 : 640, i ? 2 : 4, formats[i]);
+        ground(s);
+        batches("blending", s, R_BLEND | R_MASK | R_ALPHA, 36, 6);
+    }
+}
+
+static void scene_zeta(void)
+{
+    static const uint32_t formats[2] = { 0x0128, 0x0118 };
+    uint32_t i;
+
+    for (i = 0; i < 2; i++) {
+        Nv2aSurface s = surf(0x100000 + i * 0x40000, 160, 120, 640, 4, formats[i]);
+        s_rs.zeta_va = 0x300000 + i * 0x80000;
+        ground(s);
+        batches("depth", s, R_DEPTH | R_CLIP, 40, 5);
+        ground(s);
+        batches("depth and stencil", s, R_DEPTH | R_STENCIL | R_ALPHA | R_CULL, 36, 6);
+        ground(s);
+        batches("polygon offset", s, R_DEPTH | R_OFFSET, 40, 5);
+    }
+    s_rs.zeta_va = 0;
+}
+
+static void scene_textures(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i;
+
+    for (i = 0; i < 3; i++) {
+        rnd_textures(i ? 0 : R_NEAREST);
+        ground(s);
+        batches("one texture", s, R_TEX | R_ALPHA, 30, 6);
+    }
+    for (i = 0; i < 3; i++) {
+        rnd_textures(0);
+        ground(s);
+        batches("textures and combiners", s, R_TEX | R_RC, 24, 6);
+    }
+}
+
+static void scene_mips(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i;
+
+    for (i = 0; i < 3; i++) {
+        rnd_textures(R_MIPS);
+        ground(s);
+        batches("mip levels", s, R_TEX | R_RC, 24, 6);
+    }
+}
+
+static void scene_combiners(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+
+    ground(s);
+    batches("combiners", s, R_RC, 60, 6);
+    ground(s);
+    batches("combiners, alpha test, blending", s, R_RC | R_ALPHA | R_BLEND, 30, 6);
+}
+
+static void scene_modes(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i;
+
+    s_rs.zeta_va = 0x300000;
+    for (i = 0; i < 3; i++) {
+        rnd_textures(0);
+        ground(s);
+        batches("stage modes", s, R_TEX | R_RC | R_MODES | R_DEPTH, 40, 5);
+    }
+    s_rs.zeta_va = 0;
+}
+
+static void scene_points(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+
+    rnd_textures(R_NEAREST);
+    ground(s);
+    batches("points", s, R_POINTS | R_CLIP, 30, 5);
+    batches("point sprites", s, R_POINTS | R_TEX | R_RC, 25, 5);
+    ground(s);
+    batches("lines", s, R_LINES, 30, 5);
+}
+
+static void rect(Nv2aVertexFull v[6], float x0, float y0, float x1, float y1, float z, float u, float t)
+{
+    static const uint8_t at[6] = { 0, 1, 2, 2, 1, 3 };
+    int i;
+
+    memset(v, 0, 6 * sizeof *v);
+    for (i = 0; i < 6; i++) {
+        int r = at[i] & 1, b = at[i] >> 1, k;
+        v[i].pos[0] = r ? x1 : x0;
+        v[i].pos[1] = b ? y1 : y0;
+        v[i].pos[2] = z;
+        v[i].pos[3] = 1;
+        for (k = 0; k < 4; k++)
+            v[i].d0[k] = 1;
+        for (k = 0; k < 4; k++) {
+            v[i].tex[k][0] = r ? u : 0;
+            v[i].tex[k][1] = b ? t : 0;
+            v[i].tex[k][3] = 1;
+        }
+    }
+}
+
+/* Stage 0 is this texture, drawn as it is. */
+static Nv2aPixelState plain(const Nv2aSurface *of, uint32_t color, uint32_t linear)
+{
+    Nv2aPixelState p;
+
+    memset(&p, 0, sizeof p);
+    rnd_combiners(&p.rc, 0);
+    p.rc.stage_program = p.stage[0].mode = 1;
+    p.stage[0].valid = 1;
+    p.stage[0].tex.offset = of->color_va;
+    p.stage[0].tex.width = of->width;
+    p.stage[0].tex.height = of->height;
+    p.stage[0].tex.pitch = of->pitch;
+    p.stage[0].tex.color = color;
+    p.stage[0].tex.levels = 1;
+    p.stage[0].tex.addr_u = p.stage[0].tex.addr_v = 3;
+    p.stage[0].tex.filter = (1 + linear) << 24 | (1 + linear) << 16;
+    return p;
+}
+
+static void scene_targets(void)
+{
+    /* A target drawn, then read as a texture of each format that can, and of some that cannot. */
+    static const struct { uint32_t bpp, format, color; } use[] = {
+        { 4, 0x0128, 0x12 }, { 4, 0x0128, 0x1E }, { 4, 0x0124, 0x12 }, { 4, 0x0128, 0x11 }, { 2, 0x0123, 0x11 },
+        { 2, 0x0121, 0x1C }, { 2, 0x0121, 0x10 }, { 2, 0x0122, 0x10 }, { 2, 0x0123, 0x10 },
+        { 4, 0x0208 | 6u << 16 | 6u << 24, 0x06 }, { 4, 0x0208 | 6u << 16 | 6u << 24, 0x07 },
+        { 2, 0x0203 | 6u << 16 | 6u << 24, 0x05 }, { 4, 0x0208 | 6u << 16 | 6u << 24, 0x3A } };
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    Nv2aVertexFull v[6];
+    Nv2aPixelState p;
+    uint32_t i, k;
+
+    for (i = 0; i < sizeof use / sizeof use[0]; i++)
+        for (k = 0; k < 2; k++) {
+            int swz = use[i].color < 0x10 || use[i].color == 0x3A;
+            Nv2aSurface t = surf(0x200000 + i * 0x20000, 64, 64, 64 * use[i].bpp, use[i].bpp, use[i].format);
+            clear(t, 0xF0, 0x40206080u, 0);
+            batches("into a texture", t, R_BLEND, 5, 1000000);
+            memset(&s_rs, 0, sizeof s_rs);
+            s_rs.color_mask = 0x01010101u;
+            clear(s, 0xF0, 0xFF000000u, 0);
+            p = plain(&t, use[i].color, k);
+            /* off the grid: no pixel falls right between two texels */
+            rect(v, 10.3f, 9.7f, 10.3f + 71 * (1 + (float)k), 101.1f, 0, swz ? 1 : 64, swz ? 1 : 64);
+            send(&s, &p, v, 6, 0, 1, 0);
+            keep("a target sampled", &s);
+        }
+    /* A batch that samples the target it draws into, three times over. */
+    ground(s);
+    batches("feedback", s, 0, 5, 1000000);
+    memset(&s_rs, 0, sizeof s_rs);
+    s_rs.color_mask = 0x01010101u;
+    p = plain(&s, 0x12, 0);
+    for (i = 0; i < 3; i++) {
+        rect(v, 20.3f, 15.2f, 149.9f, 110.6f, 0, 160, 120);
+        send(&s, &p, v, 6, 0, 1, 0);
+    }
+    keep("a target that samples itself", &s);
+}
+
+static void scene_shadow(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), z = surf(0, 128, 128, 512, 4, 0x0128);
+    Nv2aVertexFull v[6];
+    Nv2aPixelState p;
+    uint32_t f, z16, i;
+
+    for (z16 = 0; z16 < 2; z16++)
+        for (f = 0; f < 8; f++) {
+            float zmax = z16 ? 65535.0f : 16777215.0f;
+            memset(&s_rs, 0, sizeof s_rs);
+            z.color_valid = 0;
+            z.format = z16 ? 0x0118 : 0x0128;
+            s_rs.zeta_va = 0x400000;
+            clear(z, 3, 0, z16 ? 0xFFFF : 0xFFFFFF00u);
+            s_rs.depth_test_enable = s_rs.depth_write = 1;
+            s_rs.depth_func = 0x201;
+            memset(&p, 0, sizeof p);
+            p.shade = NV2A_SHADE_MODULATE;
+            for (i = 0; i < 4; i++) {
+                rect(v, 10 + 25 * (float)i, 20, 30 + 25 * (float)i, 100, zmax * (0.2f + 0.2f * (float)i), 0, 0);
+                send(&z, &p, v, 6, 0, 1, 0);
+            }
+            memset(&s_rs, 0, sizeof s_rs);
+            s_rs.color_mask = 0x01010101u;
+            clear(s, 0xF0, 0xFF404040u, 0);
+            p = plain(&z, z16 ? 0x30 : 0x2E, 0);
+            p.stage[0].tex.offset = 0x400000;
+            p.stage[0].tex.pitch = 512;
+            p.stage[0].mode = p.rc.stage_program = 2;
+            p.shadow_func = f;
+            rect(v, 0, 0, 160, 120, 0, 128, 128);
+            for (i = 0; i < 6; i++)
+                v[i].tex[0][2] = zmax * 0.5f;
+            send(&s, &p, v, 6, 0, 1, 0);
+            keep("a shadow map", &s);
+        }
+}
+
+static void scene_changing(void)
+{
+    /* Textures the title rewrites between batches, some used just before, many frames long. */
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i, k;
+
+    /* A glyph cache: the same texture rewritten and drawn again within a frame, each batch with the bytes of its time. */
+    ground(s);
+    for (i = 0; i < 12; i++) {
+        Nv2aSurface a = surf(0x600000, 16, 16, 64, 4, 0), b = surf(0x601000, 16, 16, 64, 4, 0);
+        Nv2aVertexFull v[6];
+        Nv2aPixelState p = plain(&a, 0x12, 0), q = plain(&b, 0x12, 0);
+        memset(&s_rs, 0, sizeof s_rs);
+        s_rs.color_mask = 0x01010101u;
+        for (k = 0; k < 256; k++)
+            put32(a.color_va + k * 4, 0xFF000000u | (i + 1) * 0x140A05u | k);
+        rect(v, 2.3f + 12 * (float)i, 9.7f, 12.3f + 12 * (float)i, 60.1f, 0, 16, 16);
+        send(&s, &p, v, 6, 0, 1, 0);
+        rect(v, 2.3f + 12 * (float)i, 69.7f, 12.3f + 12 * (float)i, 90.1f, 0, 16, 16);
+        send(&s, &q, v, 6, 0, 1, 0);
+    }
+    keep("a texture rewritten within a frame", &s);
+    CHECK(s_pic[s_side][s_npic[s_side] - 1].px[20 * 160 + 5] >> 16 == 0xFF14
+          && s_pic[s_side][s_npic[s_side] - 1].px[20 * 160 + 137] >> 16 == 0xFFF0);
+
+    rnd_textures(0);
+    ground(s);
+    for (i = 0; i < 30 * (uint32_t)s_times; i++) {
+        batches("rewritten textures", s, R_TEX | R_RC, 2, 1000000);
+        s_texs[rnd(TEXS)] = rnd_texture(TEX_VA + rnd(TEXS) * TEX_STEP, 0);
+        pattern(TEX_VA + rnd(TEXS) * TEX_STEP, 256);
+        if (i % 5 == 4)
+            keep("rewritten textures", &s);
+        else if (i % 5 == 2)
+            show("rewritten textures", &s);
+    }
+}
+
 static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "a picture made of clears", scene_picture }, { "surface formats", scene_formats },
     { "swizzled surfaces", scene_swizzled }, { "guest CPU writes", scene_cpu_writes },
     { "one address, several layouts", scene_layouts }, { "forty surfaces", scene_many },
     { "anti-aliased frames", scene_antialiased }, { "depth surfaces", scene_depth },
-    { "save states", scene_state } };
+    { "save states", scene_state }, { "triangles", scene_triangles }, { "blending", scene_blend },
+    { "depth and stencil", scene_zeta }, { "textures", scene_textures }, { "mip levels", scene_mips },
+    { "combiners", scene_combiners }, { "stage modes", scene_modes }, { "points and lines", scene_points },
+    { "targets as textures", scene_targets }, { "shadow maps", scene_shadow },
+    { "textures rewritten", scene_changing } };
 #define SCENES (sizeof scenes / sizeof scenes[0])
 
 static void run_scene(uint32_t i)
@@ -403,8 +1038,26 @@ static void run_scene(uint32_t i)
     memset(&s_rs, 0, sizeof s_rs);
     s_rs.color_mask = 0x01010101u;
     s_be->state(NV2A_BACKEND_STATE_DROP);
+    s_seed = 1234 + i;
     scenes[i].run();
 }
+
+/* Is scene i in a list like "9-12,17" (NULL: all)? */
+static int listed(const char *list, uint32_t i)
+{
+    while (list && *list) {
+        char *end;
+        unsigned long a = strtoul(list, &end, 10), b = *end == '-' ? strtoul(end + 1, &end, 10) : a;
+        if (i >= a && i <= b)
+            return 1;
+        list = *end ? end + 1 : end;
+    }
+    return !list;
+}
+
+/* Pixels of a picture of random batches that may be off by more than 2. */
+#define FAR_PIXELS 24
+#define FIRST_RANDOM 9                  /* scenes before it: every byte the same */
 
 static int skip(const char *why)
 {
@@ -416,12 +1069,14 @@ static int skip(const char *why)
 
 int main(void)
 {
-    const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES");
+    const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES"), *only = getenv("TEST_SCENE");
     uint32_t first[SCENES + 1], i, k;
     Nv2aSurface s = surf(0x100000, 64, 32, 256, 4, 0x0128);
 
     s_mem = (uint8_t *)calloc(1, MEM_BYTES);
     s_rs.color_mask = 0x01010101u;
+    s_each = getenv("TEST_EACH") != NULL;
+    s_times = getenv("TEST_TIMES") ? atoi(getenv("TEST_TIMES")) : 1;
     if (getenv("TEST_WINDOW"))
         nv2a_gpu_set_display_size(1280, 960);
 
@@ -458,17 +1113,19 @@ int main(void)
             return skip("no GL context");
         for (i = 0; i < SCENES; i++) {
             first[i] = s_npic[s_side];
-            run_scene(i);
+            if (listed(only, i))
+                run_scene(i);
         }
         first[SCENES] = s_npic[s_side];
     }
     CHECK(s_npic[0] == s_npic[1]);
     for (i = 0; i < SCENES; i++) {
-        uint32_t bad = 0, worst = 0, total = 0;
+        uint32_t bad = 0, worst = 0, total = 0, off = 0;
         for (k = first[i]; k < first[i + 1]; k++) {
             const Picture *a = &s_pic[0][k], *b = &s_pic[1][k];
             size_t n = (size_t)a->w * a->h, p;
-            uint32_t wrong = 0;
+            uint32_t wrong = 0, far = 0;
+            size_t at = 0;
             if (a->w != b->w || a->h != b->h) {
                 fprintf(stderr, "FAIL %s, picture %u \"%s\": %ux%u with OpenGL, \"%s\" %ux%u with Vulkan\n",
                         scenes[i].name, k - first[i], a->name, a->w, a->h, b->name, b->w, b->h);
@@ -477,17 +1134,24 @@ int main(void)
             }
             for (p = 0; p < n; p++)
                 if (a->px[p] != b->px[p]) {
-                    int c;
-                    if (!wrong++)
-                        fprintf(stderr, "  %s, picture %u \"%s\": first at %zu,%zu: 0x%08X with OpenGL,"
-                                        " 0x%08X with Vulkan\n", scenes[i].name, k - first[i], a->name,
-                                p % a->w, p / a->w, a->px[p], b->px[p]);
+                    int c, most = 0;
                     for (c = 0; c < 32; c += 8) {
                         int d = abs((int)(a->px[p] >> c & 0xFF) - (int)(b->px[p] >> c & 0xFF));
-                        if ((uint32_t)d > worst)
-                            worst = (uint32_t)d;
+                        most = d > most ? d : most;
                     }
+                    if ((uint32_t)most > worst)
+                        worst = (uint32_t)most;
+                    if (most > 2 && !far++)
+                        at = p;
+                    if (!wrong++)
+                        at = p;
                 }
+            if (wrong)
+                fprintf(stderr, "  %s, picture %u \"%s\": %u of %zu differ, %u by more than 2; at %zu,%zu 0x%08X with"
+                                " OpenGL, 0x%08X with Vulkan\n", scenes[i].name, k - first[i], a->name, wrong, n, far,
+                        at % a->w, at / a->w, a->px[at], b->px[at]);
+            if (i < FIRST_RANDOM ? wrong != 0 : far > FAR_PIXELS || wrong > n / 25)
+                off++;
             bad += wrong;
             total += (uint32_t)n;
             if (dir) {
@@ -498,11 +1162,13 @@ int main(void)
                 bmp(b, path);
             }
         }
+        if (first[i + 1] == first[i])
+            continue;
         printf("%-30s %2u pictures, %8u pixels: %u differ (by %u at most)\n", scenes[i].name,
                first[i + 1] - first[i], total, bad, worst);
-        CHECK(bad == 0);
+        CHECK(off == 0);
     }
-    printf("validation: %d errors%s\n", nv_vk_errors(), nv_vk_errors() < 0 ? " (layer not installed)" : "");
+    printf("%d batches; validation: %d errors%s\n", s_batches / 2, nv_vk_errors(), nv_vk_errors() < 0 ? " (layer not installed)" : "");
     CHECK(nv_vk_errors() <= 0);
     if (getenv("XBR_NEED_VULKAN"))
         CHECK(nv_vk_errors() == 0);

@@ -29,9 +29,6 @@ add_library(xbox_gpu STATIC
     nv2a_gl_shader.c
     nv2a_gl_vsh.c
     nv2a_gpu.c
-    nv2a_vk.c
-    nv2a_vk_dev.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../consoles/n64/runtime/n64_vk_driver.c
 )
 get_filename_component(XBOXRECOMP_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 target_include_directories(xbox_gpu PUBLIC
@@ -40,10 +37,22 @@ target_include_directories(xbox_gpu PUBLIC
     ${XBOXRECOMP_SRC_DIR}/kernel
 )
 target_link_libraries(xbox_gpu PUBLIC xbox_kernel)
-# Vulkan (nv2a_vk.c, RECOMP_GPU=vulkan): the vendored headers only; libvulkan is opened at run time, and a player's own
-# driver the way the N64's Vulkan RDP does (n64_vk_driver.c).
-target_include_directories(xbox_gpu PRIVATE ${XBOXRECOMP_SRC_DIR}/../third_party/parallel-rdp/vulkan-headers/include)
-target_link_libraries(xbox_gpu PUBLIC ${CMAKE_DL_LIBS})
+# Vulkan (nv2a_vk.c, RECOMP_GPU=vulkan). Its shaders go through glslang, which is C++: a project with only C
+# enabled is built without, and RECOMP_GPU=vulkan then says so and picks OpenGL.
+get_property(_xbr_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+if("CXX" IN_LIST _xbr_languages)
+    set(_xbr_vk_default ON)
+else()
+    set(_xbr_vk_default OFF)
+endif()
+option(XBR_NV2A_VULKAN "Build the Xbox's Vulkan renderer (needs C++)" ${_xbr_vk_default})
+if(XBR_NV2A_VULKAN)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/nv2a_vk.cmake)
+    target_sources(xbox_gpu PRIVATE ${NV2A_VK_SOURCES})
+    target_include_directories(xbox_gpu PRIVATE ${NV2A_VK_INCLUDES})
+    target_compile_definitions(xbox_gpu PRIVATE XBR_NV2A_VULKAN=1)
+    target_link_libraries(xbox_gpu PUBLIC ${CMAKE_DL_LIBS} glslang_spv)
+endif()
 # The shader badge's counter (XBA-314): the warm-up and the programs compiled report into it.
 include(${XBOXRECOMP_SRC_DIR}/platform/host_shader_progress.cmake)
 include(${XBOXRECOMP_SRC_DIR}/platform/host_measure.cmake)

@@ -64,6 +64,7 @@
 #include "nv2a_gl_scale.h"
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
+#include "nv2a_hash.h"         /* nv2a_hash4 */
 #include "nv2a_rt.h"           /* guest surface <-> RGBA pixels, shared with nv2a_vk.c */
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
 #include "host_measure.h"          /* what the Benchmark compares and counts */
@@ -247,28 +248,6 @@ static uint64_t hash_bytes(const uint8_t *p, size_t n)
     s_st.hash_other_b += n;
     host_tally(HOST_COUNT_HASHED_BYTES, n);
     return h;
-}
-
-/* The same idea in four independent lanes: one multiply chain is latency
- * bound, and textures (every sampled one hashed once a frame) and vertex
- * ranges (~3 MB a frame in Oakvale) are the bulk of what is hashed. No
- * statistics: the callers count. */
-static uint64_t hash4_bytes(const uint8_t *p, size_t n)
-{
-    uint64_t h0 = 0x9E3779B97F4A7C15ull ^ n, h1 = 0xC2B2AE3D27D4EB4Full,
-             h2 = 0x165667B19E3779F9ull, h3 = 0x27D4EB2F165667C5ull, w[4];
-    size_t i;
-
-    for (i = 0; i + 32 <= n; i += 32) {
-        memcpy(w, p + i, 32);
-        h0 = (h0 ^ w[0]) * 0xFF51AFD7ED558CCDull; h0 ^= h0 >> 29;
-        h1 = (h1 ^ w[1]) * 0xFF51AFD7ED558CCDull; h1 ^= h1 >> 29;
-        h2 = (h2 ^ w[2]) * 0xFF51AFD7ED558CCDull; h2 ^= h2 >> 29;
-        h3 = (h3 ^ w[3]) * 0xFF51AFD7ED558CCDull; h3 ^= h3 >> 29;
-    }
-    for (; i < n; i++)
-        h0 = (h0 ^ p[i]) * 0x100000001B3ull;
-    return h0 ^ (h1 * 31u) ^ (h2 * 961u) ^ (h3 * 29791u);
 }
 
 static int has_ext(const char *name)
@@ -2201,12 +2180,12 @@ static void tex_make_room(void)
 
 static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
 {
-    uint64_t h = hash4_bytes(guest(t->offset), bytes);
+    uint64_t h = nv2a_hash4(guest(t->offset), bytes);
     s_st.hashes_kb += bytes >> 10;
     s_st.hash_tex_b += bytes;
     host_tally(HOST_COUNT_HASHED_BYTES, bytes);
     if (t->color == 0x0B && t->palette) {        /* the palette is content too */
-        h ^= hash4_bytes(guest(t->palette), 1024) * 31u;
+        h ^= nv2a_hash4(guest(t->palette), 1024) * 31u;
         s_st.hashes_kb += 1;
         s_st.hash_tex_b += 1024;
     }
@@ -5135,13 +5114,13 @@ static GlVao *s_vao_cache;          /* NV_GL_MAX_VAO, allocated at first use */
 static uint32_t s_nvao;
 static int s_vbo_on;                /* RECOMP_GPU_VBO, default on */
 
-/* Vertex ranges and index lists: hash4_bytes, counted. */
+/* Vertex ranges and index lists: nv2a_hash4, counted. */
 static uint64_t vb_hash(const uint8_t *p, size_t n)
 {
     s_st.vbo_hash_kb += (uint32_t)(n >> 10);
     s_st.hash_vtx_b += n;
     host_tally(HOST_COUNT_HASHED_BYTES, n);
-    return hash4_bytes(p, n);
+    return nv2a_hash4(p, n);
 }
 
 static void vao_drop_all(void)
@@ -5416,7 +5395,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
 
 static GlVao *vao_get(const GlVaoKey *k)
 {
-    uint64_t h = hash4_bytes((const uint8_t *)k, sizeof *k);
+    uint64_t h = nv2a_hash4((const uint8_t *)k, sizeof *k);
     uint32_t i, a, slot;
     GlVao *e = NULL;
     static const GLenum gl_type[4] = { GL_FLOAT, GL_UNSIGNED_BYTE, GL_SHORT, GL_INT };

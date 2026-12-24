@@ -1650,8 +1650,12 @@ The original list (the interpreter was 41 % of the in-world executor):
 ## Vulkan (experimental)
 
 `RECOMP_GPU=vulkan` draws with `src/gpu/nv2a_vk.c` instead of OpenGL. OpenGL
-stays the default. The app does not offer Vulkan yet: it draws clears, not
-triangles.
+stays the default. The app does not offer Vulkan yet: vertex programs still run
+on the CPU with it, and it counts no visible pixels.
+
+It is built where C++ is (`XBR_NV2A_VULKAN`, on for Android), because its
+shaders go through glslang, `third_party/glslang`. A build without it says so
+and draws with OpenGL.
 
 **Why.** On a phone the OpenGL driver does on the drawing thread what Vulkan
 lets the back end do once or elsewhere: state validation at every draw, shader
@@ -1677,11 +1681,36 @@ something needs its result: a copy, another target, the flip. A clear of a whole
 image outside its pass is kept back and becomes the next pass's load operation
 (`Rt.cleared`, `Depth.cleared`), so the tiles start from a colour instead of a
 load. A clear of part of it is `vkCmdClearAttachments`; one that leaves some
-channels alone needs a pipeline with a write mask, the only shaders so far.
+channels alone needs a pipeline with a write mask.
+
+**Shaders.** The generator is OpenGL's (`nv2a_gl_shader.c`), so a combiner rule
+is written once: `nv2a_vk_fragment_text` puts the same body behind Vulkan's
+inputs, four textures (set 0) and one block of constants (set 1), and
+`nv2a_vk_glsl.cpp` turns it into SPIR-V. The vertex shader is one of ours,
+compiled ahead (`vk_shaders/tri.vert`, `tools/gen_vk_shaders.sh`). A pipeline is
+made per shader and render state (`nv2a_vk_pipe.c`); what titles change all the
+time (viewport, scissor, blend colour, depth bias, stencil masks and reference)
+is dynamic. For now they compile where they are first drawn.
+
+**Textures.** `nv2a_vk_tex.c` keeps the rules of OpenGL's cache for when guest
+bytes are hashed again. An upload goes into a second command buffer the GPU runs
+before the one being recorded, so it never ends a pass; an image that one
+already samples is left to it and the texture gets a new image. Small images
+share 16 MB blocks of memory. A target sampled as a texture is read in place,
+through a copy when the batch draws into it too. Without
+`VK_EXT_custom_border_color` a border colour becomes the nearest of transparent
+black, black and white.
+
+**Where the picture differs from OpenGL's.** Culling, blending, depth, stencil,
+filters and shaders are the same. A corner can round to the next 1/256 of a
+pixel, because OpenGL maps depth and rows to -1..1 and back: the odd edge pixel
+moves. Lines are one pixel a step only with `VK_EXT_line_rasterization`. On a
+device whose only depth format is 32-bit float, polygon offset units are smaller
+than the title asked for.
 
 **Commands.** Four command buffers in turn, each with its own upload memory and
 the objects freed while it was open; both are reused or destroyed when its fence
-is signalled. Nothing waits for the GPU but a read-back somebody needs now and a
+is signalled. Vertices, constants and descriptor sets live there too. Nothing waits for the GPU but a read-back somebody needs now and a
 CPU four submits ahead.
 
 **Present.** The window gets the pixels of the previous flip's frame
@@ -1690,11 +1719,14 @@ zero-copy path of OpenGL has no Vulkan counterpart yet.
 
 **Checking it.** `RECOMP_GPU_VK_VALIDATE=1` turns on the Khronos validation layer
 where it is installed, synchronisation checks included, and logs what it says.
-`tests/nv2a_vk_backend` runs with it on Mesa's CPU driver, in CI too.
+`tests/nv2a_vk_backend` runs with it on Mesa's CPU driver, in CI too: scenes and
+random batches drawn by both back ends, OpenGL on its Android path. Clears must
+match byte for byte, and a picture of batches may have 24 pixels of 19200 off.
 
-**Still to come**, in this order: triangles and textures; combiners and vertex
-programs, with the pipelines cached on disk and compiled off the drawing thread;
-the remaining effects; then speed, measured against OpenGL on a phone.
+**Still to come**, in this order: vertex programs and the fixed-function unit on
+the GPU, with the pipelines cached on disk and compiled off the drawing thread;
+visibility counts and the remaining effects; then speed, measured against OpenGL
+on a phone.
 
 ## Android
 

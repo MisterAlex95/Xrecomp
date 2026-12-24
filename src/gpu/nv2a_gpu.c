@@ -1,11 +1,21 @@
 /* Which render back end draws (nv2a_gpu.h). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "nv2a_gpu.h"
 #include "nv2a_gl.h"
 #include "nv2a_vk.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#ifndef XBR_NV2A_VULKAN                 /* a build without C++ */
+int nv2a_vk_install(void (*on_lost)(void))
+{
+    (void)on_lost;
+    fprintf(stderr, "  [GPUVK] this build has no Vulkan renderer\n");
+    return 0;
+}
+void nv2a_vk_set_display_size(uint32_t w, uint32_t h) { (void)w; (void)h; }
+#endif
 
 static int s_vulkan;                    /* the Vulkan back end is the one registered */
 
