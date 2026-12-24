@@ -3405,8 +3405,8 @@ player is asked to leave the controls alone (the library check's pad script is n
 
 **Compare the optimisations** (the Benchmark page; only for a game whose runtime offers some, the Xbox today, and with a
 save state). It answers « does this optimisation help on this device? » in one APK, on one scene. The newest state is
-loaded before each pass with everything on (`none`) or one optimisation off, there and back: `none, geom, geom, none`
-with one optimisation, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
+loaded before each pass with everything on (`none`) or one optimisation off, there and back: `none, geom, words, words, geom,
+none` with two optimisations, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
 10 s that do not count (caches and shaders after the load), then the Benchmark's 60 s. The result shows both passes of
 each setting; **Send the result** posts every pass as its own `game` transaction (`compare`, `pass`, `opt_off`). Two
 passes of the same setting that differ as much as the two settings do mean no conclusion.
@@ -3414,14 +3414,15 @@ passes of the same setting that differ as much as the two settings do mean no co
 - It waits while the menu is open or the app is away; a refused load is tried again, 10 times, a second apart; it stops
   when the state is saved over, or from the menu (Benchmark › Stop the benchmark).
 - The optimisations: `src/platform/host_measure.h` (`HOST_OPT_*`). `geom`: the Xbox renderer's geometry caches
-  ([gpu-backend.md](../technical/gpu-backend.md), `RECOMP_GPU_GEOM_CACHE=0`). A new one adds its bit, its name, a
+  ([gpu-backend.md](../technical/gpu-backend.md), `RECOMP_GPU_GEOM_CACHE=0`). `words`: the pushbuffer's data words taken by runs
+  ([pushbuffer-executor.md](../technical/pushbuffer-executor.md#data-words-by-runs), `RECOMP_PB_RUNS=0`). A new one adds its bit, its name, a
   `host_opt_offer`, and reads `host_opt_on` where it acts; it must be safe to switch at any moment.
 
 Check on the device (Alex), Compare:
 1. An Xbox game, in a busy scene: menu › save a state, then menu › **Benchmark** › **Compare the optimisations**
-   (« 4 passes, about 5 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 4 … » and the same
+   (« 6 passes, about 7 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 6 … » and the same
    scene.
-2. At the end the menu shows « Everything on: … » and « Without geom: … », two figures each. **Send the result**.
+2. At the end the menu shows « Everything on: … » « Without geom: … » and « Without words: … », two figures each. **Send the result**.
 3. Start it again, open the menu, Benchmark › **Stop the benchmark**: the game goes on, no pass follows.
 
 Check on the device (Alex):

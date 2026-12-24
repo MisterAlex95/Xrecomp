@@ -8,6 +8,7 @@
  *   mixed    a tenth of them rewritten every frame
  *   dynamic  half of them rewritten every frame
  *   walk     10 new objects a frame, as a camera crossing a level
+ * RECOMP_PB_RUNS=0, RECOMP_GPU_GEOM_CACHE=0: without that optimisation.
  * REALGL=1 keeps the driver's state calls and drops the draws only. */
 #include "../../../src/gpu/nv2a_gl.c"
 #include <math.h>
@@ -26,7 +27,6 @@ void xbox_FramebufferWindowSet(uint32_t va, uint32_t pitch) { (void)va; (void)pi
 void xbox_FramebufferWindowSetAA(uint32_t sy) { (void)sy; }
 void xbox_FramebufferWindowSetFormat(uint32_t f) { (void)f; }
 uint32_t xbox_Nv2aFenceWordVa(void) { return 0; }
-int nv2a_pb_dma_walk(void) { return 1; }
 void xbox_FramebufferWindowStart(void) {}
 void xbox_FramebufferWindowFrameStats(uint32_t d) { (void)d; }
 void xbox_FramebufferWindowFrameTris(uint32_t t) { (void)t; }
@@ -34,7 +34,6 @@ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t p) { (void)va; (void)p;
 int xbox_FramebufferWindowPresentHost(const void *px, uint32_t w, uint32_t h, uint32_t p, uint32_t f)
 { (void)px; (void)w; (void)h; (void)p; (void)f; return 0; }
 void xbox_Nv2aFrameCounterFlip(void) {}
-int nv2a_pb_scan_in_call(void) { return 0; }
 uint32_t xbox_VblankCount(void) { return 0; }
 uint64_t xbox_HostNowNs(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 void xbox_HostSleepNs(uint64_t ns) { (void)ns; }
@@ -42,7 +41,13 @@ uint32_t xbox_Nv2aFrameCountersOwned(void) { return 0; }
 volatile uint32_t *xbox_Nv2aRegPtr(uint32_t o) { (void)o; return NULL; }
 extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
 extern void nv2a_gpu_ffp_enable(int on);
-static void m(uint32_t me, uint32_t p) { nv2a_pb_exec_method(0, me, p); }
+extern void nv2a_pb_scan_segment(uint32_t start_va, uint32_t end_va);
+void xbox_Nv2aAckBusyBits(void) {}
+/* A frame is written as a pushbuffer and walked, so the words' decoding is measured too; the set-up goes straight in. */
+#define PB 0x04000000u
+static uint32_t s_pb;                                           /* where the next word goes; 0: not writing one */
+static void w(uint32_t v) { memcpy(s_mem + s_pb, &v, 4); s_pb += 4; }
+static void m(uint32_t me, uint32_t p) { if (s_pb) { w(1u << 18 | me); w(p); } else nv2a_pb_exec_method(0, me, p); }
 static void mf(uint32_t me, float f) { uint32_t u; memcpy(&u, &f, 4); m(me, u); }
 /* ---- the null GL ---- */
 #define VOIDS(X) X(DrawElements) X(DrawArrays) X(BindBuffer) X(BindTexture) X(BindVertexArray) X(UseProgram) \
@@ -96,13 +101,14 @@ static void batch(uint32_t vb, uint32_t nv, uint32_t ni, uint32_t tex, uint32_t 
     for (k = 0; k < 8; k++) mf(0x0680 + 4 * k, (float)((seed + k) % 97));
     m(0x0340, seed & 0x7F);
     m(0x17FC, 5);
-    for (k = 0; k < ni; k += 2) { uint32_t x, y; a = a * 1103515245u + 12345u + (uint32_t)dyn_ix; x = (a >> 8) % nv; y = (a >> 18) % nv; m(0x1800, x | y << 16); }
+    for (k = 0; k < ni; k += 2) { uint32_t x, y; a = a * 1103515245u + 12345u + (uint32_t)dyn_ix; x = (a >> 8) % nv; y = (a >> 18) % nv; if (s_pb && !k) w(0x40000000u | (ni + 1) / 2 << 18 | 0x1800); if (s_pb) w(x | y << 16); else m(0x1800, x | y << 16); }
     m(0x17FC, 0);
 }
 static void flip(void) { Nv2aPresentSurface now, rd; memset(&now, 0, sizeof now); now.va = FB; now.pitch = 2560; now.bpp = 4; now.format = 8; now.w = 640; now.h = 480; (void)rd; m(0x0130, 0); gl_flip(); }
 static void frame(const char *sc, uint32_t f, uint32_t nb)
 {
     uint32_t i, nv = 120, ni = 240;
+    s_pb = PB;
     m(0x1D94, 0xF3);
     for (i = 0; i < nb; i++) {
         uint32_t vb = VB + i * 4096, sd = i, dyn = 0;
@@ -116,6 +122,8 @@ static void frame(const char *sc, uint32_t f, uint32_t nb)
         if (!strcmp(sc, "walk")) { sd = i + f * 10; vb = VB + (sd % 6000) * 4096; }  /* a camera crossing a level */
         batch(vb, nv, ni, sd % 64, sd, (int)dyn);
     }
+    i = s_pb; s_pb = 0;
+    nv2a_pb_scan_segment(PB, i);
     flip();
 }
 static int cmp(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; }
@@ -125,7 +133,7 @@ int main(int c, char **v)
     static const float M[16] = { 320, 0, 0, 320, 0, -240, 0, 240, 0, 0, 1, 0, 0, 0, 0, 1 };
     double *t = malloc(nf * sizeof *t), sum = 0;
     s_mem = calloc(1, MEM_BYTES);
-    setenv("RECOMP_GPU", "1", 1); setenv("RECOMP_GPU_SHADER_WAIT_MS", "600000", 1);
+    setenv("RECOMP_PB_EXEC", "1", 1); setenv("RECOMP_GPU", "1", 1); setenv("RECOMP_GPU_SHADER_WAIT_MS", "600000", 1);
     if (!nv2a_gl_install_from_env()) return 1;
     m(0x0208, 0x0128); m(0x0200, 640u << 16); m(0x0204, 480u << 16); m(0x020C, 2560 | 2560u << 16); m(0x0210, FB); m(0x0214, 0x00300000);
     m(0x0358, 0x01010101u); m(0x1D94, 0xF3);

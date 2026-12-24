@@ -14,7 +14,11 @@ extern "C" {
 
 /* ---- Optimisations that can be turned off --------------------------------------------------------------------
  * Each is on by default and must be safe to turn off and on at any moment of a run. */
-enum { HOST_OPT_GEOM, HOST_OPT_COUNT };   /* names: "geom" (src/gpu/nv2a_gl.c, the geometry caches) */
+enum {
+    HOST_OPT_GEOM,       /* "geom": the geometry caches (src/gpu/nv2a_gl.c) */
+    HOST_OPT_WORDS,      /* "words": the pushbuffer's data taken by runs (src/kernel/nv2a_pb_scan.c) */
+    HOST_OPT_COUNT
+};
 
 extern unsigned host_opt_off_bits;        /* read through host_opt_on */
 

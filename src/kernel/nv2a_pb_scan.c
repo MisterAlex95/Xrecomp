@@ -48,6 +48,7 @@ static uint32_t s_top_jumps, s_runaways;
  * the executor writes to guest memory. */
 extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
 extern int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param);
+extern uint32_t nv2a_pb_exec_run(uint32_t method, int noninc, const uint32_t *p, uint32_t n);
 extern void nv2a_pb_exec_report(void);
 
 /* One word to the executor. SET_TRANSFORM_CONSTANT words, the bulk of a
@@ -61,6 +62,13 @@ static void exec_word(uint32_t subch, uint32_t method, uint32_t param)
     nv2a_pb_exec_method(subch, method, param);
 }
 static int s_exec_enabled = -1;
+#if !defined(_WIN32)
+#include "platform/host_measure.h"
+#define PB_RUNS_ON() host_opt_on(HOST_OPT_WORDS)
+#else
+static int s_runs = 1;
+#define PB_RUNS_ON() s_runs
+#endif
 static int s_scan_enabled = -1;
 
 /* Clears the NV2A request bits (xbox_memory_layout.c); called every 256
@@ -74,8 +82,17 @@ static uint32_t s_ack_tick;
  * getenv on every pass, which walks the whole environment. */
 static int pb_walk_enabled(void)
 {
-    if (s_exec_enabled < 0)
+    if (s_exec_enabled < 0) {
+        const char *e = getenv("RECOMP_PB_RUNS");
         s_exec_enabled = getenv("RECOMP_PB_EXEC") != NULL;
+#if !defined(_WIN32)
+        host_opt_set(HOST_OPT_WORDS, !(e && e[0] == '0'));
+        if (s_exec_enabled)
+            host_opt_offer(HOST_OPT_WORDS);
+#else
+        s_runs = !(e && e[0] == '0');
+#endif
+    }
     if (s_scan_enabled < 0)
         s_scan_enabled = getenv("RECOMP_PB_SCAN") != NULL;
     return s_exec_enabled || s_scan_enabled;
@@ -86,12 +103,12 @@ static int pb_walk_enabled(void)
  * (about 40% of its thread in X-Men Legends' levels). */
 static uint16_t s_seen_slot[8][0x2000 / 4];
 
-static void note(uint32_t subch, uint32_t method)
+static void note_n(uint32_t subch, uint32_t method, uint32_t n)
 {
     uint16_t *slot = &s_seen_slot[subch & 7][(method & 0x1FFC) / 4];
 
     if (*slot) {
-        s_seen[*slot - 1].count++;
+        s_seen[*slot - 1].count += n;
         return;
     }
     if (s_seen_count >= PB_MAX_METHODS) {
@@ -108,10 +125,34 @@ static void note(uint32_t subch, uint32_t method)
     if (s_seen_count < PB_MAX_METHODS) {
         s_seen[s_seen_count].method = method;
         s_seen[s_seen_count].subch  = subch;
-        s_seen[s_seen_count].count  = 1;
+        s_seen[s_seen_count].count  = n;
         s_seen_count++;
         *slot = (uint16_t)s_seen_count;
     }
+}
+
+static void note(uint32_t subch, uint32_t method)
+{
+    note_n(subch, method, 1);
+}
+
+/* The n parameters at p of a method header, together when they are data
+ * (nv2a_pb_exec_run); 0: the caller takes them one by one. The stream is the
+ * same either way: RECOMP_PB_RUNS=0, or the Benchmark's Compare, is the
+ * word by word path. */
+static uint32_t exec_run(uint32_t subch, uint32_t method, int noninc, const uint32_t *p, uint32_t n)
+{
+    uint32_t i;
+
+    if (!s_exec_enabled || subch != 0 || n < 2 || !PB_RUNS_ON()
+            || !nv2a_pb_exec_run(method, noninc, p, n))
+        return 0;
+    if (noninc)
+        note_n(0, method, n);
+    else
+        for (i = 0; i < n; i++)
+            note(0, method + i * 4);
+    return n;
 }
 
 /* NV097 (Kelvin 3D class) methods worth naming. The point of the survey is to
@@ -296,6 +337,19 @@ void nv2a_pb_resync(uint32_t get_phys)
  * executor, up to PUT. */
 static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
 {
+    /* Up to PUT, the end of RAM or the count, whichever comes first. */
+    if (s_pend_left > 1 && s_get < PB_RAM_BYTES && s_get != put) {
+        uint32_t end = put > s_get && put < PB_RAM_BYTES ? put : PB_RAM_BYTES;
+        uint32_t n = (end - s_get) / 4, m = s_pend_noninc ? s_pend_method : s_pend_method + s_pend_i * 4;
+
+        if (n > s_pend_left)
+            n = s_pend_left;
+        n = exec_run(s_pend_subch, m, s_pend_noninc, (const uint32_t *)(mem + (0x80000000u | s_get)), n);
+        s_get = (s_get + n * 4) & PB_PHYS_MASK;
+        s_pend_i += n;
+        s_pend_left -= n;
+        *words += n;
+    }
     while (s_pend_left && s_get < PB_RAM_BYTES && s_get != put) {
         uint32_t m = s_pend_noninc ? s_pend_method : s_pend_method + s_pend_i * 4;
         uint32_t param = *(const uint32_t *)(mem + (0x80000000u | s_get));
@@ -598,7 +652,15 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
             uint32_t method =  w & 0x1FFCu;
             int noninc = (w & 0xE0000000u) == 0x40000000u;
 
-            for (uint32_t i = 0; i < count && PB_SEG_MORE(); i++) {
+            uint32_t i = 0;
+
+            if (va < end_va) {
+                uint32_t n = (end_va - va) / 4;
+                i = exec_run(subch, method, noninc, (const uint32_t *)(mem + va), n < count ? n : count);
+                va += i * 4;
+                words += i;
+            }
+            for (; i < count && PB_SEG_MORE(); i++) {
                 uint32_t m = noninc ? method : method + i * 4;
                 note(subch, m);
                 if (s_exec_enabled)

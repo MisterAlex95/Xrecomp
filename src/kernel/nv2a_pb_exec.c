@@ -7878,6 +7878,63 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
     return 1;
 }
 
+static int s_exec_verbose = -1;   /* RECOMP_PB_EXEC_VERBOSE */
+
+/* A run of n parameters of one method header on the 3D subchannel, taken at
+ * once: the index lists (ARRAY_ELEMENT16 / 32), the vertices written into the
+ * stream (INLINE_ARRAY) and the vertex program's constants, which are most of
+ * a frame's words. Each of them has no effect but its place in a buffer and
+ * the register file, so the run needs the dispatcher's checks once, not once
+ * a word. Returns n, or 0 for a run that is not one of those, or that a trace
+ * wants word by word: the caller then sends its words one at a time. */
+uint32_t nv2a_pb_exec_run(uint32_t method, int noninc, const uint32_t *p, uint32_t n)
+{
+    uint32_t i, k;
+
+    if (!s_exec_inited || s_exec_verbose != 0 || s_ftrace == 2 || !n)
+        return 0;
+    if (!noninc) {
+        if (method < 0x0B80u || method >= 0x0C00u || n > (0x0C00u - method) / 4u
+                || !nv2a_pb_exec_constant_word(method, p[0]))
+            return 0;
+        for (i = 1; i < n; i++) {
+            s_reg[(method + i * 4u) / 4u] = p[i];
+            nv2a_vsh_constant_word(p[i]);
+        }
+        return n;
+    }
+    switch (method) {
+    case NV097_ARRAY_ELEMENT16:
+        k = s_gpu.idx_count <= NV_MAX_INDICES ? (NV_MAX_INDICES - s_gpu.idx_count) / 2u : 0;
+        if (!s_gpu.prim)
+            k = 0;
+        else if (k > n)
+            k = n;
+        for (i = 0; i < k; i++) {
+            uint32_t w = p[i];
+            s_gpu.idx[s_gpu.idx_count + 2u * i] = w & 0xFFFFu;
+            s_gpu.idx[s_gpu.idx_count + 2u * i + 1u] = w >> 16;
+        }
+        s_gpu.idx_count += 2u * k;
+        break;
+    case 0x1808:                            /* ARRAY_ELEMENT32 */
+        for (i = 0; i < n && s_gpu.prim && s_gpu.idx_count < NV_MAX_INDICES; i++)
+            s_gpu.idx[s_gpu.idx_count++] = p[i];
+        break;
+    case NV097_INLINE_ARRAY:
+        k = s_gpu.prim ? NV_MAX_INLINE - s_gpu.inline_count : 0;
+        if (k > n)
+            k = n;
+        memcpy(s_gpu.inline_buf + s_gpu.inline_count, p, k * 4u);
+        s_gpu.inline_count += k;
+        break;
+    default:
+        return 0;
+    }
+    s_reg[method / 4u] = p[n - 1];
+    return n;
+}
+
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
     /* BACK_END_WRITE_SEMAPHORE_RELEASE. A target handed over already names the
@@ -7935,10 +7992,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      * pitch or clip is indistinguishable from a method never arriving unless
      * the values are visible. Cached: this runs for every method, and an
      * uncached getenv here was a quarter of the executor's time. */
-    static int verbose = -1;
-    if (verbose < 0)
-        verbose = getenv("RECOMP_PB_EXEC_VERBOSE") != NULL;
-    if (verbose) {
+    if (s_exec_verbose < 0)
+        s_exec_verbose = getenv("RECOMP_PB_EXEC_VERBOSE") != NULL;
+    if (s_exec_verbose) {
         static int shown[8];
         int slot = -1;
         switch (method) {
@@ -8425,7 +8481,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         frame_lock_at_flip();
 #endif
 
-        if (verbose) {
+        if (s_exec_verbose) {
             static unsigned n;
             if (n++ < 8) {
                 fprintf(stderr, "  [GPU] flip %u: read=%u write=%u\n",

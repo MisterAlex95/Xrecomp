@@ -8,7 +8,7 @@
 unsigned host_opt_off_bits;
 uint64_t host_counts[HOST_COUNTS];
 
-static const char *const s_opt_name[HOST_OPT_COUNT] = {"geom"};
+static const char *const s_opt_name[HOST_OPT_COUNT] = {"geom", "words"};
 static unsigned s_opt_offered;
 
 void host_opt_set(int opt, int on)
