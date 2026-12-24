@@ -7764,7 +7764,9 @@ public class LauncherActivity extends Activity {
         l1Action = () -> order.accept(active - 1);
         r1Action = () -> order.accept(active + 1);
         LinearLayout tabs = rowLayout();
-        tabs.addView(new Widgets.Tabs(this, names, active, order::accept), lp(WRAP, MATCH));
+        Widgets.Tabs orderTabs = new Widgets.Tabs(this, names, active, order::accept);
+        if (!Theme.portrait)
+            tabs.addView(orderTabs, lp(WRAP, MATCH));
         topTabs.addView(tabs, lp(0, Theme.TOP_BAR_H, 1));
         LinearLayout corner = rowLayout();   // what is being prepared, the search, the options: one plate
         corner.setGravity(Gravity.CENTER_VERTICAL);
@@ -7860,6 +7862,11 @@ public class LauncherActivity extends Activity {
         // To the edges of the screen: a poster leaves under them, not at the margin.
         LinearLayout.LayoutParams vl = lp(MATCH, 0, 1);
         vl.topMargin = Theme.S3;
+        if (Theme.portrait) {   // under the picture and its buttons, over the rows they arrange
+            LinearLayout.LayoutParams ol = lp(MATCH, Theme.TOP_BAR_H);
+            ol.topMargin = Theme.S4;
+            col.addView(orderTabs.spread(), ol);
+        }
         col.addView(focusable(v), vl);
         body.addView(col, new FrameLayout.LayoutParams(MATCH, MATCH));
         defaultFocus = v;

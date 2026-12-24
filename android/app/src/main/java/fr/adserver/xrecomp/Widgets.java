@@ -315,13 +315,13 @@ final class Widgets {
                                                    new int[] { 0xFF000000, 0xD0000000, 0 },
                                                    new float[] { 0, 0.42f, 1 }, Shader.TileMode.CLAMP),
                             android.graphics.PorterDuff.Mode.DST_IN);
-            coverTop = !Theme.portrait ? null   // the tabs are over the picture there
-                       : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 2.6f, new int[] { Theme.alpha(ground, 0.9f), Theme.alpha(ground, 0.75f), none },
-                                            new float[] { 0, 0.6f, 1 }, Shader.TileMode.CLAMP);
+            coverTop = !Theme.portrait ? null   // the system's clock is over the picture there
+                       : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 1.2f, Theme.alpha(ground, 0.55f), none,
+                                            Shader.TileMode.CLAMP);
             int foot = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h);
             coverFoot = Theme.portrait   // the title and the quiet lines under it are over the picture there
-                        ? new LinearGradient(0, coverR.height() * 0.25f, 0, coverR.bottom,
-                                             new int[] { none, Theme.alpha(foot, 0.8f), foot }, new float[] { 0, 0.42f, 1 },
+                        ? new LinearGradient(0, coverR.height() * 0.42f, 0, coverR.bottom,
+                                             new int[] { none, Theme.alpha(foot, 0.84f), foot }, new float[] { 0, 0.55f, 1 },
                                              Shader.TileMode.CLAMP)
                         : new LinearGradient(0, coverR.height() * 0.5f, 0, coverR.bottom, none, foot, Shader.TileMode.CLAMP);
             shaderW = (int)w;
@@ -2032,11 +2032,24 @@ final class Widgets {
             return n == 0 ? 2 * GLYPH_W : left[n - 1] + width[n - 1] + GAP - Theme.S2 + GLYPH_W + PAD;
         }
 
+        private boolean spread;
+
+        /** Upright: the labels share the whole width, without a plate nor the L1 / R1 marks (the buttons still work). */
+        Tabs spread() {
+            spread = true;
+            return this;
+        }
+
         /** Below 1 when the labels are wider than the room given (Game settings' five tabs on a square stage). */
         private float fit = 1;
 
         @Override
         protected void onMeasure(int w, int h) {
+            if (spread) {
+                setMeasuredDimension(MeasureSpec.getSize(w), MeasureSpec.getMode(h) == MeasureSpec.EXACTLY
+                                                                     ? MeasureSpec.getSize(h) : Theme.TOP_BAR_H);
+                return;
+            }
             int natural = Math.round(total()) + 2, width = natural;
             if (MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED && MeasureSpec.getSize(w) < natural)
                 width = MeasureSpec.getSize(w);
@@ -2059,6 +2072,10 @@ final class Widgets {
         @Override
         protected void onDraw(Canvas c) {
             float cy = getHeight() / 2f;
+            if (spread) {
+                drawSpread(c, cy);
+                return;
+            }
             if (plate) {
                 plateP.setColor(Theme.alpha(Theme.BG_BOTTOM, 0.86f));
                 c.drawRoundRect(0, 0, getWidth(), getHeight(), Theme.PLATE_RADIUS, Theme.PLATE_RADIUS, plateP);
@@ -2082,12 +2099,31 @@ final class Widgets {
             c.restore();
         }
 
+        private void drawSpread(Canvas c, float cy) {
+            float each = getWidth() / (float)Math.max(1, labels.length), size = tp.getTextSize();
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            for (int i = 0; i < labels.length; i++) {
+                tp.setColor(i == active ? Theme.ACCENT : Theme.TEXT);
+                tp.setTextSize(size * Math.min(1, (each - Theme.S3) / Math.max(1, width[i])));
+                c.drawText(labels[i], each * (i + 0.5f) - tp.measureText(labels[i]) / 2, cy - (fm.ascent + fm.descent) / 2, tp);
+                tp.setTextSize(size);
+                if (i == active)
+                    c.drawRect(each * i, getHeight() - 6, each * (i + 1), getHeight(), lineP);
+            }
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() == MotionEvent.ACTION_DOWN)
                 return true;
             if (e.getAction() != MotionEvent.ACTION_UP || listener == null)
                 return super.onTouchEvent(e);
+            if (spread) {
+                int at = Math.max(0, Math.min(labels.length - 1, (int)(e.getX() * labels.length / Math.max(1, getWidth()))));
+                if (at != active)
+                    listener.onTab(at);
+                return true;
+            }
             float x = e.getX() / fit;
             int n = labels.length;
             if (x < GLYPH_W) {
