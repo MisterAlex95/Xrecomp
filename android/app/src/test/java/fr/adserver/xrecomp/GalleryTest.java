@@ -440,6 +440,26 @@ public class GalleryTest {
         }
     }
 
+    /** Without a part it dims like the others; with one, chosen since it was opened, it is part of the game. */
+    @Test
+    public void partsDoNotDim() throws Exception {
+        Gallery g = only(PartsPanel.KIND);
+        PanelView v = (PanelView)g.shown();
+        PanelTesting t = new PanelTesting(g);
+        idle(60_000);
+        assertTrue(v.isDimmed());
+        t.tap(new float[] { 620, 400 });   // wakes it only
+        t.tap(new float[] { 620, 400 });
+        idle(100);
+        circle(t, 100, 250, 430, 430);
+        assertEquals(1, ((PartsPanel)((ModuleView)v).module()).zones().size());
+        idle(60_000);
+        assertFalse(v.isDimmed());
+        game.copies = 0;
+        idle(1000);
+        assertTrue("still live: " + game.copies, game.copies >= 25);
+    }
+
     /** Kept for this game and this shape of picture; a slip of the finger is no part; removed, it is forgotten. */
     @Test
     public void partsAreKeptPerGame() {

@@ -36,6 +36,11 @@ final class ModuleView extends PanelView {
         module.redraw = this::invalidate;
     }
 
+    @Override
+    long dimMs() {
+        return module.dimMs();   // it depends on what the panel shows
+    }
+
     PanelModule module() {
         return module;
     }
