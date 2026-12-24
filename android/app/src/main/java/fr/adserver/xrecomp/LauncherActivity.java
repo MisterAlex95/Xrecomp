@@ -10133,7 +10133,16 @@ public class LauncherActivity extends Activity {
             m.addView(v);
         }
         if (Theme.portrait) {
-            ScrollView sc = new ScrollView(this);
+            ScrollView sc = new ScrollView(this) {
+                @Override
+                protected void dispatchDraw(android.graphics.Canvas c) {   // to the edges sideways, never over the hints
+                    int y = getScrollY();
+                    c.save();
+                    c.clipRect(-Theme.MARGIN_X, y - Theme.TOP_BAR_H, getWidth() + Theme.MARGIN_X, y + getHeight());
+                    super.dispatchDraw(c);
+                    c.restore();
+                }
+            };
             sc.setVerticalScrollBarEnabled(false);
             sc.setFocusable(false);
             sc.setClipChildren(false);

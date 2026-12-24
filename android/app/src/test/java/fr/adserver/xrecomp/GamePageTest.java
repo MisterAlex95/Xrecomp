@@ -403,6 +403,23 @@ public class GamePageTest {
         }
     }
 
+    /** Upright 16:9: every setting is above the hints, and nothing is drawn over them. */
+    @Test
+    public void settingsUpright() throws Exception {
+        game(true);
+        for (String q : new String[] { "en-w411dp-h731dp-port-420dpi", "fr-w411dp-h914dp-port-420dpi" }) {
+            TestSupport.device(q);
+            LauncherActivity a = launch();
+            tile(a, R.string.PAGE_SETTINGS).performClick();
+            idle(500);
+            View root = a.getWindow().getDecorView();
+            TestSupport.screenshot(root, "gs-upright-" + q.substring(9, 14));
+            Widgets.Mosaic m = all(root, Widgets.Mosaic.class).get(0);
+            View sc = (View)m.getParent(), last = m.getChildAt(m.getChildCount() - 1);
+            assertTrue(last.getBottom() + " in " + sc.getHeight(), last.getBottom() <= sc.getHeight());
+        }
+    }
+
     /** Game settings: a profile chosen from its row, what the player set himself kept and named, before and after. */
     @Test
     public void settings() throws Exception {

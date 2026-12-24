@@ -1847,6 +1847,7 @@ final class Widgets {
      */
     static final class Mosaic extends ViewGroup {
         private static final int GAP = 14, CARDS = 3;
+        private float pictureH;
 
         Mosaic(Context c) {
             super(c);
@@ -1866,7 +1867,7 @@ final class Widgets {
         private int run(int w, int h, boolean lay) {
             int tiles = getChildCount() - 1 - CARDS;
             if (Theme.portrait) {
-                float y = 0, ph = w * 0.68f, ch = 176, th = 196, tw = (w - GAP) / 2f;
+                float y = 0, ch = 176, th = 196, tw = (w - GAP) / 2f, ph = pictureH;
                 place(0, 0, y, w, ph, lay);
                 y += ph + GAP;
                 for (int i = 0; i < CARDS; i++, y += ch + GAP)
@@ -1889,8 +1890,12 @@ final class Widgets {
 
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
-            int w = MeasureSpec.getSize(wSpec);
-            setMeasuredDimension(w, run(w, MeasureSpec.getSize(hSpec), false));
+            int w = MeasureSpec.getSize(wSpec), room = MeasureSpec.getSize(hSpec);   // upright: what the scroller shows
+            pictureH = w * 0.68f;
+            int over = Theme.portrait && room > 0 ? run(w, room, false) - GAP - room : 0;
+            if (over > 0)   // a lower picture when that shows everything at once
+                pictureH = Math.max(w * 0.45f, pictureH - over);
+            setMeasuredDimension(w, run(w, room, false));
         }
 
         @Override
