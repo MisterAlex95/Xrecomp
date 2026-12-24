@@ -817,8 +817,14 @@ within a frame is caught (a static range rewritten mid-frame is caught at the
 next frame). Index lists are cached by content (element buffer per distinct
 list), and each layout (buffers, offsets, formats, strides) has its vertex
 array object, with the element buffer it last bound. Bounds: 4096 vertex
-buffers / 64 MB and 8192 index lists / 32 MB, then the whole cache (and the
-vertex arrays) is dropped. Attributes keep their guest formats
+buffers / 64 MB, 8192 index lists / 32 MB and 4096 vertex arrays, each used
+up to three quarters. A full cache retires what the last 60 frames did not
+use, then what the last two did not (`geom_make_room`); it is dropped whole
+only when those two frames alone nearly fill it. Up to 0.19.11 a full cache
+was always dropped, and 768 vertex arrays were the limit: a scene of 1000
+objects made all of them again every frame (`tools/bench/nv2a`: 1000 arrays
+and 3000 attribute pointers a frame, now none).
+`RECOMP_GPU_GEOM_CACHE=0` is the old behaviour, for comparison. Attributes keep their guest formats
 (`nv2a_gl_vsh_attr`): floats as floats, unsigned bytes normalised by GL,
 D3DCOLOR as four normalised bytes swizzled `.zyxw` in the shader, normalised
 shorts as integers divided by 32767 in the shader (GL's own normalisation
