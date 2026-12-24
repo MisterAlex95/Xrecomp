@@ -57,4 +57,17 @@
     <string name="LIB_VIEW">Affichage</string>
     <string name="LIB_VIEW_ROWS">Rayons</string>
     <string name="LIB_VIEW_GRID">Grille</string>
+    <string name="PAGE_SAVES">Parties sauvées</string>
+    <string name="PAGE_SAVE_AUTO">Là où vous étiez</string>
+    <string name="PAGE_SAVE_N">Place %1$d</string>
+    <string name="PAGE_FOR_GAME">Pour ce jeu</string>
+    <string name="PAGE_AS_ALL">comme partout</string>
+    <string name="PAGE_OWN">%1$s propres à ce jeu</string>
+    <string name="PAGE_SAVE_FILES">Sauvegardes</string>
+    <string name="PAGE_SAVE_FILES_SUB">copier, restaurer, en ligne</string>
+    <string name="PAGE_FILES">Fichiers</string>
+    <string name="PAGE_FILES_SUB">place, raccourci, app</string>
+    <string name="PAGE_JOURNAL">Journal</string>
+    <string name="PAGE_ALL_GAMES">tous les jeux</string>
+    <string name="PAGE_SAVES_SUB">elles se chargent depuis le menu en jeu</string>
 </resources>

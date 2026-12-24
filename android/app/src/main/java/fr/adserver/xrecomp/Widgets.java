@@ -252,7 +252,7 @@ final class Widgets {
             RectF r = coverR;
             paint.setShader(coverSide);
             if (coverSide != null)
-                c.drawRect(r, paint);
+                c.drawRect(r.left - 1, r.top, r.right, r.bottom, paint);
             paint.setShader(coverFoot);
             c.drawRect(r.left, r.top, r.right, r.bottom + 1, paint);
             if (coverTop != null) {
@@ -310,9 +310,11 @@ final class Widgets {
             int ground = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h * 0.6f);
             int none = ground & 0x00FFFFFF;
             coverSide = Theme.portrait ? null
-                    : new LinearGradient(coverR.left, 0, coverR.left + coverR.width() * 0.62f, 0,
-                                         new int[] { ground, Theme.alpha(ground, 0.72f), none },
-                                         new float[] { 0, 0.4f, 1 }, Shader.TileMode.CLAMP);
+                    : new android.graphics.ComposeShader(   // the ground itself, so that the picture has no edge
+                            bg, new LinearGradient(coverR.left, 0, coverR.left + coverR.width() * 0.62f, 0,
+                                                   new int[] { 0xFF000000, 0xB8000000, 0 },
+                                                   new float[] { 0, 0.4f, 1 }, Shader.TileMode.CLAMP),
+                            android.graphics.PorterDuff.Mode.DST_IN);
             coverTop = !Theme.portrait ? null   // the tabs are over the picture there
                        : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 2.6f, new int[] { Theme.alpha(ground, 0.9f), Theme.alpha(ground, 0.75f), none },
                                             new float[] { 0, 0.6f, 1 }, Shader.TileMode.CLAMP);
@@ -331,11 +333,11 @@ final class Widgets {
                 makeShaders(w, h);
             paint.setShader(bg);
             c.drawRect(b, paint);
-            if (heroS != null) {
+            if (heroS != null && !coverOn) {
                 heroP.setShader(heroS);
                 c.drawRect(b, heroP);
             }
-            if (glowS != null) {
+            if (glowS != null && !coverOn) {
                 paint.setShader(glowS);
                 c.drawRect(b, paint);
             }
@@ -1248,6 +1250,141 @@ final class Widgets {
         }
     }
 
+    // ---- Tile, Flow, SavesStrip: a game's page (the new interface) ------------------------------------------------------
+
+    /** One thing to do with a game: an icon, its name, and what it is set to. */
+    static final class Tile extends Selectable {
+        static final int H = 128;
+        private final Icon icon;
+        private String sub = "";
+        private final Paint faceP = fill(0), iconP = stroke(Theme.TEXT, 3.5f);
+        private final TextPaint nameP = textPaint(Theme.T_BODY + 2, Theme.MEDIUM, Theme.TEXT);
+        private final TextPaint subP = textPaint(Theme.T_SMALL - 2, Theme.REGULAR, Theme.TEXT_DIM);
+        private final RectF r = new RectF();
+
+        Tile(Context c, Icon icon, String title, String sub) {
+            super(c);
+            this.icon = icon;
+            this.title = title;
+            setSub(sub);
+        }
+
+        void setSub(String s) {
+            sub = s == null ? "" : s;
+            setContentDescription(sub.isEmpty() ? title : title + ", " + sub);
+            invalidate();
+        }
+
+        @Override
+        float plateInsetX() {
+            return 0;
+        }
+
+        @Override
+        float plateInsetY() {
+            return 0;
+        }
+
+        @Override
+        float plateRadius(float h) {
+            return Theme.ROW_RADIUS;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            r.set(0, 0, w, h);
+            faceP.setColor(Theme.alpha(Theme.PANEL_HI, isPressed() ? 1 : 0.75f));
+            c.drawRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, faceP);
+            iconP.setColor(Theme.TEXT);
+            drawIcon(c, icon, 44, h / 2, 36, iconP);
+            Paint.FontMetrics a = nameP.getFontMetrics(), b = subP.getFontMetrics();
+            float th = a.descent - a.ascent, sh = sub.isEmpty() ? 0 : b.descent - b.ascent + 2, y = (h - th - sh) / 2;
+            c.drawText(fit(title, nameP, w - 96), 80, y - a.ascent, nameP);
+            if (sh > 0)
+                c.drawText(fit(sub, subP, w - 96), 80, y + th + 2 - b.ascent, subP);
+        }
+    }
+
+    /** Children of one height in equal columns, as many as fit at least minW wide. */
+    static final class Flow extends ViewGroup {
+        private final int minW, childH;
+
+        Flow(Context c, int minW, int childH) {
+            super(c);
+            this.minW = minW;
+            this.childH = childH;
+            setClipChildren(false);
+        }
+
+        private int columns(int w) {
+            int most = Math.max(1, (w + Theme.S2) / (minW + Theme.S2)), n = Math.max(1, getChildCount());
+            return n <= most ? most : Math.min(most, (n + (n - 1) / most) / ((n - 1) / most + 1));   // even lines
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int w = MeasureSpec.getSize(wSpec), n = columns(w), cw = (w - (n - 1) * Theme.S2) / n;
+            for (int i = 0; i < getChildCount(); i++)
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
+                                      MeasureSpec.makeMeasureSpec(childH, MeasureSpec.EXACTLY));
+            int lines = (getChildCount() + n - 1) / n;
+            setMeasuredDimension(w, Math.max(0, lines * (childH + Theme.S2) - Theme.S2));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int n = columns(r - l);
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                int x = i % n * (v.getMeasuredWidth() + Theme.S2), y = i / n * (childH + Theme.S2);
+                v.layout(x, y, x + v.getMeasuredWidth(), y + childH);
+            }
+        }
+    }
+
+    /** One saved game: its picture, large, with its place and its date. Shown, not chosen: the game's menu loads it. */
+    static final class SaveCard extends View {
+        static final int H = 236;
+        private final android.graphics.Bitmap picture;
+        private final String name, when;
+        private final Paint faceP = fill(0), bmpP = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint nameP = textPaint(Theme.T_BODY, Theme.MEDIUM, Theme.TEXT);
+        private final TextPaint whenP = textPaint(Theme.T_SMALL - 2, Theme.REGULAR, Theme.TEXT_DIM);
+        private final RectF r = new RectF();
+        private final Path clip = new Path();
+
+        SaveCard(Context c, android.graphics.Bitmap picture, String name, String when) {
+            super(c);
+            this.picture = picture;
+            this.name = name;
+            this.when = when;
+            setContentDescription(name + ", " + when);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight() - 76;
+            r.set(0, 0, w, h);
+            clip.reset();
+            clip.addRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, Path.Direction.CW);
+            c.save();
+            c.clipPath(clip);
+            faceP.setColor(Theme.PANEL_HI);
+            c.drawRect(r, faceP);
+            if (picture != null) {
+                float s = Math.max(w / picture.getWidth(), h / picture.getHeight());
+                float pw = picture.getWidth() * s / 2, ph = picture.getHeight() * s / 2;
+                c.drawBitmap(picture, null, new RectF(w / 2 - pw, h / 2 - ph, w / 2 + pw, h / 2 + ph), bmpP);
+            } else {
+                drawIcon(c, Icon.PLAY, w / 2, h / 2, 48, stroke(Theme.TEXT_DIM, 3.5f));
+            }
+            c.restore();
+            c.drawText(fit(name, nameP, w), 0, h + 34, nameP);
+            c.drawText(fit(when, whenP, w), 0, h + 66, whenP);
+        }
+    }
+
     // ---- Tabs: a screen's sections, switched with L1 / R1 -------------------------------------------------------------
 
     /**
@@ -1622,7 +1759,7 @@ final class Widgets {
      * The game's identity on Home: its title image from the XBE (TitleArt) in a rounded tile, or, without one, a monogram (the title's initials on a gradient whose hue comes from the title ID), or,
      * with no game at all, a disc.
      */
-    static final class ArtTile extends View {
+    static class ArtTile extends View {
         private android.graphics.Bitmap art;
         private String initials = "";
         private int color = Theme.ACCENT_DEEP;

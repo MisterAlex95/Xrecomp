@@ -1907,6 +1907,13 @@ With it on:
   own message unfold under « Technical detail ». A note gives a readable reason (no room, no Internet, access refused,
   missing file); the exact words are kept in Settings › Advanced › « Last problem ».
 - **Descriptions** no longer name `RECOMP_*` variables, but on the Advanced tab, on a line of their own.
+- **Library in rows** (`ShelvesView`, `LibraryShelves`): « Continue », then a row per state, per console or by name
+  (L1 / R1). A long row is crossed letter by letter (L2 / R2, held to go on, or the letters under the finger); Y
+  searches; Options › View has the grid, with a filter by state. One view draws what is on screen only. A game without
+  a picture gets a poster drawn from its name (`Poster`).
+- **A game's page** (`LauncherActivity.pageHero`, `pageSections`): its picture behind its name and its buttons, its
+  saved games with their pictures (`SlotFile` reads the header and the picture of `files/save/<key>/*.st`, nothing
+  else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal.
 
 ## Game library
 

@@ -57,4 +57,17 @@
     <string name="LIB_VIEW">View</string>
     <string name="LIB_VIEW_ROWS">Rows</string>
     <string name="LIB_VIEW_GRID">Grid</string>
+    <string name="PAGE_SAVES">Saved games</string>
+    <string name="PAGE_SAVE_AUTO">Where you left off</string>
+    <string name="PAGE_SAVE_N">Slot %1$d</string>
+    <string name="PAGE_FOR_GAME">For this game</string>
+    <string name="PAGE_AS_ALL">as every game</string>
+    <string name="PAGE_OWN">%1$s of its own</string>
+    <string name="PAGE_SAVE_FILES">Saves</string>
+    <string name="PAGE_SAVE_FILES_SUB">copy, restore, cloud</string>
+    <string name="PAGE_FILES">Files</string>
+    <string name="PAGE_FILES_SUB">space, shortcut, app</string>
+    <string name="PAGE_JOURNAL">Journal</string>
+    <string name="PAGE_ALL_GAMES">every game</string>
+    <string name="PAGE_SAVES_SUB">load them from the in-game menu</string>
 </resources>

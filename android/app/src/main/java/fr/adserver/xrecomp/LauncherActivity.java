@@ -1202,6 +1202,7 @@ public class LauncherActivity extends Activity {
         libCardEntries.clear();
         libCardsByKey.clear();
         heroTile = null;
+        page = null;
         libCaption = null;
         libContent = null;
         libScroll = null;
@@ -2620,12 +2621,159 @@ public class LauncherActivity extends Activity {
             if (a != null && tile[0] != null && tile[0] == heroTile)
                 tile[0].setArt(a, artColor);
         });
+        pageKey = key;
         LinearLayout info = hero(title, false, b);
         tile[0] = heroTile;
         return info;
     }
 
+    /** A game's page (the new interface): what is under its picture and buttons is added to it (pageSections). */
+    private LinearLayout page;
+    /** The key whose colours the page takes. */
+    private String pageKey;
+
+    /**
+     * The new interface's hero(): the game's picture behind (Backdrop.setCover), its name and lines over it, in a
+     * column that scrolls when the screen is low.
+     */
+    private LinearLayout pageHero(String title, boolean empty, Bitmap art) {
+        String key = pageKey != null ? pageKey : titleId() != null ? titleId() : title;
+        pageKey = null;
+        int hue = Poster.hue(key);
+        String initials = TitleArt.initials(title);
+        heroIdentity = false;
+        heroTile = new Widgets.ArtTile(this) {   // never shown: what sets the picture later goes through it
+            @Override
+            void setArt(Bitmap b, int color) {
+                if (backdrop != null && heroTile == this)
+                    backdrop.setCover(b, hue, initials);
+            }
+        };
+        if (!empty)
+            backdrop.setCover(art, hue, initials);
+        ScrollView scroll = new ScrollView(this) {
+            @Override
+            protected void dispatchDraw(android.graphics.Canvas c) {   // up to the edges of the screen, but not over the hints
+                int y = getScrollY();
+                c.save();
+                c.clipRect(-Theme.MARGIN_X, y - Theme.TOP_BAR_H, getWidth() + Theme.MARGIN_X, y + getHeight());
+                super.dispatchDraw(c);
+                c.restore();
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipChildren(false);
+        scroll.setClipToPadding(false);
+        page = column();
+        page.setClipToPadding(false);
+        page.setPadding(0, 0, 0, Theme.S2);   // the last tile's focus ring
+        page.setClipChildren(false);
+        LinearLayout info = column();
+        info.setClipChildren(false);
+        if (Theme.portrait) {
+            info.setGravity(Gravity.BOTTOM);
+            info.setMinimumHeight(Math.round(Widgets.Stage.designHeight(this) * 0.36f));
+        }
+        TextView big = Theme.text(this, Theme.T_DISPLAY, Theme.MEDIUM, Theme.TEXT, title);
+        big.setMaxLines(2);
+        big.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(big, lp(MATCH, WRAP));
+        int w = Widgets.Stage.designWidth(this) - 2 * Theme.MARGIN_X;
+        page.addView(info, lp(Math.min(w, PAGE_TEXT_W), WRAP));
+        scroll.addView(page, new FrameLayout.LayoutParams(MATCH, WRAP));
+        body.addView(scroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return info;
+    }
+
+    /** The page's words stay on the ground's side of the picture. */
+    private static final int PAGE_TEXT_W = 1280;
+
+    private void pageLabel(int text, String sub) {
+        LinearLayout row = rowLayout();
+        row.setGravity(Gravity.BOTTOM);
+        row.addView(Theme.text(this, Theme.T_BODY + 2, Theme.MEDIUM, Theme.TEXT, getString(text)), lp(WRAP, WRAP));
+        if (sub != null) {
+            LinearLayout.LayoutParams s = lp(0, WRAP, 1);
+            s.leftMargin = Theme.S3;
+            row.addView(Theme.oneLine(Theme.text(this, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM, sub)), s);
+        }
+        LinearLayout.LayoutParams p = lp(MATCH, WRAP);
+        p.topMargin = Theme.S4;
+        p.bottomMargin = Theme.S2;
+        page.addView(row, p);
+    }
+
+    private void pageTile(Widgets.Flow flow, Icon icon, int name, String sub, Runnable click) {
+        Widgets.Tile t = new Widgets.Tile(this, icon, getString(name), sub);
+        t.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, t);
+        t.setOnClickListener(v -> click.run());
+        flow.addView(focusable(t));
+    }
+
+    /**
+     * Under the buttons of a game's page: its saved games with their pictures, then a tile for each thing that is the
+     * game's own. Nothing of the old Home is lost: its icons are the tiles, and Cheats, Saves and Journal, found two
+     * screens further before, have theirs.
+     */
+    private void pageSections(String key, Console con, String title) {
+        List<SlotFile> saves = key == null ? Collections.emptyList() : SlotFile.of(this, key, con);
+        if (!saves.isEmpty()) {
+            pageLabel(R.string.PAGE_SAVES, getString(R.string.PAGE_SAVES_SUB));
+            Widgets.Flow f = new Widgets.Flow(this, 280, Widgets.SaveCard.H);
+            long now = System.currentTimeMillis();
+            for (SlotFile s : saves)
+                f.addView(new Widgets.SaveCard(this, s.picture(),
+                                               s.slot == 0 ? getString(R.string.PAGE_SAVE_AUTO) : getString(R.string.PAGE_SAVE_N, s.slot),
+                                               GameMenu.slotTime(this, s.savedAt, now)));
+            page.addView(f, lp(MATCH, WRAP));
+        }
+        pageLabel(R.string.PAGE_FOR_GAME, null);
+        Widgets.Flow f = new Widgets.Flow(this, 350, Math.max(Widgets.Tile.H, Theme.BUTTON_H));
+        boolean xbox = con == Console.XBOX;
+        Screen options = xbox ? Screen.GAME_SETTINGS : Screen.ROM_OPTIONS;
+        if (key != null) {
+            String own = gameSettingsMark(key, con);
+            pageTile(f, Icon.SLIDERS, R.string.GAME_SETTINGS,
+                     own == null || own.isEmpty() ? getString(R.string.PAGE_AS_ALL) : getString(R.string.PAGE_OWN, own),
+                     () -> go(options));
+        }
+        pageTile(f, Icon.PAD, R.string.CONTROLS, null, () -> go(xbox ? Screen.CONTROLS : Screen.ROM_CONTROLS));
+        if (key != null) {
+            pageTile(f, Icon.COPY, R.string.PAGE_SAVE_FILES, getString(R.string.PAGE_SAVE_FILES_SUB), () -> manage(xbox, true));
+            pageTile(f, Icon.KEY, R.string.CHEATS, CheatsUi.countLabel(this, key),
+                     () -> CheatsUi.manage(this, con, key, this::refreshKeepingFocus));
+        }
+        pageTile(f, Icon.DISC, R.string.PAGE_FILES, getString(R.string.PAGE_FILES_SUB), () -> manage(xbox, false));
+        if (key != null && Toolchain.available(this) && (xbox || con.prepares()))
+            pageTile(f, Icon.INFO, R.string.PAGE_JOURNAL, null, () -> {
+                journalKey = key;
+                journalTitle = title;
+                go(Screen.JOURNAL);
+            });
+        pageTile(f, Icon.SLIDERS, R.string.SETTINGS, getString(R.string.PAGE_ALL_GAMES), () -> go(Screen.SETTINGS));
+        page.addView(f, lp(MATCH, WRAP));
+    }
+
+    /** The screen of a game's files opens on its saves (their export and import, the cloud). */
+    private boolean wantSaves;
+
+    private void manage(boolean xbox, boolean saves) {
+        wantSaves = saves;
+        if (xbox) {
+            focusMemory.remove(Screen.GAME_DATA);
+            go(Screen.GAME_DATA);
+        } else {
+            manageTab = true;
+            go(Screen.ROM_OPTIONS);
+        }
+    }
+
+    /** ROM_OPTIONS opens on « This game », where a console game's files are. */
+    private boolean manageTab;
+
     private LinearLayout hero(String title, boolean empty, Bitmap art) {
+        if (Theme.newUi)
+            return pageHero(title, empty, art);
         LinearLayout hero = new Widgets.HeroRow(this);
         hero.setGravity(Gravity.CENTER_VERTICAL);
         Widgets.ArtTile tile = new Widgets.ArtTile(this);
@@ -2706,6 +2854,10 @@ public class LauncherActivity extends Activity {
 
     /** Home's quiet pills: Settings, Controls, Manage. */
     private void homePills(LinearLayout row) {
+        if (Theme.newUi) {
+            pageSections(state() == State.NONE ? null : titleId(), Console.XBOX, gameTitle(gameDir()));
+            return;
+        }
         pill(row, Icon.SLIDERS, getString(R.string.SETTINGS), false, () -> go(Screen.SETTINGS));
         if (state() != State.NONE && titleId() != null)   // XBA-188: this title's own values
             pill(row, null, getString(R.string.GAME_SETTINGS), false, () -> go(Screen.GAME_SETTINGS))
@@ -2786,7 +2938,7 @@ public class LauncherActivity extends Activity {
                 break;
             case FAILED:
                 statusText = getString(R.string.CHIP_PREPARE_FAILED)
-                             + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
+                             + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
                 statusColor = Theme.ERROR;
                 break;
             default:
@@ -5197,7 +5349,7 @@ public class LauncherActivity extends Activity {
             return;
         case FAILED:
             directShow(Direct.ERROR, getString(R.string.CHIP_PREPARE_FAILED)
-                                     + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code),
+                                     + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code),
                        Theme.ERROR, ps == null || ps.msg.isEmpty() ? null : ps.msg, R.string.PREPARE_AGAIN,
                        this::directPrepare, true);
             return;
@@ -6280,7 +6432,7 @@ public class LauncherActivity extends Activity {
             color = Theme.ACCENT;
             break;
         case FAILED:
-            line = getString(R.string.CHIP_PREPARE_FAILED) + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
+            line = getString(R.string.CHIP_PREPARE_FAILED) + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
             color = Theme.ERROR;
             break;
         case PLAYABLE:
@@ -6339,7 +6491,8 @@ public class LauncherActivity extends Activity {
                  });
         }
         // XBA-158 / XBA-168 / XBA-174: the console's buttons remapped, for all its games or this one (ROM_CONTROLS).
-        pill(buttons, Icon.PAD, getString(R.string.CONTROLS), false, () -> go(Screen.ROM_CONTROLS));
+        if (!Theme.newUi)
+            pill(buttons, Icon.PAD, getString(R.string.CONTROLS), false, () -> go(Screen.ROM_CONTROLS));
         // XBA-181: this game's picture (scale, filter) and its stored files (saves, Prepare files): ROM_OPTIONS.
         boolean x360 = e.console() == Console.X360;
         // XBA-282: the player's key file, which Prepare opens an encrypted title with (X360Key). With a key in the APK
@@ -6347,8 +6500,11 @@ public class LauncherActivity extends Activity {
         if (x360 && (!X360Key.builtin(this) || X360Key.present(this) || e.facts.prepare != null && "NO_KEY".equals(e.facts.prepare.code)))
             pill(buttons, Icon.KEY, getString(X360Key.present(this) ? R.string.X360_KEY_CHANGE : R.string.X360_KEY_PICK),
                  false, this::openX360KeyPicker);
-        pill(buttons, null, getString(R.string.ROM_OPTIONS), false, () -> go(Screen.ROM_OPTIONS))
-            .setMark(gameSettingsMark(e.tid, e.console()));
+        if (Theme.newUi)
+            pageSections(e.tid, e.console(), e.title());
+        else
+            pill(buttons, null, getString(R.string.ROM_OPTIONS), false, () -> go(Screen.ROM_OPTIONS))
+                .setMark(gameSettingsMark(e.tid, e.console()));
         homePrimary = play;
         defaultFocus = play;
         startAction = () -> launchRom(e);
@@ -9504,6 +9660,9 @@ public class LauncherActivity extends Activity {
         gameTabs = java.util.Arrays.copyOf(ids, n);
         if (gameTab >= n)
             gameTab = 0;
+        if (manageTab)
+            gameTab = n - 1;
+        manageTab = false;
         int tabId = gameTabs[gameTab];
         gameCounts = () -> gameTabsBar(key, con, all);
         gameCounts.run();
@@ -9558,7 +9717,8 @@ public class LauncherActivity extends Activity {
                 saveTransferRows(list, key);
             }
         }
-        defaultFocus = first;
+        if (first != null || defaultFocus == null)
+            defaultFocus = first;
         l1Action = () -> switchGameTab(-1);
         r1Action = () -> switchGameTab(1);
         yAction = () -> resetGameSettings(key, con);
@@ -9988,7 +10148,11 @@ public class LauncherActivity extends Activity {
      * cloud drive such as Google Drive.
      */
     private void saveTransferRows(LinearLayout list, String key) {
+        int at = list.getChildCount();
         cloudRow(list);
+        if (wantSaves && list.getChildCount() > at)
+            defaultFocus = list.getChildAt(at);
+        wantSaves = false;
         Storage.Dirs dirs = storageDirs();
         int n = 0;
         if (key == null)
