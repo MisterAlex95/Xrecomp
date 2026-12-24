@@ -1689,7 +1689,18 @@ inputs, four textures (set 0) and one block of constants (set 1), and
 compiled ahead (`vk_shaders/tri.vert`, `tools/gen_vk_shaders.sh`). A pipeline is
 made per shader and render state (`nv2a_vk_pipe.c`); what titles change all the
 time (viewport, scissor, blend colour, depth bias, stencil masks and reference)
-is dynamic. For now they compile where they are first drawn.
+is dynamic.
+
+**When they compile, and what is kept.** On a thread of their own, by OpenGL's
+rules and variables: a batch waits up to 4 ms for its pipeline
+(`RECOMP_GPU_SHADER_WAIT_MS`), 8 ms a frame, and is then left out until it is
+there. `RECOMP_GPU_ASYNC_SHADERS=0` makes them at the draw. Two files in
+`<save dir>/shadercache/<title id>/` (`nv2a_vk_store.c`): `vulkan.list`, the
+SPIR-V of every shader and the state of every pipeline, written as they appear;
+`vulkan.cache`, the driver's own pipeline cache, for this very driver only. The
+next run makes the list's pipelines ahead, from its first frame; a batch that
+needs one goes before the others. A new glslang needs a new `STORE_VERSION`. A
+file cut short or damaged costs what was after the damage.
 
 **Vertex programs and the fixed-function unit** run on the GPU, from OpenGL's
 generator too (`nv2a_gl_vsh.c`, `NV2A_GL_VSH_VULKAN`). Differences that matter:

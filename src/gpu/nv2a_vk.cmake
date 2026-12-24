@@ -8,6 +8,7 @@ set(NV2A_VK_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_geom.c
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_glsl.cpp
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_pipe.c
+    ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_store.c
     ${CMAKE_CURRENT_LIST_DIR}/nv2a_vk_tex.c
     ${_nv2a_vk_root}/consoles/n64/runtime/n64_vk_driver.c)
 set(NV2A_VK_INCLUDES ${_nv2a_vk_root}/third_party/parallel-rdp/vulkan-headers/include)

@@ -4,7 +4,7 @@
  * have nothing to say.
  *
  * TEST_CASE=none: no Vulkan driver: RECOMP_GPU=vulkan installs OpenGL. TEST_CASE=lost: the device is lost between two
- * frames: OpenGL is registered in its place and draws. TEST_PICTURES=dir writes every picture as <dir>/<gl|vk>-<n>.bmp.
+ * frames: OpenGL is registered in its place and draws. TEST_CASE=kept: shaders and pipelines from one run to the next. TEST_PICTURES=dir writes every picture as <dir>/<gl|vk>-<n>.bmp.
  *
  * Most scenes are batches drawn at random from a fixed seed, a picture every few: textures of every format, combiners,
  * stage modes, blending, depth, stencil, culling, points, lines, targets sampled. There a few pixels of a picture may
@@ -20,9 +20,12 @@
 #include "nv2a_gpu.h"
 #include "nv2a_vk.h"
 #include "nv2a_hash.h"
+#include "nv2a_vk_pipe.h"
 #include "d3d/d3d8_swizzle.h"
 
 #include <stdint.h>
+#include <time.h>
+#include <unistd.h>
 
 #define MEM_BYTES (16u << 20)
 static uint8_t *s_mem;
@@ -32,7 +35,7 @@ static int s_fail;
 
 /* What the back ends call. */
 ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)s_mem; }
-const char *xbox_path_save_dir_utf8(void) { return NULL; }
+const char *xbox_path_save_dir_utf8(void) { return getenv("TEST_SAVE_DIR"); }
 void xbox_HostThreadFloat(const char *role) { (void)role; }
 /* What the executor would call. */
 uint32_t g_xbox_image_lo, g_xbox_image_hi, g_xbox_stack_base, g_xbox_stack_size;
@@ -1487,6 +1490,105 @@ static int skip(const char *why)
     return need && strcmp(need, "1") == 0 ? 1 : 77;
 }
 
+/* ---- what is kept from one run to the next ----------------------------------- */
+
+static void cut(const char *dir, const char *name, long by, int flip)
+{
+    char p[600];
+    FILE *f;
+    long n;
+
+    snprintf(p, sizeof p, "%s/shadercache/00000000/%s", dir, name);
+    f = fopen(p, "r+b");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    CHECK(n > by + 40);
+    if (flip) {
+        fseek(f, n / 2, SEEK_SET);
+        fputs("not what was here", f);
+    }
+    fclose(f);
+    CHECK(truncate(p, n - by) == 0);
+}
+
+/* Scenes 9 and 21 on Vulkan alone, `runs` times without a break; the last one's pictures are to be the first call's. */
+static NvVkPipeStats kept_run(const char *what, int runs)
+{
+    NvVkPipeStats s;
+    uint32_t i, bad = 0, n;
+
+    memset(&s, 0, sizeof s);
+    s_side = s_npic[0] ? 1 : 0;
+    if (!nv2a_vk_install(NULL))
+        return s;
+    while (runs--) {
+        for (i = 0; i < s_npic[s_side]; i++)
+            free(s_pic[s_side][i].px);
+        s_npic[s_side] = 0;
+        run_scene(9);
+        run_scene(21);
+        for (i = 0; runs && i < 100; i++) {     /* let the worker finish */
+            struct timespec t = { 0, 100000000 };
+            uint32_t made = nv_vk_pipe_stats().made;
+            nanosleep(&t, NULL);
+            if (nv_vk_pipe_stats().made == made && i > 3)
+                break;
+        }
+    }
+    s = nv_vk_pipe_stats();
+    CHECK(nv_vk_errors() <= 0);
+    nv2a_vk_uninstall();
+    for (i = 0; s_side && i < s_npic[0]; i++) {
+        n = s_pic[0][i].w * s_pic[0][i].h;
+        bad += i >= s_npic[1] || s_pic[1][i].w * s_pic[1][i].h != n || memcmp(s_pic[0][i].px, s_pic[1][i].px, n * 4) != 0;
+    }
+    printf("%-34s %4u shaders compiled, %4u from disk; %4u pipelines made, %4u ahead; %u ms waited; %u of %u pictures"
+           " differ\n", what, s.compiled, s.loaded, s.made, s.ahead, s.waited_us / 1000, bad, s_npic[0]);
+    CHECK(bad == 0);
+    return s;
+}
+
+static int kept(void)
+{
+    char dir[] = "/tmp/nv2a-vk-XXXXXX", rm[64];
+    NvVkPipeStats a, b;
+
+    if (!mkdtemp(dir))
+        return 1;
+    setenv("TEST_SAVE_DIR", dir, 1);
+    setenv("RECOMP_GPU_ASYNC_SHADERS", "1", 1);
+    setenv("RECOMP_GPU_SHADER_WAIT_MS", "600000", 1);
+    a = kept_run("nothing on disk", 1);
+    if (!a.made)
+        return skip("no Vulkan device");
+    CHECK(a.compiled > 20 && !a.loaded && !a.ahead);
+    b = kept_run("the same again", 1);
+    CHECK(!b.compiled && b.loaded == a.compiled && b.made + b.ahead == a.made && b.ahead);
+    cut(dir, "vulkan.list", 100, 0);
+    cut(dir, "vulkan.cache", 10, 0);
+    b = kept_run("a list and a cache cut short", 1);
+    CHECK(b.compiled <= 1 && b.made + b.ahead == a.made);
+    cut(dir, "vulkan.list", 0, 1);
+    cut(dir, "vulkan.cache", 0, 1);
+    b = kept_run("bytes changed in both", 1);
+    CHECK(b.compiled && b.compiled < a.compiled && b.made + b.ahead == a.made);
+    setenv("RECOMP_GPU_ASYNC_SHADERS", "0", 1);
+    b = kept_run("without the worker", 1);
+    CHECK(!b.compiled && b.made == a.made && !b.ahead);
+    setenv("RECOMP_GPU_ASYNC_SHADERS", "1", 1);
+    setenv("RECOMP_GPU_SHADER_CACHE", "0", 1);
+    setenv("RECOMP_GPU_SHADER_WAIT_MS", "0", 1);
+    b = kept_run("never waiting, the second time", 2);
+    CHECK(!b.loaded && !b.waited_us && b.made == a.made);
+    snprintf(rm, sizeof rm, "rm -r %s", dir);
+    CHECK(system(rm) == 0);
+    printf("%s\n", s_fail ? "FAILED" : "ok");
+    return s_fail;
+}
+
 int main(void)
 {
     const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES"), *only = getenv("TEST_SCENE");
@@ -1500,6 +1602,8 @@ int main(void)
     if (getenv("TEST_WINDOW"))
         nv2a_gpu_set_display_size(1280, 960);
 
+    if (which && strcmp(which, "kept") == 0)
+        return kept();
     if (which) {
         int lost = strcmp(which, "lost") == 0;
         setenv("RECOMP_GPU", "vulkan", 1);

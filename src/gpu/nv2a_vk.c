@@ -155,7 +155,7 @@ static struct {
 
 static struct {
     uint32_t frames, clears, passes, submits, readbacks, seeds, seeds_skipped, merges, resolves, draws, tris, left_out,
-             programs, rt_direct, rt_copies, shadows;
+             programs, later, rt_direct, rt_copies, shadows;
 } s_st;
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -1750,8 +1750,14 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     nv2a_gl_shader_key(ps, rs, tex, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;
     kind = (rt ? NV_VK_COLOR : 0) | (d ? NV_VK_DEPTH : 0);
-    pipe = nv_vk_pipe(&key, rs, b->prim, rt ? rt->l.bpp : 4, kind, pb ? &prog.in : NULL, render_pass(kind, 0, 0, 0));
-    if (!pipe || (!pb && !(p = nv_vk_stream((size_t)count * sizeof *b->full, sizeof *b->full, &buf, &off)))) {
+    st = nv_vk_pipe(&key, rs, b->prim, rt ? rt->l.bpp : 4, kind, pb ? &prog.in : NULL, &pipe);
+    if (st == NV_VK_PIPE_CPU)
+        return 0;
+    if (st == NV_VK_PIPE_LATER) {
+        s_st.later++;
+        return 1;
+    }
+    if (st != NV_VK_PIPE_READY || (!pb && !(p = nv_vk_stream((size_t)count * sizeof *b->full, sizeof *b->full, &buf, &off)))) {
         s_st.left_out++;
         return 1;
     }
@@ -1987,22 +1993,26 @@ static void vk_flip(void)
 {
     if (!nv_vk_dead())
         (void)submit();                 /* the GPU starts on what is left */
+    nv_vk_pipe_frame();
     s_frame++;
     s_st.frames++;
     if (s_verbose ? s_frame % 60 == 0 : s_frame % 600 == 0) {
-        uint32_t up, kb, sh, pi, us, vn, vkb, vh, held, hkb;
+        static NvVkPipeStats was;
+        NvVkPipeStats p = nv_vk_pipe_stats();
+        uint32_t up, kb, vn, vkb, vh, held, hkb;
         nv_vk_geom_stats(&vn, &vkb, &vh, &held, &hkb);
         nv_vk_tex_stats(&up, &kb);
-        nv_vk_pipe_stats(&sh, &pi, &us);
-        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn), %u triangles, %u clears, %u passes, %u submits,"
+        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn, %u waiting for their pipeline), %u triangles, %u clears, %u passes, %u submits,"
                         " %u read-backs, %u seeds (%u skipped), %u CPU writes merged, %u resolves,"
                         " %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
-                        " %u shaders and %u pipelines made in %u ms, %u vertex ranges sent (%u KB, %u KB hashed;"
+                        " %u shaders compiled (%u from disk), %u pipelines made (%u ahead), %u us waited, %u vertex ranges sent (%u KB, %u KB hashed;"
                         " %u held, %u KB)\n",
-                s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
+                s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.later, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
                 s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, up, kb, s_st.rt_direct,
-                s_st.rt_copies, s_st.shadows, sh, pi, us / 1000, vn, vkb, vh, held, hkb);
+                s_st.rt_copies, s_st.shadows, p.compiled - was.compiled, p.loaded - was.loaded,
+                p.made - was.made, p.ahead - was.ahead, p.waited_us - was.waited_us, vn, vkb, vh, held, hkb);
         memset(&s_st, 0, sizeof s_st);
+        was = p;
     }
     if (nv_vk_dead()) {
         void (*next)(void) = s_on_lost;
@@ -2055,13 +2065,14 @@ static VkShaderModule shader(const uint32_t *code, size_t size)
 
 static int objects_make(void)
 {
+    VkRenderPass pass[4] = { VK_NULL_HANDLE, render_pass(1, 0, 0, 0), render_pass(2, 0, 0, 0), render_pass(3, 0, 0, 0) };
     VkPushConstantRange pr = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 };
     VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &pr };
 
     s_clear_vs = shader(spv_clear_vert, sizeof spv_clear_vert);
     s_clear_fs = shader(spv_clear_frag, sizeof spv_clear_frag);
-    return s_clear_vs && s_clear_fs
-        && vk.CreatePipelineLayout(vk.device, &li, NULL, &s_clear_layout) == VK_SUCCESS;
+    return s_clear_vs && s_clear_fs && pass[1] && pass[2] && pass[3]
+        && vk.CreatePipelineLayout(vk.device, &li, NULL, &s_clear_layout) == VK_SUCCESS && nv_vk_pipe_start(pass);
 }
 
 int nv2a_vk_install(void (*on_lost)(void))
@@ -2073,7 +2084,7 @@ int nv2a_vk_install(void (*on_lost)(void))
         fprintf(stderr, "  [GPUVK] Vulkan cannot be used: %s\n", why);
         return 0;
     }
-    if (!objects_make() || !nv_vk_pipe_start()) {
+    if (!objects_make()) {
         fprintf(stderr, "  [GPUVK] Vulkan cannot be used: %s refuses the first shaders\n", vk.props.deviceName);
         nv2a_vk_uninstall();
         return 0;

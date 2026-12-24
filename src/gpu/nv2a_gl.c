@@ -65,6 +65,7 @@
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
 #include "nv2a_hash.h"         /* nv2a_hash4 */
+#include "nv2a_shader_dir.h"
 #include "nv2a_rt.h"           /* guest surface <-> RGBA pixels, shared with nv2a_vk.c */
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
 #include "host_measure.h"          /* what the Benchmark compares and counts */
@@ -2788,32 +2789,6 @@ static void pl_flush(void);
 static int s_async;                 /* how programs compile (XBA-310): NV_ASYNC_* below */
 static uint32_t s_wait_max_us, s_wait_left_us;
 
-static void mkdir_p(char *path)
-{
-    char *q;
-
-    for (q = path + 1; *q; q++)
-        if (*q == '/') {
-            *q = 0;
-            mkdir(path, 0755);
-            *q = '/';
-        }
-    mkdir(path, 0755);
-}
-
-/* The title ID from the XBE certificate (header mapped at 0x10000, the
- * certificate's address at +0x118, the ID at +8 in it). */
-static uint32_t title_id(void)
-{
-    uint32_t cert = 0, id = 0;
-
-    memcpy(&cert, guest(0x00010118u), 4);
-    if (cert < 0x00010000u || cert >= 0x04000000u)
-        return 0;
-    memcpy(&id, guest(cert + 8), 4);
-    return id;
-}
-
 static void pc_path(uint64_t h, char *out, size_t n, const char *ext)
 {
     snprintf(out, n, "%s/%016llX.%s", s_pc_dir, (unsigned long long)h, ext);
@@ -2841,8 +2816,7 @@ static void pc_init(void)
     }
     snprintf(s_pc_renderer, sizeof s_pc_renderer, "%s", (const char *)glGetString(GL_RENDERER));
     snprintf(s_pc_version, sizeof s_pc_version, "%s", (const char *)glGetString(GL_VERSION));
-    snprintf(s_pc_dir, sizeof s_pc_dir, "%s/shadercache/%08X", save, title_id());
-    mkdir_p(s_pc_dir);
+    (void)nv2a_shader_dir(s_pc_dir, sizeof s_pc_dir);
     if ((d = opendir(s_pc_dir)) != NULL) {
         while ((de = readdir(d)) != NULL) {
             char *end;

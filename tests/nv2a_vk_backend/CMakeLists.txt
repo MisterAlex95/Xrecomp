@@ -62,3 +62,5 @@ vk_test(nv2a-vk-visible TEST_SCENE=22)
 # OpenGL takes over: no Vulkan driver at the start, and a device lost between two frames.
 vk_test(nv2a-vk-none TEST_CASE=none VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json)
 vk_test(nv2a-vk-lost TEST_CASE=lost)
+# Shaders and pipelines kept on disk and made by the worker.
+vk_test(nv2a-vk-kept TEST_CASE=kept)

@@ -33,7 +33,8 @@
     F(CreateImageView) F(DestroyImageView) \
     F(CreateRenderPass) F(DestroyRenderPass) F(CreateFramebuffer) F(DestroyFramebuffer) \
     F(CreateShaderModule) F(DestroyShaderModule) F(CreatePipelineLayout) F(DestroyPipelineLayout) \
-    F(CreatePipelineCache) F(DestroyPipelineCache) F(CreateGraphicsPipelines) F(DestroyPipeline) \
+    F(CreatePipelineCache) F(DestroyPipelineCache) F(GetPipelineCacheData) \
+    F(CreateGraphicsPipelines) F(DestroyPipeline) \
     F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyImage) F(CmdBlitImage) \
     F(CmdClearColorImage) F(CmdClearDepthStencilImage) F(CmdBeginRenderPass) F(CmdEndRenderPass) \
     F(CmdClearAttachments) F(CmdBindPipeline) F(CmdSetViewport) F(CmdSetScissor) F(CmdPushConstants) F(CmdDraw) \
