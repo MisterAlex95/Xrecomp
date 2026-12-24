@@ -3414,7 +3414,7 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    /** « New interface (trial) », and with it on its « Appearance »: both change this screen at once. */
+    /** « New interface », and with it on its « Appearance »: both change this screen at once. */
     private void newUiRows(LinearLayout list) {
         MenuRow r = settingRow(list, getString(R.string.NEW_UI), getString(R.string.NEW_UI_DETAIL));
         r.setChoices(new String[] { getString(R.string.VAL_ON), getString(R.string.VAL_OFF) });

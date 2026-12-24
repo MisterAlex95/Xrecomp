@@ -201,6 +201,8 @@ public class GameMenuTest {
 
     @Before
     public void setUp() {
+        // the old interface's drawer; the new one's band: GameMenuBandTest
+        GameStore.setNewUi(RuntimeEnvironment.getApplication(), false);
         build();
     }
 

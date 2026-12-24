@@ -51,6 +51,7 @@ public class TroubleTest {
     @Test
     public void notesSayAReasonAndKeepTheWords() {
         IOException full = new IOException("write failed: ENOSPC (No space left on device)");
+        GameStore.setNewUi(app, false);
         assertEquals("the old interface is unchanged", full.getMessage(), Trouble.why(app, full));
         assertEquals("", Trouble.last(app));
         GameStore.setNewUi(app, true);

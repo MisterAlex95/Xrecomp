@@ -74,6 +74,7 @@ public class LauncherLibraryTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         // All files access (Environment.isExternalStorageManager: the app op's default mode, then the permission).
         shadowOf(app).grantPermissions(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE);
         root = tmp.newFolder("xbox");

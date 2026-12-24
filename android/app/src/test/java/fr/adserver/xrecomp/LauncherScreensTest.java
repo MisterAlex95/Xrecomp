@@ -62,6 +62,7 @@ public class LauncherScreensTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         writeXbe(TestSupport.xbe(0x4D530004, "Sample Game"));
         ActivityManager am = app.getSystemService(ActivityManager.class);
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
