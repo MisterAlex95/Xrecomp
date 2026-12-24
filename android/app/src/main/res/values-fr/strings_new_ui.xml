@@ -182,4 +182,16 @@
     <string name="DISC_PLAYED">%1$s de jeu</string>
     <string name="DISC_PAUSE">Touchez le disque pour faire une pause</string>
     <string name="DISC_RESUME">Touchez le disque pour reprendre</string>
+    <string name="PANEL_PAD">Manette</string>
+    <string name="PANEL_PAD_DETAIL">Vos appuis s\'allument en direct</string>
+    <string name="PAD_NOTHING">Appuyez sur un bouton</string>
+    <string name="PAD_AND">%1$s et %2$s</string>
+    <string name="PAD_UP">haut</string>
+    <string name="PAD_DOWN">bas</string>
+    <string name="PAD_LEFT">gauche</string>
+    <string name="PAD_RIGHT">droite</string>
+    <string name="PAD_L2">gâchette gauche</string>
+    <string name="PAD_R2">gâchette droite</string>
+    <string name="PAD_L3">stick gauche</string>
+    <string name="PAD_R3">stick droit</string>
 </resources>

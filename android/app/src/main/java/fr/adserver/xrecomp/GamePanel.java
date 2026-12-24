@@ -42,6 +42,9 @@ final class GamePanel extends CompanionPanel {
 
         boolean menuOpen();
 
+        /** What is pressed on the pad now. */
+        PadWatch pad();
+
         /** Pauses the game, or goes on: the menu opens or closes above. */
         void pause();
 

@@ -310,6 +310,27 @@ public class GalleryTest {
     }
 
     @Test
+    public void pad() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            game.pad.clear();
+            Gallery g = only(PadPanel.KIND);
+            PadPanel p = (PadPanel)((ModuleView)g.shown()).module();
+            assertEquals(app.getString(R.string.PAD_NOTHING), p.words(game.pad.held()));
+            idle(1000);
+            assertFalse("nothing pressed, nothing drawn", p.step(false));
+            game.pad.key(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BUTTON_A));
+            game.pad.lx = 0.7f;
+            game.pad.ly = -0.7f;
+            game.pad.rt = 0.77f;
+            assertEquals(app.getString(R.string.PAD_AND, "A", app.getString(R.string.PAD_R2)), p.words(game.pad.held()));
+            shot(g, "pad-" + lang);
+            game.pad.key(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BUTTON_A));
+            assertEquals(PadWatch.R2, game.pad.held());
+        }
+    }
+
+    @Test
     public void ambienceIsLegibleOnAnyPicture() {
         for (int colour : new int[] { 0xFFFFFFFF, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF, 0xFF000000 }) {
             game.frame = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888);

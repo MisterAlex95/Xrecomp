@@ -396,6 +396,13 @@ public class SecondScreenTest {
             return open;
         }
 
+        final PadWatch pad = new PadWatch();
+
+        @Override
+        public PadWatch pad() {
+            return pad;
+        }
+
         @Override
         public void pause() {
             open = !open;

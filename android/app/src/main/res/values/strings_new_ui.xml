@@ -181,4 +181,16 @@
     <string name="DISC_PLAYED">%1$s played</string>
     <string name="DISC_PAUSE">Touch the disc to pause</string>
     <string name="DISC_RESUME">Touch the disc to go on</string>
+    <string name="PANEL_PAD">Controller</string>
+    <string name="PANEL_PAD_DETAIL">What you press lights up</string>
+    <string name="PAD_NOTHING">Press a button</string>
+    <string name="PAD_AND">%1$s and %2$s</string>
+    <string name="PAD_UP">up</string>
+    <string name="PAD_DOWN">down</string>
+    <string name="PAD_LEFT">left</string>
+    <string name="PAD_RIGHT">right</string>
+    <string name="PAD_L2">left trigger</string>
+    <string name="PAD_R2">right trigger</string>
+    <string name="PAD_L3">left stick</string>
+    <string name="PAD_R3">right stick</string>
 </resources>

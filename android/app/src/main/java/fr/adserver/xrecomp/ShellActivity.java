@@ -42,6 +42,7 @@ public class ShellActivity extends SDLActivity {
     private CompanionPanel panel;
     /** The new interface's pages of the bottom screen, panel being the first one (docs « The gallery »). */
     private Gallery gallery;
+    private final PadWatch padWatch = new PadWatch();
     private GameMenu menu;
     /** The overlay pad both the companion panel and the on-screen pad drive (XBA-42). */
     private final OverlayMixer mixer = new OverlayMixer(new NativeOverlay(this));
@@ -525,6 +526,7 @@ public class ShellActivity extends SDLActivity {
             companion.stop();   // the panel's onDetachedFromWindow releases its buttons
         if (touch != null)
             touch.stop();       // hidden, fingers released
+        padWatch.clear();       // the releases go elsewhere
         overlayOff();           // and again here, whatever happened to the panel
         panel = null;
         gallery = null;
@@ -591,6 +593,7 @@ public class ShellActivity extends SDLActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (touch != null && touch.editor != null)   // the touch layout editor (XBA-207) takes every key
             return touch.editor.key(e) || super.dispatchKeyEvent(e);
+        padWatch.key(e);
         if (touch != null)
             touch.onKey(e);   // a controller used hides the Auto on-screen pad
         if (menu != null && menu.dispatchKey(e))
@@ -600,6 +603,7 @@ public class ShellActivity extends SDLActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        padWatch.motion(e);
         if (touch != null)
             touch.onMotion(e);
         if (menu != null && menu.dispatchMotion(e))
@@ -1177,6 +1181,11 @@ public class ShellActivity extends SDLActivity {
         @Override
         public boolean menuOpen() {
             return menu.isOpen();
+        }
+
+        @Override
+        public PadWatch pad() {
+            return padWatch;
         }
 
         @Override
