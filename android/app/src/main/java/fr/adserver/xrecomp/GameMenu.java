@@ -2078,6 +2078,32 @@ final class GameMenu {
         list.addView(r, rowParams());
     }
 
+    /** The second screen's Save and Load: as the menu's slots, with their message on the main screen. */
+    void panelSlot(int slot, boolean save) {
+        if (save)
+            saveSlot(slot);
+        else
+            loadSlot(slot, true, null);
+    }
+
+    void panelFastForward() {
+        toggleFastForward();
+    }
+
+    boolean statesOffered() {
+        return statesSupported();
+    }
+
+    /** As the menu's row: with save states, or for a title that fast-forwards without them. */
+    boolean fastForwardOffered() {
+        return statesSupported() || fastForwardSupported();
+    }
+
+    /** The volume the sound comes back to. */
+    int volumeBeforeMute() {
+        return volumeBeforeMute > 0 ? volumeBeforeMute : 100;
+    }
+
     private void saveSlot(int slot) {
         int code = host.saveState(slot);
         Log.i(LauncherActivity.TAG, "shell: menu: save state slot " + slot + ": " + code);

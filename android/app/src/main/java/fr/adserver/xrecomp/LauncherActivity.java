@@ -584,6 +584,11 @@ public class LauncherActivity extends Activity {
             if (e != null)
                 libraryPrimary(e);
         });
+        companion.newUi(() -> fromPanel(this::leavePrepare), d -> {
+            MenuRow r = explained;
+            if (r != null && r.cycler != null && r.isAttachedToWindow() && sheet == null)
+                fromPanel(() -> r.cycler.step(d));
+        });
 
         show(first);
         if (noData != null)
@@ -1196,6 +1201,7 @@ public class LauncherActivity extends Activity {
         prepPct = prepMsg = prepEta = prepCaption = prepDetail = null;
         prepProgress = null;
         homePrimary = null;
+        pageTiles.clear();
         homeStatus = null;
         homeChip = null;
         directStatus = null;
@@ -1291,10 +1297,19 @@ public class LauncherActivity extends Activity {
             buildUpdate();
             break;
         }
+        explainedNow = false;
+        explained = null;
         restoreFocus(false);
+        if (Theme.newUi && companion != null && !explainedNow && focusTarget() instanceof MenuRow) {
+            describing = (MenuRow)focusTarget();   // after a touch nothing has the focus: the row it would have
+            if (describing.getOnFocusChangeListener() != null)
+                describing.getOnFocusChangeListener().onFocusChange(describing, true);
+            describing = null;
+        }
         if (companion != null && (s == Screen.SETUP || s == Screen.HELP || s == Screen.DEMO))
             companionGuide(s);   // the bottom screen: the step's or the question's drawing, two touch actions
-        else if (companion != null && s != Screen.HOME && s != Screen.LIBRARY && s != Screen.PREPARE)
+        else if (companion != null && s != Screen.HOME && s != Screen.LIBRARY && s != Screen.PREPARE
+                 && !(Theme.newUi && (s == Screen.ROM_HOME || explainedNow)))
             companion.artOnly();   // the bottom screen: the game's art alone
         // A library folder read as files: a (stat-only) rescan each time the library opens.
         if (s == Screen.LIBRARY && was != Screen.LIBRARY && Library.anyFolderPath(this))
@@ -1810,6 +1825,7 @@ public class LauncherActivity extends Activity {
                 extraColor = Theme.TEXT_FAINT;
             }
         }
+        explain(text, extra, extraColor);
         if (text != null && !text.isEmpty())
             desc.addView(Theme.body(this, text), lp(MATCH, WRAP));
         if (extra != null && !extra.isEmpty()) {
@@ -1835,6 +1851,52 @@ public class LauncherActivity extends Activity {
     private String kv(int label, String value) {
         return getString(R.string.KV_LINE, getString(label), value);
     }
+
+    /** The row the second screen explains (the new interface), and whether this screen has shown one. */
+    private MenuRow explained, describing;
+    private boolean explainedNow;
+
+    private void explain(String text, String extra, int extraColor) {
+        View f = describing != null ? describing : getCurrentFocus();
+        explain(f instanceof MenuRow ? (MenuRow)f : null, text, extra, extraColor);
+    }
+
+    private void explain(MenuRow r, String text, String extra, int extraColor) {
+        if (!Theme.newUi || companion == null || screen == Screen.LIBRARY || screen == Screen.SETUP
+            || screen == Screen.HELP || screen == Screen.DEMO || screen == Screen.HOME || screen == Screen.ROM_HOME)
+            return;
+        if (explained != null && explained != r)
+            explained.onValue = null;
+        explained = r;
+        if (r == null)
+            return;
+        explainedNow = true;
+        Runnable show = () -> companion.explain(r.title, r.value, r.cycler != null, text, extra, extraColor, compare);
+        r.onValue = () -> {
+            if (explained == r)
+                show.run();
+        };
+        show.run();
+    }
+
+    /**
+     * Something touched on the second screen, done on this one: an open sheet closes first, and the pad finds its place
+     * again at once (a touch takes the focus away from the views).
+     */
+    private void fromPanel(Runnable run) {
+        if (isDestroyed())
+            return;
+        lastInputAt = clock.getAsLong();
+        if (sheet != null)
+            closeSheet(false);
+        feedback.play(UiFeedback.Cue.SELECT, host);
+        run.run();
+        if (sheet == null && (focused() == null || !focused().isAttachedToWindow()))
+            restoreFocus(true);
+    }
+
+    /** What the page's tiles are, for the second screen: filled as the page is built. */
+    private final List<PagePanel.Tile> pageTiles = new ArrayList<>();
 
     private void onFocus(View v, Runnable fill) {
         v.setOnFocusChangeListener((view, has) -> {
@@ -2719,6 +2781,7 @@ public class LauncherActivity extends Activity {
         t.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, t);
         t.setOnClickListener(v -> click.run());
         flow.addView(focusable(t));
+        pageTiles.add(new PagePanel.Tile(icon, getString(name), sub, () -> fromPanel(click)));
     }
 
     /**
@@ -3062,6 +3125,7 @@ public class LauncherActivity extends Activity {
         homePrimary = play;
         homePills(buttons);
         if (companion != null) {
+            companionPage(tid != null ? tid : title, play);
             companion.art(st == State.NONE ? null : art);
             companion.home(st == State.NONE ? "" : title,
                            statusText != null ? statusText : getString(R.string.STATE_READY),
@@ -5820,7 +5884,7 @@ public class LauncherActivity extends Activity {
         LinearLayout info = romEntry != null
                             ? hero(title, romEntry.tid, LibraryScreen.artLoader(getFilesDir(), romEntry))
                             : hero(title, false);
-        if (companion != null)
+        if (companion != null && (!Theme.newUi || prepGoing(readPrepStatus())))
             companion.preparing(prepTid(), title);
         prepStatus = (Widgets.Chip)heroLine(info, getString(R.string.PREPARE_STARTING), Theme.OK);
 
@@ -5878,6 +5942,15 @@ public class LauncherActivity extends Activity {
             if (Theme.newUi && PrepareProtocol.FAILED.equals(s.state))
                 foldedDetail(info, buttons);
             defaultFocus = retry;
+            if (Theme.newUi && companion != null) {   // the bottom screen: what went wrong, and the way on
+                pageTiles.clear();
+                companion.prepareLine(null);
+                pageTiles.add(new PagePanel.Tile(Icon.COPY, getString(R.string.SHARE_LOG), null, () -> fromPanel(this::shareLog)));
+                pageTiles.add(new PagePanel.Tile(Icon.BACK, getString(R.string.HINT_BACK), null, () -> fromPanel(this::back)));
+                companionPage(prepTid() == null ? title : prepTid(), retry);
+                companion.home(title, getString(cancelled ? R.string.PREPARE_CANCELLED_HEAD : R.string.PREPARE_FAILED_HEAD),
+                               cancelled ? Theme.WARN : Theme.ERROR, true, retry.title);
+            }
             yAction = this::shareLog;
             addHint("A", R.string.HINT_SELECT, this::clickFocused);
             addHint("Y", R.string.SHARE_LOG, this::shareLog);
@@ -6289,6 +6362,8 @@ public class LauncherActivity extends Activity {
         poller.postDelayed(pollTick, PREPARE_POLL_MS);
         if (++netPolls % LIBRARY_POLL_EVERY == 0)
             netPoll();
+        if (Theme.newUi && companion != null && companion.screen().isShowing() && screen != Screen.PREPARE)
+            companion.prepareLine(prepareLine());
         if (screen == Screen.DIRECT) {
             directPoll();
         } else if (screen == Screen.PREPARE) {
@@ -6538,6 +6613,7 @@ public class LauncherActivity extends Activity {
         addHint("B", R.string.LIB_TITLE, this::back);
         favouriteHint(e);   // XBA-206
         if (companion != null) {
+            companionPage(e.tid, play);
             companion.art(ArtCache.get(e.tid, coverLoader, ArtCache.px(Theme.ART), b -> {
                 if (b != null && companion != null && screen == Screen.ROM_HOME && romEntry != null
                     && e.tid.equals(romEntry.tid))
@@ -7772,13 +7848,12 @@ public class LauncherActivity extends Activity {
             PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(this, e.tid));
             return e.title() + " · " + (s != null && s.running() ? progressLine(s) : LibraryScreen.chipText(this, e));
         }
-        return null;
+        PrepareProtocol.Status s = screen == Screen.LIBRARY ? null : readPrepStatus();   // started from its page
+        return s != null && s.running() && prepGoing(s) ? prepTitle() + " · " + progressLine(s) : null;
     }
 
     /** The selected game being prepared: its step and what is left, each time the launcher polls. */
     private void shelfProgress() {
-        if (companion != null && shelves != null)
-            companion.prepareLine(prepareLine());
         LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
         if (e == null || e.chip != GameState.Chip.PREPARING)
             return;
@@ -8796,6 +8871,13 @@ public class LauncherActivity extends Activity {
                 libCompanion(e);
         });
         companion.noRows();
+        if (Theme.newUi && shelves == null) {   // the grid: the game, its page and the library's options
+            List<PagePanel.Tile> t = new ArrayList<>();
+            if (e.remote == null)
+                t.add(new PagePanel.Tile(Icon.INFO, getString(R.string.SHELF_PAGE), null, () -> fromPanel(() -> openGame(e))));
+            t.add(new PagePanel.Tile(Icon.SLIDERS, getString(R.string.HINT_OPTIONS), null, () -> fromPanel(this::openOptions)));
+            companion.page(t, Poster.hue(e.tid), null);
+        }
         if (shelves != null) {   // the new interface: the plan of the rows under the game
             List<String> names = new ArrayList<>(), counts = new ArrayList<>();
             for (LibraryShelves.Shelf s : shelves.shelves()) {
@@ -8812,6 +8894,12 @@ public class LauncherActivity extends Activity {
         }
         companion.library(e.title(), LibraryScreen.chipText(this, e), LibraryScreen.chipColor(e), art,
                           primaryLabel(e));
+    }
+
+    /** The second screen's page: the same tiles, and the button that is the page's main one. */
+    private void companionPage(String key, Widgets.PillButton main) {
+        if (Theme.newUi)
+            companion.page(new ArrayList<>(pageTiles), Poster.hue(key), () -> fromPanel(main::performClick));
     }
 
     /** « Ready · Yesterday · 12 h 40 min played »: the focused game's state, and when it was played. */
@@ -8908,6 +8996,7 @@ public class LauncherActivity extends Activity {
         homePills(buttons);
 
         if (companion != null) {
+            companionPage(e.tid, play);
             companion.art(art);
             companion.home(title, chipText, chipColor, primaryLabel(e) != null, play.title);
         }

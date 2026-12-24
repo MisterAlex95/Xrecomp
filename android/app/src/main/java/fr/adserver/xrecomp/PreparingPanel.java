@@ -17,7 +17,7 @@ final class PreparingPanel extends PanelView {
         PrepareProtocol.Status status();
     }
 
-    static final int CANCEL = 1;
+    static final int CANCEL = 1, BROWSE = 2;
     static final long DIM_MS = 30_000;
     /** The stages' drawing is made for the main screen's sizes: larger here. */
     private static final float STAGES_SCALE = 1.3f;
@@ -30,6 +30,7 @@ final class PreparingPanel extends PanelView {
     private PrepareProtocol.Status status;
     private String batteryText = "", lastJson = "";
     private boolean cancelSent;
+    private Runnable browse;
 
     PreparingPanel(Context c, String title, Source source, Runnable cancel) {
         super(c, DIM_MS);
@@ -38,6 +39,19 @@ final class PreparingPanel extends PanelView {
         this.cancel = cancel;
         buttons.add(new Button(CANCEL, Kind.HOLD, 420, 680, 820, 800, null, c.getString(R.string.PANEL_HOLD_CANCEL),
                                null));
+    }
+
+    /**
+     * The new interface: a first button leaves the Preparing screen, so the launcher can be browsed while it goes on;
+     * the stop button, held, sits beside it.
+     */
+    void browse(Runnable run) {
+        browse = run;
+        Button b = new Button(BROWSE, Kind.TAP, 80, 720, 700, 850, null,
+                              getContext().getString(R.string.PANEL_KEEP_BROWSING), null);
+        b.accent = true;
+        buttons.add(0, b);
+        button(CANCEL).r.set(730, 720, 1160, 850);
     }
 
     /** The Prepare's status file of a title. */
@@ -51,6 +65,10 @@ final class PreparingPanel extends PanelView {
 
     @Override
     protected void onAction(Button b) {
+        if (b.id == BROWSE) {
+            browse.run();
+            return;
+        }
         if (b.id != CANCEL || cancelSent || !running())
             return;
         cancelSent = true;
@@ -101,7 +119,7 @@ final class PreparingPanel extends PanelView {
         text.setTextSize(150);
         if (dimmed) {
             // The percentage alone, faint, where it always is.
-            text.setColor(Theme.alpha(Theme.TEXT_FAINT, 0.55f));
+            text.setColor(Theme.alpha(dimInk(Theme.TEXT_FAINT), 0.55f));
             c.drawText(pct, W / 2, 380, text);
             return;
         }
@@ -136,6 +154,8 @@ final class PreparingPanel extends PanelView {
             line = ctx.getString(R.string.PREPARE_STARTING);
         else {
             line = PrepareService.stepName(ctx, status.id);
+            if (browse != null && status.step > 0)
+                line = ctx.getString(R.string.PREPARE_STATUS, status.step, status.n, line);
             if (status.eta >= 0)
                 line += " · " + ctx.getString(R.string.PREPARE_ETA, PrepareProtocol.formatEta(status.eta));
         }
@@ -145,6 +165,11 @@ final class PreparingPanel extends PanelView {
         drawFit(c, line, W / 2, 522, W - 160);
         text.setTextSize(Theme.T_BODY);
         drawFit(c, title, W / 2, 568, W - 160);
+        if (browse != null && running()) {
+            text.setTextSize(Theme.T_SMALL + 4);
+            drawFit(c, ctx.getString(R.string.PANEL_PREPARE_GOES_ON), W / 2, 660, W - 160);
+            drawButton(c, button(BROWSE), false);
+        }
 
         if (running() || cancelSent)
             drawButton(c, button(CANCEL), false);

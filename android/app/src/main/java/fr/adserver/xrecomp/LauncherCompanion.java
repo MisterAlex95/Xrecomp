@@ -46,6 +46,62 @@ final class LauncherCompanion {
     private int row, hue;
     private java.util.function.IntConsumer rowPick;
     private String prepareLine;
+    /** The new interface: the game's page (its tiles, its main button), or the setting the pad is on. */
+    private java.util.List<PagePanel.Tile> tiles = java.util.Collections.emptyList();
+    private Runnable homeRun, browse;
+    private ExplainPanel.Step step;
+    private boolean explain, explainSteps;
+    private String exTitle = "", exValue, exWhat, exExtra;
+    private int exColor;
+    private CompareView exCompare;
+
+    /** Before home() or library(): what the page offers under its main button, and what that button does. */
+    void page(java.util.List<PagePanel.Tile> tiles, int hue, Runnable main) {
+        this.tiles = tiles;
+        this.hue = hue;
+        homeRun = main;
+    }
+
+    /** Once: how the Preparing panel lets the launcher be browsed, and how a setting takes a step. */
+    void newUi(Runnable browse, ExplainPanel.Step step) {
+        this.browse = browse;
+        this.step = step;
+    }
+
+    /** The row the pad is on, in the settings and the other lists of the new interface. */
+    void explain(String title, String value, boolean steps, String what, String extra, int extraColor,
+                 CompareView compare) {
+        if (preparing)
+            return;
+        exTitle = title;
+        exValue = value;
+        explainSteps = steps;
+        exWhat = what;
+        exExtra = extra;
+        exColor = extraColor;
+        exCompare = compare;
+        explain = true;
+        guide = false;
+        library = false;
+        artOnly = false;
+        View v = screen.content();
+        if (v instanceof ExplainPanel)
+            fillExplain((ExplainPanel)v);
+        else
+            screen.rebuild();
+    }
+
+    private void fillExplain(ExplainPanel p) {
+        p.set(exTitle, exValue, explainSteps, exWhat, exExtra, exColor, exCompare);
+        p.preparing(prepareLine);
+    }
+
+    private void fillPage(PagePanel p) {
+        String action = library ? libraryAction : homeAction != null ? homeAction : activity.getString(R.string.PLAY);
+        p.game(title, status, statusColor, art, hue, !library && !canPlay ? null : action);
+        p.tiles(tiles);
+        p.preparing(prepareLine);
+    }
 
     /** Before library(): the rows' names, what they hold, the current one, and what a tap on one does. */
     void rows(java.util.List<String> names, java.util.List<String> counts, int current, int hue,
@@ -64,8 +120,11 @@ final class LauncherCompanion {
     /** The game being prepared, on the rows' panel (null: none). */
     void prepareLine(String line) {
         prepareLine = line;
-        if (screen.content() instanceof RowsPanel)
-            ((RowsPanel)screen.content()).preparing(line);
+        View v = screen.content();
+        if (v instanceof RowsPanel)
+            ((RowsPanel)v).preparing(line);
+        else if (v instanceof BoardPanel)
+            ((BoardPanel)v).preparing(line);
     }
 
     private void fillRows(RowsPanel p) {
@@ -105,14 +164,17 @@ final class LauncherCompanion {
         this.statusColor = statusColor;
         this.canPlay = canPlay;
         homeAction = action;
-        boolean was = preparing || library || guide;
+        boolean was = preparing || library || guide || explain;
+        explain = false;
         guide = false;
         preparing = false;
         library = false;
         artOnly = false;
         View v = screen.content();
-        if (!was && v instanceof LauncherPanel)
+        if (!was && !Theme.newUi && v instanceof LauncherPanel)
             fill((LauncherPanel)v);
+        else if (!was && Theme.newUi && v instanceof PagePanel)
+            fillPage((PagePanel)v);
         else
             screen.rebuild();
     }
@@ -129,7 +191,8 @@ final class LauncherCompanion {
         this.statusColor = statusColor;
         this.art = art;
         libraryAction = action;
-        boolean was = library && !preparing && !guide;
+        boolean was = library && !preparing && !guide && !explain;
+        explain = false;
         guide = false;
         library = true;
         preparing = false;
@@ -137,6 +200,8 @@ final class LauncherCompanion {
         View v = screen.content();
         if (was && rowNames != null && v instanceof RowsPanel)
             fillRows((RowsPanel)v);
+        else if (was && rowNames == null && v instanceof PagePanel)
+            fillPage((PagePanel)v);
         else if (was && rowNames == null && v instanceof LauncherPanel)
             fill((LauncherPanel)v);
         else
@@ -152,15 +217,16 @@ final class LauncherCompanion {
         if (preparing)
             return;   // a running Prepare keeps its panel
         artOnly = true;
-        if (guide) {
+        if (guide || explain) {
             guide = false;
+            explain = false;
             screen.rebuild();
             return;
         }
         View v = screen.content();
         if (v instanceof LauncherPanel)
             ((LauncherPanel)v).setArtOnly(true);
-        else if (v instanceof RowsPanel) {
+        else if (v instanceof RowsPanel || v instanceof PagePanel) {
             library = false;
             screen.rebuild();
         }
@@ -172,6 +238,8 @@ final class LauncherCompanion {
         View v = screen.content();
         if (v instanceof LauncherPanel)
             ((LauncherPanel)v).setArt(b);
+        else if (v instanceof PagePanel)
+            ((PagePanel)v).art(b);
     }
 
     /** A Prepare runs for titleId: the Preparing panel, which follows status.json on its own. */
@@ -183,6 +251,7 @@ final class LauncherCompanion {
         preparing = true;
         library = false;
         artOnly = false;
+        explain = false;
         guide = false;
         if (!same)
             screen.rebuild();
@@ -205,6 +274,7 @@ final class LauncherCompanion {
         guideRightAction = rightAction;
         boolean was = guide;
         guide = true;
+        explain = false;
         library = false;
         artOnly = false;
         View v = screen.content();
@@ -234,7 +304,7 @@ final class LauncherCompanion {
     private View create(Context c) {
         if (preparing) {
             String id = tid;
-            return new PreparingPanel(c, title, PreparingPanel.files(activity, id), () -> {
+            PreparingPanel p = new PreparingPanel(c, title, PreparingPanel.files(activity, id), () -> {
                 Log.i(LauncherActivity.TAG, "launcher: companion: prepare cancel (held)");
                 try {
                     activity.startService(PrepareService.cancelIntent(activity, id));
@@ -242,11 +312,22 @@ final class LauncherCompanion {
                     Log.w(LauncherActivity.TAG, "launcher: cannot reach the Prepare service", e);
                 }
             });
+            if (Theme.newUi && browse != null)
+                p.browse(browse);
+            return p;
         }
         if (guide) {
             GuidePanel g = new GuidePanel(c);
             fillGuide(g);
             return g;
+        }
+        if (explain) {
+            ExplainPanel x = new ExplainPanel(c, d -> {
+                if (step != null)
+                    step.by(d);
+            });
+            fillExplain(x);
+            return x;
         }
         if (library && rowNames != null) {
             RowsPanel r = new RowsPanel(c, () -> {
@@ -258,6 +339,17 @@ final class LauncherCompanion {
             });
             fillRows(r);
             return r;
+        }
+        if (Theme.newUi && !artOnly) {
+            PagePanel g = new PagePanel(c, () -> {
+                Runnable r = library ? libraryPrimary : homeRun;
+                if (r != null)
+                    r.run();
+                else if (actions != null)
+                    actions.play();
+            });
+            fillPage(g);
+            return g;
         }
         LauncherPanel p = new LauncherPanel(c, () -> {
             if (library) {

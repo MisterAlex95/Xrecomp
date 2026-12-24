@@ -691,6 +691,8 @@ final class Widgets {
         /** The value's colour when not focused (0: TEXT_DIM); Game settings draws a game's own value in ACCENT. */
         int valueColor;
         Cycler cycler;
+        /** The second screen shows this row (LauncherCompanion.explain): its value changed. */
+        Runnable onValue;
         /**
          * XBA-182: a picture at the right side (a save state's), as tall as the focus plate, its aspect kept; with one
          * the value and the badge are not drawn.
@@ -823,6 +825,8 @@ final class Widgets {
         void setValue(String value) {
             boolean changed = this.value != null && !this.value.equals(value);
             this.value = value;
+            if (onValue != null)
+                onValue.run();
             if (changed)
                 tick();
             invalidate();

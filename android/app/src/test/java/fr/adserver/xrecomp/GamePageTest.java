@@ -103,7 +103,7 @@ public class GamePageTest {
         }
     }
 
-    private static Bitmap scene(int w, int h, int hue) {
+    static Bitmap scene(int w, int h, int hue) {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);

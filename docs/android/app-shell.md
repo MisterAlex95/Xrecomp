@@ -3649,6 +3649,28 @@ a **companion panel** goes on the other one. On a single-screen device nothing o
   Preparing panel: after 30 s, to the percentage alone); the whole layout moves by a few pixels each minute. The touch
   that wakes a dimmed panel presses pad buttons but fires no action.
 
+### The panels of the new interface
+
+With the new interface (`GameStore.newUi`), every screen has its panel, in the new style and in the dark or light look
+(`BoardPanel`: tiles, texts, the preparing strip; a dimmed panel is always black). The old interface keeps its panels.
+
+| Top screen | Bottom screen |
+|---|---|
+| Library in rows, search | `RowsPanel`: the rows to jump to, the selected game |
+| Library as a grid, game page | `PagePanel`: the art, the state, Play and the game's own actions (the page's tiles) |
+| Preparing | `PreparingPanel`: the step, the progress, « Keep browsing » (the top screen goes back to the library) |
+| Any other screen while a game is prepared | its own panel with a strip: the step and the progress |
+| Prepare or launch failed | `PagePanel`: the reason, Retry, Share log, Back |
+| Settings of the app or of a game | `ExplainPanel`: the setting's name, value (− / +), explanation, before / after picture |
+| In game, menu open or not | `GamePanel`: save, load, fast forward, screenshot, sound, menu, launcher, performance, log, quit |
+
+- `GamePanel` extends `CompanionPanel`: the console's own touch buttons, the figures and the dimming are unchanged. Save
+  and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
+  game does not have says so instead of doing nothing.
+- Nothing is only on the bottom screen: each action is also on the top one. The window is not focusable, so the pad
+  stays on the top screen; an action taken below closes an open sheet first (`LauncherActivity.fromPanel`).
+- Tests: `SecondScreenTest` (captures `second-*.png`).
+
 ### The setting « Bottom screen »
 
 `GameStore.bottomScreen(ctx)` / `GameStore.setBottomScreen(ctx, GameStore.BottomScreen.PANEL | BLACK | OFF)`:

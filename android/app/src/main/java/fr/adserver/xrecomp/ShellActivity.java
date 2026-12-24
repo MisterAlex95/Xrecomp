@@ -143,7 +143,8 @@ public class ShellActivity extends SDLActivity {
         touch.attach();   // under the menu
         menu.attach();
         companion = new CompanionScreen(this, "shell", ctx -> {
-            panel = new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
+            panel = GameStore.newUi(this) ? new GamePanel(ctx, new NativeSink(), ShellActivity::stats, new PanelGame())
+                                          : new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
             return panel;
         }, new KeyForwarder());
     }
@@ -1108,6 +1109,66 @@ public class ShellActivity extends SDLActivity {
             } catch (RuntimeException t) {
                 Log.w(LauncherActivity.TAG, "shell: overlay pad: no toast", t);
             }
+        }
+    }
+
+    /** What the new interface's panel asks of the game: the in-game menu's own functions. */
+    private final class PanelGame implements GamePanel.Game {
+        private final MenuHost host = new MenuHost();
+
+        @Override
+        public boolean states() {
+            return menu.statesOffered();
+        }
+
+        @Override
+        public boolean fastForwards() {
+            return menu.fastForwardOffered();
+        }
+
+        @Override
+        public boolean fastForward() {
+            return host.fastForward();
+        }
+
+        @Override
+        public void toggleFastForward() {
+            menu.panelFastForward();
+        }
+
+        @Override
+        public long slotTime(int slot) {
+            return host.stateTime(slot);
+        }
+
+        @Override
+        public android.graphics.Bitmap slotPicture(int slot) {
+            return GameMenu.thumbBitmap(host.stateThumb(slot));
+        }
+
+        @Override
+        public void slot(int slot, boolean save) {
+            menu.panelSlot(slot, save);
+        }
+
+        @Override
+        public int volume() {
+            return menu.volume();
+        }
+
+        @Override
+        public void volume(int v) {
+            menu.setVolume(v);
+        }
+
+        @Override
+        public int volumeBeforeMute() {
+            return menu.volumeBeforeMute();
+        }
+
+        @Override
+        public boolean menuOpen() {
+            return menu.isOpen();
         }
     }
 
