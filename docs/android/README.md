@@ -74,6 +74,10 @@ The pinned image `tools/docker/android.Dockerfile` (NDK, SDK, Gradle, JDK, SDL2 
 The toolchain the APK can carry for the embedded Prepare (Python + capstone, clang + lld for arm64, `-PxbaToolchainDir`):
 [toolchain.md « The on-device toolchain »](toolchain.md#the-on-device-toolchain-embedded-prepare).
 
+## Devices
+
+What each console needs, and which Android handhelds should do (estimates): see [devices.md](devices.md).
+
 ## App shell
 
 The APK every title starts from (SDLActivity + `libmain.so` + logcat): see [app-shell.md](app-shell.md).
