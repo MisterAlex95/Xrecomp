@@ -209,4 +209,10 @@
     <string name="PARTS_BLURRED">Flouté</string>
     <string name="PARTS_COVERED">Masqué</string>
     <string name="PARTS_TOUCH">Touchez-le pour le masquer en haut, glissez-le pour le déplacer.</string>
+    <string name="PANEL_SURFACE">Surface de jeu</string>
+    <string name="PANEL_SURFACE_DETAIL">Viser au doigt, et quatre boutons de plus</string>
+    <string name="SURFACE_SLIDE">Glissez pour viser ou regarder autour</string>
+    <string name="SURFACE_NO_STICK">Ce jeu n\'a pas de stick pour regarder autour</string>
+    <string name="SURFACE_SPEED">Vitesse du doigt</string>
+    <string name="SURFACE_CHOOSE">Touchez un bouton du bas pour le changer</string>
 </resources>

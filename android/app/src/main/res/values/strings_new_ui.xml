@@ -208,4 +208,10 @@
     <string name="PARTS_BLURRED">Blurred</string>
     <string name="PARTS_COVERED">Covered</string>
     <string name="PARTS_TOUCH">Touch it to hide it above, drag it to move it.</string>
+    <string name="PANEL_SURFACE">Touch surface</string>
+    <string name="PANEL_SURFACE_DETAIL">Look around with a finger, and four more buttons</string>
+    <string name="SURFACE_SLIDE">Slide to aim or look around</string>
+    <string name="SURFACE_NO_STICK">This game has no stick to look around</string>
+    <string name="SURFACE_SPEED">Speed of the finger</string>
+    <string name="SURFACE_CHOOSE">Touch a button below to change it</string>
 </resources>

@@ -48,6 +48,19 @@ abstract class PanelModule {
         return 0;
     }
 
+    /** Every finger is let go: the menu opens, or the screen goes. */
+    void release() {}
+
+    /** Whether the touch that lights a dimmed panel does nothing else. */
+    boolean wakesOnly() {
+        return true;
+    }
+
+    /** How far down from the top edge a swipe changes the panel. */
+    float strip() {
+        return Gallery.STRIP;
+    }
+
     /** Looks at the game again; true when there is something new to draw. */
     abstract boolean step(boolean simple);
 

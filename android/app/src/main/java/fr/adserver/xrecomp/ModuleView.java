@@ -102,6 +102,17 @@ final class ModuleView extends PanelView {
     }
 
     @Override
+    void releaseAll() {
+        super.releaseAll();
+        module.release();
+    }
+
+    /** See PanelModule.strip. */
+    float strip() {
+        return module.strip();
+    }
+
+    @Override
     protected void onAction(Button b) {}
 
     @Override
@@ -112,7 +123,7 @@ final class ModuleView extends PanelView {
         if (action == MotionEvent.ACTION_DOWN && shown == PanelBudget.Level.OFF && !budget.hot())
             budget.reset();
         follow();
-        if (dim || shown == PanelBudget.Level.OFF)   // paused, it can be touched: it is how the game goes on
+        if (dim && module.wakesOnly() || shown == PanelBudget.Level.OFF)   // paused, it can be touched: it is how the game goes on
             return true;
         if (action == MotionEvent.ACTION_CANCEL) {
             for (int i = 0; i < e.getPointerCount(); i++)
