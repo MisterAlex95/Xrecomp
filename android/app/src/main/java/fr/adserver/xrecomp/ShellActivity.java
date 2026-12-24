@@ -338,6 +338,8 @@ public class ShellActivity extends SDLActivity {
         RecompConfig cfg = ext == null ? null : RecompConfig.load(ext);
         RecompConfig game = GameSettings.load(this, tid);
         boolean lsfg = getResources().getBoolean(R.bool.xba_lsfg);
+        if (GameStore.newUi(this))
+            game = GameProfile.play(game, c, lsfg);
         GameSettings.Env env = GameSettings.runEnv(c, cfg, game, Locale.getDefault(), lsfg);
         startEnv = env;
         for (String[] kv : env.vars) {

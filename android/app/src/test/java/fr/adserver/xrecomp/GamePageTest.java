@@ -237,6 +237,104 @@ public class GamePageTest {
         shots("-bare");
     }
 
+    /** Game settings: a profile chosen from its row, what the player set himself kept and named, before and after. */
+    @Test
+    public void settings() throws Exception {
+        game(false);
+        LauncherActivity a = launch();
+        tile(a, R.string.GAME_SETTINGS).performClick();
+        idle(500);
+        assertEquals(LauncherActivity.TAB_PROFILE, a.gameTabForTest());
+        assertTrue("no picture of this game: the example", a.compareForTest().exampleForTest());
+        row(a, R.string.PROFILE_BEST).requestFocus();
+        idle(200);
+        assertEquals("shown before it is chosen", 3, a.compareForTest().afterForTest().level);
+        assertNull(GameProfile.of(GameSettings.load(app, TID)));
+        row(a, R.string.PROFILE_BEST).performClick();
+        assertEquals(GameProfile.BEST, GameProfile.of(GameSettings.load(app, TID)));
+        idle(300);
+        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-profile");
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_SIMPLE));
+        idle(300);
+        Widgets.MenuRow res = row(a, R.string.OPT_GPU_SCALE);
+        assertEquals(app.getString(R.string.ROM_OPT_PROFILE, app.getString(R.string.VAL_SCALE_3)), res.value);
+        res.cycler.step(1);
+        res.cycler.step(1);
+        assertEquals("1", GameSettings.load(app, TID).get("RECOMP_GPU_SCALE"));
+        assertEquals(1, a.compareForTest().afterForTest().level);
+        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-simple");
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_PROFILE));
+        idle(300);
+        assertEquals("1", row(a, R.string.PROFILE_YOURS).value);
+        row(a, R.string.PROFILE_ECO).performClick();
+        assertEquals("1", GameSettings.load(app, TID).get("RECOMP_GPU_SCALE"));
+        row(a, R.string.PROFILE_YOURS).requestFocus();
+        idle(300);
+        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-yours");
+        row(a, R.string.PROFILE_YOURS).performClick();
+        assertNull(GameSettings.load(app, TID).get("RECOMP_GPU_SCALE"));
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_EXPERT));
+        idle(300);
+        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-expert");
+        key(a, KeyEvent.KEYCODE_BUTTON_B);
+        assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
+    }
+
+    /** Every option of before is in one tab of now, once. */
+    @Test
+    public void noOptionLost() throws Exception {
+        game(false);
+        java.util.Set<String> before = options(false), after = options(true);
+        assertEquals(before, after);
+        assertTrue(before.size() > 15);
+    }
+
+    private java.util.Set<String> options(boolean on) throws Exception {
+        GameStore.setNewUi(app, true);
+        launch();   // the game chosen
+        GameStore.setNewUi(app, on);
+        LauncherActivity a = Robolectric.buildActivity(LauncherActivity.class).setup().get();
+        idle(500);
+        a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
+        idle(300);
+        java.util.Set<String> l = new java.util.TreeSet<>();
+        for (int t : on ? new int[] { LauncherActivity.TAB_SIMPLE, LauncherActivity.TAB_EXPERT, LauncherActivity.TAB_GAME }
+                        : new int[] { 0, 1, 2, 3, LauncherActivity.TAB_GAME }) {
+            if (!a.showGameTabForTest(t))
+                continue;
+            idle(200);
+            for (Widgets.MenuRow r : all(a.getWindow().getDecorView(), Widgets.MenuRow.class))
+                assertTrue("twice: " + r.title, l.add(r.title));
+        }
+        return l;
+    }
+
+    private Widgets.MenuRow row(LauncherActivity a, int name) {
+        for (Widgets.MenuRow r : all(a.getWindow().getDecorView(), Widgets.MenuRow.class))
+            if (r.title.equals(app.getString(name)))
+                return r;
+        throw new AssertionError("no row " + app.getString(name));
+    }
+
+    @Test
+    public void settingsScreens() throws Exception {
+        game(true);
+        saves();
+        String[][] sizes = { { "thor", "fr-w837dp-h471dp-land-367dpi" }, { "5in", "en-w697dp-h392dp-land-441dpi" },
+                             { "1x1", "fr-w480dp-h480dp-land-240dpi" }, { "phone", "fr-w411dp-h914dp-port-420dpi" } };
+        for (String[] s : sizes) {
+            GameStore.setLook(app, s[0].equals("5in") ? GameStore.Look.LIGHT : GameStore.Look.DARK);
+            RuntimeEnvironment.setQualifiers(s[1]);
+            LauncherActivity a = launch();
+            a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
+            idle(500);
+            assertTrue("a saved game's frame: this game", !a.compareForTest().exampleForTest());
+            row(a, R.string.PROFILE_BALANCED).requestFocus();
+            idle(300);
+            TestSupport.screenshot(a.getWindow().getDecorView(), "gs-" + s[0]);
+        }
+    }
+
     private void shots(String kind) throws Exception {
         String[][] sizes = { { "thor", "fr-w837dp-h471dp-land-367dpi" }, { "5in", "en-w697dp-h392dp-land-441dpi" },
                              { "4x3", "fr-w640dp-h480dp-land-320dpi" }, { "1x1", "en-w480dp-h480dp-land-240dpi" },

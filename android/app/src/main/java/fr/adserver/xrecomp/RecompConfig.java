@@ -353,6 +353,13 @@ final class RecompConfig {
             set(o.keys[k], c.values[k]);
     }
 
+    /** A copy to compute with (GameProfile): it has no file, save() fails. */
+    RecompConfig view() {
+        RecompConfig c = new RecompConfig(null, header);
+        c.lines.addAll(lines);
+        return c;
+    }
+
     /** Sets key to value (null removes it), in place of its first line. */
     void set(String key, String value) {
         boolean placed = false;
@@ -421,6 +428,8 @@ final class RecompConfig {
         }
         if (!existed && onlyHeader)
             return;
+        if (file == null)
+            throw new IOException("a view is never saved");
         File dir = file.getParentFile();
         if (dir != null && !(dir.mkdirs() || dir.isDirectory()))
             throw new IOException("cannot create " + dir);

@@ -1925,6 +1925,14 @@ With it on:
 - **A game's page** (`LauncherActivity.pageHero`, `pageSections`): its picture behind its name and its buttons, its
   saved games with their pictures (`SlotFile` reads the header and the picture of `files/save/<key>/*.st`, nothing
   else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal.
+- **Game settings**: Profile, Settings (the few that matter), Expert (all the others), This game. The three profiles
+  (`GameProfile`: Battery saver, Balanced, Best picture) are one key of the game's file, `XRECOMP_PROFILE`, read by
+  `ShellActivity` and the in-game menu: their values go between the game's own and Settings', and are never written.
+  What the player set for the game always wins and is named; so is a value of Settings that the profile replaces in this
+  game. No profile caps the frame rate: a fixed 30 slows down a game whose logic follows its frames. With the new
+  interface off, a profile is ignored.
+- **Before / after** (`CompareView`): the console's own resolution on the left, the choice on the right, on a picture of
+  the game (a kept frame, a saved game's, its cover) or on an example that says it is one. A simulation, not a render.
 
 ## Game library
 

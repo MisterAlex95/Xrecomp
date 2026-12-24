@@ -712,6 +712,80 @@ final class Widgets {
             super(c);
         }
 
+        /** The in-game band's shape (the new interface): an icon, or a large picture, over the words. */
+        private boolean card;
+        private Icon cardIcon;
+        private final Paint iconP = stroke(Theme.TEXT, 3.5f);
+
+        void setCard(Icon icon) {
+            card = true;
+            cardIcon = icon;
+            invalidate();
+        }
+
+        private void drawCard(Canvas c, float w, float h) {
+            r.set(0, 0, w, h);
+            fillP.setColor(Theme.alpha(Theme.PANEL_HI, isPressed() ? 1 : 0.7f));
+            c.drawRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, fillP);
+            int ink = dim ? Theme.TEXT_FAINT : Theme.TEXT;
+            subP.setColor(dim ? Theme.TEXT_FAINT : Theme.TEXT_DIM);
+            badgeP.setColor(ink);
+            if (cardIcon == null) {   // a saved game
+                float ph = h - 92;
+                thumbR.set(8, 8, w - 8, ph);
+                thumbClip.reset();
+                thumbClip.addRoundRect(thumbR, THUMB_RADIUS, THUMB_RADIUS, Path.Direction.CW);
+                c.save();
+                c.clipPath(thumbClip);
+                fillP.setColor(Theme.alpha(Theme.BG_BOTTOM, 0.6f));
+                c.drawRect(thumbR, fillP);
+                if (thumb != null) {
+                    float s = Math.max(thumbR.width() / thumb.getWidth(), thumbR.height() / thumb.getHeight());
+                    float x = thumbR.centerX(), y = thumbR.centerY(), tw = thumb.getWidth() * s / 2, th = thumb.getHeight() * s / 2;
+                    r.set(x - tw, y - th, x + tw, y + th);
+                    thumbP.setAlpha(255);
+                    c.drawBitmap(thumb, null, r, thumbP);
+                }
+                c.restore();
+                c.drawText(fit(title, badgeP, w - 28), 14, h - 54, badgeP);
+                if (subtitle != null)
+                    c.drawText(fit(subtitle, subP, w - 28), 14, h - 18, subP);
+                return;
+            }
+            boolean said = value != null && !value.isEmpty();
+            iconP.setColor(ink);
+            drawIcon(c, cardIcon, w / 2, 50, 40, iconP);
+            String[] l = twoLines(title, badgeP, w - 20);
+            float y = l[1] == null ? (said ? 116 : 130) : 112;
+            for (String t : l) {
+                if (t != null)
+                    c.drawText(t, (w - badgeP.measureText(t)) / 2, y, badgeP);
+                y += 34;
+            }
+            if (said && l[1] == null) {
+                valueP.setColor(Theme.ACCENT);
+                String v = fit(value, valueP, w - 20);
+                c.drawText(v, (w - valueP.measureText(v)) / 2, 156, valueP);
+            }
+        }
+
+        /** s on one line, or cut at the space that shares it best over two. */
+        private static String[] twoLines(String s, Paint p, float w) {
+            if (p.measureText(s) <= w)
+                return new String[] { s, null };
+            int cut = -1;
+            float best = Float.MAX_VALUE;
+            for (int i = s.indexOf(' '); i > 0; i = s.indexOf(' ', i + 1)) {
+                float m = Math.max(p.measureText(s.substring(0, i)), p.measureText(s.substring(i + 1)));
+                if (m < best) {
+                    best = m;
+                    cut = i;
+                }
+            }
+            return cut < 0 ? new String[] { fit(s, p, w), null }
+                           : new String[] { fit(s.substring(0, cut), p, w), fit(s.substring(cut + 1), p, w) };
+        }
+
         MenuRow set(String title, String description) {
             this.title = title == null ? "" : title;
             this.description = description;
@@ -726,7 +800,7 @@ final class Widgets {
 
         @Override
         float plateInsetY() {
-            return 4;
+            return card ? 0 : 4;
         }
 
         @Override
@@ -826,6 +900,10 @@ final class Widgets {
         @Override
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), t = focusT;
+            if (card) {
+                drawCard(c, w, h);
+                return;
+            }
             r.set(plateInsetX(), plateInsetY(), w - plateInsetX(), h - plateInsetY());
             if (isPressed()) {
                 fillP.setColor(Theme.alpha(Theme.ACCENT, 0.12f));
@@ -1174,6 +1252,7 @@ final class Widgets {
         private final int listW, descMin;
         /** The description's room under the list on an upright stage. */
         static final int DESC_UPRIGHT = 420;
+        int descUpright = DESC_UPRIGHT;
 
         ListSplit(Context c, int listW, int descMin) {
             super(c);
@@ -1194,7 +1273,7 @@ final class Widgets {
                 list.weight = 1;
                 list.rightMargin = list.leftMargin;
                 desc.width = LayoutParams.MATCH_PARENT;
-                desc.height = DESC_UPRIGHT;
+                desc.height = descUpright;
                 desc.weight = 0;
                 desc.leftMargin = 0;
             } else if (getChildCount() == 2 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {

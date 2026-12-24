@@ -1205,6 +1205,7 @@ public class LauncherActivity extends Activity {
         libCardEntries.clear();
         libCardsByKey.clear();
         heroTile = null;
+        compare = null;
         page = null;
         libCaption = null;
         libContent = null;
@@ -1796,6 +1797,11 @@ public class LauncherActivity extends Activity {
         if (desc == null)
             return;
         desc.removeAllViews();
+        if (compare != null) {
+            LinearLayout.LayoutParams cp = lp(MATCH, WRAP);
+            cp.bottomMargin = Theme.S2;
+            desc.addView(compare, cp);
+        }
         if (Theme.newUi && text != null) {   // the variable's name: for the experts' tab only
             String name = Trouble.technical(text);
             text = Trouble.plain(text);
@@ -2736,8 +2742,10 @@ public class LauncherActivity extends Activity {
         Screen options = xbox ? Screen.GAME_SETTINGS : Screen.ROM_OPTIONS;
         if (key != null) {
             String own = gameSettingsMark(key, con);
+            GameProfile profile = GameProfile.of(GameSettings.load(this, key));
             pageTile(f, Icon.SLIDERS, R.string.GAME_SETTINGS,
-                     own == null || own.isEmpty() ? getString(R.string.PAGE_AS_ALL) : getString(R.string.PAGE_OWN, own),
+                     profile != null ? getString(profile.label) + (own == null ? "" : " + " + own)
+                     : own == null ? getString(R.string.PAGE_AS_ALL) : getString(R.string.PAGE_OWN, own),
                      () -> go(options));
         }
         pageTile(f, Icon.PAD, R.string.CONTROLS, null, () -> go(xbox ? Screen.CONTROLS : Screen.ROM_CONTROLS));
@@ -9609,11 +9617,13 @@ public class LauncherActivity extends Activity {
 
     /** Game settings' last tab: the game's controls, cheats, theme, driver, reset, app and stored things. */
     static final int TAB_GAME = 4;
+    /** The new interface's tabs: the profile, the few settings that matter, all the others. */
+    static final int TAB_PROFILE = 5, TAB_SIMPLE = 6, TAB_EXPERT = 7;
     /** The tabs Game settings shows (TAB_GENERAL… TAB_GAME, those with rows for the game's console). */
     private int[] gameTabs = { TAB_GAME };
     /** The tab shown, an index in gameTabs; each tab's focus when it was left (-1: its first row). */
     private int gameTab;
-    private final int[] gameTabFocus = { -1, -1, -1, -1, -1 };
+    private final int[] gameTabFocus = { -1, -1, -1, -1, -1, -1, -1, -1 };
     private String[] gameTabNames = {};
     /** Recounts Game settings' tabs and footer after a change (null on other screens). */
     private Runnable gameCounts;
@@ -9660,7 +9670,10 @@ public class LauncherActivity extends Activity {
         // The option tabs that have rows for this console, then « This game ».
         int[] ids = new int[TABS + 1];
         int n = 0;
-        for (int t = 0; t < TABS; t++) {
+        if (Theme.newUi)
+            for (int t : new int[] { TAB_PROFILE, TAB_SIMPLE, TAB_EXPERT })
+                ids[n++] = t;
+        for (int t = 0; t < TABS && !Theme.newUi; t++) {
             for (RecompConfig.Option o : all) {
                 if (tabOf(o.section) == t) {
                     ids[n++] = t;
@@ -9681,7 +9694,25 @@ public class LauncherActivity extends Activity {
 
         LinearLayout list = listTemplate();
         MenuRow first = null;
-        if (tabId != TAB_GAME) {
+        if (tabId == TAB_PROFILE || tabId == TAB_SIMPLE)
+            compareIn(list, key, con);
+        if (tabId == TAB_PROFILE) {
+            first = profileRows(list, key, con);
+        } else if (tabId == TAB_SIMPLE || tabId == TAB_EXPERT) {
+            RecompConfig.Section last = null;
+            for (RecompConfig.Option o : optionsOf(tabId, all)) {
+                if (tabId == TAB_EXPERT && o.section != last)
+                    listLabel(list, getString(TAB_LABELS[tabOf(o.section)]));
+                last = o.section;
+                MenuRow r = gameOptionRow(list, key, o);
+                if (tabId == TAB_SIMPLE)
+                    r.setDescription(getString(SIMPLE_TEXT[simpleAt(o)]));
+                if (first == null)
+                    first = r;
+            }
+            if (tabId == TAB_EXPERT && con == Console.N64 && !vkdInherits())
+                romVkDriverRow(list, key);
+        } else if (tabId != TAB_GAME) {
             RecompConfig.Section section = tabSection(tabId);
             List<RecompConfig.Option> tab = new ArrayList<>();
             for (RecompConfig.Option o : all) {
@@ -9749,14 +9780,12 @@ public class LauncherActivity extends Activity {
             if (t == TAB_GAME) {
                 own = GameSettings.ownExtras(game, con);
             } else {
-                List<RecompConfig.Option> in = new ArrayList<>();
-                for (RecompConfig.Option o : all) {
-                    if (tabOf(o.section) == t)
-                        in.add(o);
-                }
-                own = GameSettings.ownCount(cfg, game, in);
+                own = GameSettings.ownCount(Theme.newUi ? GameProfile.base(cfg, game, con, lsfgBuilt()) : cfg, game,
+                                            optionsOf(t, all));
             }
-            String label = getString(t == TAB_GAME ? R.string.GS_GROUP_GAME : TAB_LABELS[t]);
+            String label = getString(t == TAB_GAME ? R.string.GS_GROUP_GAME : t == TAB_PROFILE ? R.string.GS_TAB_PROFILE
+                                     : t == TAB_SIMPLE ? R.string.GS_TAB_SIMPLE : t == TAB_EXPERT ? R.string.GS_TAB_EXPERT
+                                     : TAB_LABELS[t]);
             names[i] = own == 0 ? label : getString(R.string.GS_TAB_COUNT, label, own);
         }
         gameTabNames = names;
@@ -9765,6 +9794,185 @@ public class LauncherActivity extends Activity {
         int total = GameSettings.ownTotal(cfg, game, con, lsfgBuilt());
         setContext(total == 0 ? getString(R.string.GS_FOOTER_NONE) : getString(R.string.GS_FOOTER_OWN, total),
                    total == 0 ? 0 : Theme.ACCENT);
+    }
+
+    /** What a player changes without knowing how a game is drawn: the « Settings » tab of the new interface. */
+    private static final int[] SIMPLE = { R.string.OPT_GPU_SCALE, R.string.OPT_UPSCALE, R.string.OPT_ASPECT,
+                                          R.string.OPT_CSCALE, R.string.OPT_CSHADER, R.string.OPT_LANGUAGE,
+                                          R.string.OPT_RUMBLE, R.string.OPT_REWIND };
+    /** What they do, in a sentence or two (the picture is over it); in the order of SIMPLE. */
+    private static final int[] SIMPLE_TEXT = { R.string.SIMPLE_RESOLUTION, R.string.SIMPLE_RESOLUTION, R.string.SIMPLE_ASPECT,
+                                               R.string.SIMPLE_SHAPE, R.string.SIMPLE_SHADER, R.string.SIMPLE_LANGUAGE,
+                                               R.string.SIMPLE_RUMBLE, R.string.SIMPLE_REWIND };
+
+    private static int simpleAt(RecompConfig.Option o) {
+        for (int i = 0; i < SIMPLE.length; i++)
+            if (SIMPLE[i] == o.title)
+                return i;
+        return -1;
+    }
+
+    /** The options of a tab of Game settings, none for the profile's. */
+    private static List<RecompConfig.Option> optionsOf(int tab, List<RecompConfig.Option> all) {
+        List<RecompConfig.Option> in = new ArrayList<>();
+        boolean two = false;   // the Xbox's own resolution row wins over « Internal resolution »: that one is an expert's
+        for (RecompConfig.Option o : all)
+            two |= o.title == R.string.OPT_GPU_SCALE;
+        for (RecompConfig.Option o : all) {
+            boolean simple = simpleAt(o) >= 0 && !(two && o.title == R.string.OPT_UPSCALE);
+            if (tab == TAB_SIMPLE ? simple : tab == TAB_EXPERT ? !simple : tab < TABS && tabOf(o.section) == tab)
+                in.add(o);
+        }
+        if (tab == TAB_SIMPLE)
+            in.sort(java.util.Comparator.comparingInt(LauncherActivity::simpleAt));
+        return in;
+    }
+
+    /** Before / after (CompareView) on this screen's tab, null on the others. */
+    private CompareView compare;
+
+    CompareView compareForTest() {
+        return compare;
+    }
+
+    private void compareIn(LinearLayout list, String key, Console con) {
+        CompareView v = new CompareView(this);
+        compare = v;
+        ((Widgets.ListSplit)desc.getParent()).descUpright = 640;
+        File files = getFilesDir();
+        File saves = new File(GameTheme.saveDir(this), con == Console.XBOX ? "xbox-" + key.toUpperCase(Locale.ROOT) : key);
+        LibraryScreen.Entry e = currentEntryOf(key);
+        ArtCache.Loader art = e == null ? null : LibraryScreen.artLoader(files, e);
+        ArtCache.Loader l = px -> {
+            Bitmap b = CompareView.source(files, saves, key);
+            return b != null || art == null ? b : art.load(CompareView.SOURCE_W);
+        };
+        ArtCache.invalidate("compare-" + key);   // a save made since
+        Bitmap b = ArtCache.get("compare-" + key, l, CompareView.SOURCE_W, a -> {
+            if (compare == v && a != null)
+                v.setSource(a);
+        });
+        if (b != null)
+            v.setSource(b);
+        compareNow(key, con);
+    }
+
+    private LibraryScreen.Entry currentEntryOf(String key) {
+        for (LibraryScreen.Entry e : libEntries)
+            if (key.equals(e.tid))
+                return e;
+        return null;
+    }
+
+    /** « After »: the game as it plays now. */
+    private void compareNow(String key, Console con) {
+        if (compare == null)
+            return;
+        RecompConfig game = GameSettings.load(this, key);
+        GameProfile p = GameProfile.of(game);
+        boolean own = p == null || !GameProfile.kept(game, con, lsfgBuilt()).isEmpty();
+        compare.setAfter(getString(own ? R.string.CMP_YOURS : p.label),
+                         CompareView.Look.of(con, cfg, GameProfile.play(game, con, lsfgBuilt())));
+    }
+
+    /** The profile tab: as in Settings, the three profiles, then what the player set himself. */
+    private MenuRow profileRows(LinearLayout list, String key, Console con) {
+        boolean lsfg = lsfgBuilt();
+        List<MenuRow> rows = new ArrayList<>();
+        GameProfile[] ps = { GameProfile.ECO, GameProfile.BALANCED, GameProfile.BEST, null };
+        MenuRow[] yours = new MenuRow[1];
+        Runnable refresh = () -> {
+            RecompConfig game = GameSettings.load(this, key);
+            GameProfile now = GameProfile.of(game);
+            for (int i = 0; i < ps.length; i++) {
+                rows.get(i).setValue(ps[i] == now ? getString(R.string.PROFILE_CHOSEN) : "");
+                rows.get(i).setValueColor(Theme.ACCENT);
+            }
+            int kept = GameProfile.kept(game, con, lsfg).size();
+            yours[0].setDim(kept == 0);
+            yours[0].setValue(kept == 0 ? getString(R.string.PROFILE_YOURS_NONE) : String.valueOf(kept));
+        };
+        for (GameProfile p : ps) {
+            MenuRow r = listRow(list, getString(p == null ? R.string.PROFILE_NONE : p.label), "", () -> {
+                RecompConfig game = GameSettings.load(this, key);
+                GameProfile.choose(game, p);
+                if (!GameSettings.save(game)) {
+                    setNote(getString(R.string.SETTINGS_SAVE_FAILED, game.file().getName()), NOTE_ERROR);
+                    return;
+                }
+                Log.i(TAG, "launcher: " + key + " profile " + (p == null ? "none" : p.name()));
+                refresh.run();
+                if (gameCounts != null)
+                    gameCounts.run();
+                setNote(getString(gameRunning() && key.equals(launchedTid()) ? R.string.ROM_OPT_SAVED_RUNNING
+                                                                             : R.string.ROM_OPT_SAVED), NOTE_OK);
+                if (con == Console.N64)
+                    warmupSoon(key);
+            });
+            rows.add(r);
+            onFocus(r, () -> profileFocused(p, key, con));
+        }
+        yours[0] = listRow(list, getString(R.string.PROFILE_YOURS), "", () -> {
+            RecompConfig game = GameSettings.load(this, key);
+            List<RecompConfig.Option> kept = GameProfile.kept(game, con, lsfg);
+            if (kept.isEmpty())
+                return;
+            for (RecompConfig.Option o : kept) {
+                GameSettings.setPosition(game, o, 0);
+                if (o.title == R.string.OPT_GPU_SCALE)
+                    game.set(ConsoleVideo.ENV_UPSCALE, null);
+            }
+            GameSettings.save(game);
+            Log.i(TAG, "launcher: " + key + " follows its profile again: " + optionNames(kept));
+            refresh.run();
+            if (gameCounts != null)
+                gameCounts.run();
+            yoursFocused(key, con);
+            setNote(getString(R.string.PROFILE_YOURS_GONE), NOTE_OK);
+        });
+        onFocus(yours[0], () -> yoursFocused(key, con));
+        refresh.run();
+        GameProfile now = GameProfile.of(GameSettings.load(this, key));
+        return rows.get(now == null ? 3 : now.ordinal());
+    }
+
+    private void yoursFocused(String key, Console con) {
+        List<RecompConfig.Option> kept = GameProfile.kept(GameSettings.load(this, key), con, lsfgBuilt());
+        compareNow(key, con);
+        describe(kept.isEmpty() ? getString(R.string.PROFILE_YOURS_NONE_TEXT)
+                                : getString(R.string.PROFILE_YOURS_TEXT, optionNames(kept)));
+    }
+
+    private String optionNames(List<RecompConfig.Option> l) {
+        List<String> n = new ArrayList<>();
+        for (RecompConfig.Option o : l)
+            n.add(getString(o.title));
+        return TextUtils.join(", ", n);
+    }
+
+    /** What a profile gives in this game, before it is chosen: its values, what stays the player's, what it replaces. */
+    private void profileFocused(GameProfile p, String key, Console con) {
+        boolean lsfg = lsfgBuilt();
+        RecompConfig game = GameSettings.load(this, key);
+        if (compare != null)
+            compare.setAfter(getString(p == null ? R.string.PROFILE_NONE : p.label),
+                             CompareView.Look.of(con, cfg, GameProfile.play(p, game, con, lsfg)));
+        if (p == null) {
+            describe(getString(R.string.PROFILE_NONE_TEXT));
+            return;
+        }
+        List<RecompConfig.Option> kept = GameProfile.kept(p, game, con, lsfg);
+        List<String> v = new ArrayList<>();
+        for (GameProfile.Value x : p.values(con, lsfg))
+            if (!kept.contains(x.option) && !x.option.choices[x.choice].isDefault())
+                v.add(getString(R.string.PROFILE_VALUE, getString(x.option.title), getString(x.option.choices[x.choice].label)));
+        StringBuilder b = new StringBuilder();
+        if (!kept.isEmpty())
+            b.append(getString(R.string.PROFILE_KEEPS, optionNames(kept)));
+        List<RecompConfig.Option> over = GameProfile.replaced(p, cfg, game, con, lsfg);
+        if (!over.isEmpty())
+            b.append(b.length() == 0 ? "" : "\n").append(getString(R.string.PROFILE_REPLACES, optionNames(over)));
+        describe(getString(p.cost) + (v.isEmpty() ? "" : "\n\n") + TextUtils.join(" · ", v), b.toString(), Theme.ACCENT);
     }
 
     /** L1 / R1 (and a tap on a tab) in Game settings: the previous or next tab, wrapping; each keeps its focus. */
@@ -9822,7 +10030,13 @@ public class LauncherActivity extends Activity {
 
     /** One option of Game settings: « As in Settings (<value>) », then each choice; the badge when it differs. */
     private MenuRow gameOptionRow(LinearLayout list, String key, RecompConfig.Option o) {
-        String follow = getString(R.string.ROM_OPT_FOLLOW, choiceLabel(cfg, o));
+        Console con = Console.ofKey(key);
+        RecompConfig own = GameSettings.load(this, key).view();
+        GameSettings.setPosition(own, o, 0);   // what the row follows once it has no value of its own
+        // The new interface: an option the game's profile sets follows the profile.
+        boolean driven = Theme.newUi && GameProfile.drives(own, con, lsfgBuilt(), o);
+        RecompConfig cfg = driven ? GameProfile.base(this.cfg, own, con, lsfgBuilt()) : this.cfg;
+        String follow = getString(driven ? R.string.ROM_OPT_PROFILE : R.string.ROM_OPT_FOLLOW, choiceLabel(cfg, o));
         String[] labels = new String[o.choices.length + 1];
         labels[0] = follow;
         for (int i = 0; i < o.choices.length; i++)
@@ -9854,6 +10068,7 @@ public class LauncherActivity extends Activity {
                 return;
             }
             refresh.run();
+            compareNow(key, con);
             if (gameCounts != null)
                 gameCounts.run();
             feedback.play(UiFeedback.Cue.MOVE, r);
