@@ -105,6 +105,15 @@ static int bridge_va_mapped(uint32_t va, uint32_t bytes)
         return 1;
     if (xbox_ReserveHolds(va, bytes))   /* a lazy reservation (XBA-103) */
         return 1;
+    /* The tiled aperture, a view of the contiguous window as long as RAM is
+     * mapped (xbox_memory_layout.c). Forza Motorsport reads its first picture
+     * from the disc straight into it, and refusing that read put up its "There's
+     * a problem with the disc" screen. */
+    if (va >= XBOX_TILED_BASE) {
+        uint64_t top = (uint64_t)XBOX_TILED_BASE
+                     + (mapped < XBOX_CONTIG_SIZE ? mapped : XBOX_CONTIG_SIZE);
+        return end <= (top < 0xFD000000u ? top : 0xFD000000u);   /* the NV2A's registers */
+    }
     return va >= XBOX_CONTIG_BASE
         && end <= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE;
 }
