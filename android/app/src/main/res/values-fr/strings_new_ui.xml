@@ -123,7 +123,7 @@
     <string name="PANEL_SOUND">Son</string>
     <string name="PANEL_MUTE">Couper</string>
     <string name="PANEL_UNMUTE">Remettre</string>
-    <string name="PANEL_NOT_HERE">Pas pour ce jeu</string>
+    <string name="PANEL_NOT_HERE">Indisponible</string>
     <string name="PANEL_SAVE_IN">Sauver dans quel emplacement ?</string>
     <string name="PANEL_LOAD_FROM">Charger quel emplacement ?</string>
     <string name="PANEL_HOLD_REPLACE">Maintenir : remplacer</string>

@@ -123,7 +123,7 @@
     <string name="PANEL_SOUND">Sound</string>
     <string name="PANEL_MUTE">Mute</string>
     <string name="PANEL_UNMUTE">Sound on</string>
-    <string name="PANEL_NOT_HERE">Not for this game</string>
+    <string name="PANEL_NOT_HERE">Not available</string>
     <string name="PANEL_SAVE_IN">Save in which slot?</string>
     <string name="PANEL_LOAD_FROM">Load which slot?</string>
     <string name="PANEL_HOLD_REPLACE">Hold to replace</string>

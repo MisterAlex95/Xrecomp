@@ -55,6 +55,8 @@ public class SecondScreenTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        shadowOf(app.getSystemService(android.os.BatteryManager.class))
+            .setIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY, 78);
         shadowOf(app).grantPermissions(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE);
         org.robolectric.shadows.ShadowInstrumentation.getInstrumentation().setInTouchMode(false);
         Toolchain.assetsOverride = TestSupport.toolAssets(tmp.newFolder("assets"), "1");
@@ -261,6 +263,10 @@ public class SecondScreenTest {
             PreparingPanel p = (PreparingPanel)panel(a);
             p.tickNow();
             shot(p, "preparing" + n);
+            p.text.setTextAlign(android.graphics.Paint.Align.CENTER);
+            p.drawBattery(new android.graphics.Canvas(), "78 %");
+            assertEquals("the texts after the battery stay centred", android.graphics.Paint.Align.CENTER,
+                         p.text.getTextAlign());
             touch(p, a.getString(R.string.PANEL_KEEP_BROWSING));
             assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
             idle(2500);
