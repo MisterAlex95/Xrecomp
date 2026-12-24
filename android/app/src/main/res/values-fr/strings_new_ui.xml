@@ -194,4 +194,7 @@
     <string name="PAD_R2">gâchette droite</string>
     <string name="PAD_L3">stick gauche</string>
     <string name="PAD_R3">stick droit</string>
+    <string name="PANEL_FILTERS">Filtres</string>
+    <string name="PANEL_FILTERS_DETAIL">Le style de l\'image, vu avant de choisir</string>
+    <string name="FILTER_NONE">Normal</string>
 </resources>

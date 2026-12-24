@@ -1693,7 +1693,7 @@ final class GameMenu {
     private android.graphics.Bitmap reportPreviewBitmap;
 
     /** A setting choice's value for its breadcrumb (GameCrumbs.value keeps it only when it is a known word). */
-    private static String firstValue(RecompConfig.Choice c) {
+    static String firstValue(RecompConfig.Choice c) {
         for (String v : c.values)
             if (v != null)
                 return v;
@@ -2959,6 +2959,29 @@ final class GameMenu {
     }
 
     /** Settings' « Picture shader » option (RECOMP_SHADER), or null. */
+    String panelFilter() {
+        return (livePicture != null ? livePicture : currentPicture()).shader;   // no file read at each drawing
+    }
+
+    /** The bottom screen's Filters: this game's own value, on at once. */
+    void panelFilter(String name) {
+        RecompConfig.Option o = shaderOption();
+        if (o == null || titleId() == null)
+            return;
+        RecompConfig game = GameSettings.load(activity, titleId());
+        for (int i = 0; i < o.choices.length; i++) {
+            String v = firstValue(o.choices[i]);
+            if (name.equals(v == null ? FilterPictures.NONE : v)) {
+                GameSettings.setPosition(game, o, i + 1);
+                GameSettings.save(game);
+                crumbs.option(o.keys[0], v);
+                Log.i(LauncherActivity.TAG, "shell: panel: filter " + name + " for " + titleId());
+                afterChange();
+                return;
+            }
+        }
+    }
+
     static RecompConfig.Option shaderOption() {
         for (RecompConfig.Option o : RecompConfig.OPTIONS)
             if (o.title == R.string.OPT_CSHADER)

@@ -193,4 +193,7 @@
     <string name="PAD_R2">right trigger</string>
     <string name="PAD_L3">left stick</string>
     <string name="PAD_R3">right stick</string>
+    <string name="PANEL_FILTERS">Filters</string>
+    <string name="PANEL_FILTERS_DETAIL">The picture\'s style, seen before it is chosen</string>
+    <string name="FILTER_NONE">Normal</string>
 </resources>

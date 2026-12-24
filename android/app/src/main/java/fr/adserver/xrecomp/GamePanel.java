@@ -42,6 +42,20 @@ final class GamePanel extends CompanionPanel {
 
         boolean menuOpen();
 
+        /** The picture filters this game can be drawn with. */
+        String[] filters();
+
+        /** The one on now (of filters()), and another one for this game, at once. */
+        String filter();
+
+        void filter(String name);
+
+        /**
+         * The game's last whole frame, before any filter: work runs on a worker with it, done on the UI thread with what
+         * it made, null when there is no frame.
+         */
+        <T> void frame(java.util.function.Function<Bitmap, T> work, java.util.function.Consumer<T> done);
+
         /** What is pressed on the pad now. */
         PadWatch pad();
 

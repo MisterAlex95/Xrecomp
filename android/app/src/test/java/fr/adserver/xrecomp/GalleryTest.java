@@ -1,5 +1,6 @@
 package fr.adserver.xrecomp;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -327,6 +328,63 @@ public class GalleryTest {
             shot(g, "pad-" + lang);
             game.pad.key(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BUTTON_A));
             assertEquals(PadWatch.R2, game.pad.held());
+        }
+    }
+
+    @Test
+    public void filters() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            game.filter = "none";
+            game.frames = 0;
+            Gallery g = only(FiltersPanel.KIND);
+            FiltersPanel p = (FiltersPanel)((ModuleView)g.shown()).module();
+            idle(1000);
+            new PanelTesting(g).tap(new float[] { 300, 800 });
+            assertEquals("crt", game.filter);
+            shot(g, "filters-" + lang);
+            assertEquals("one frame, not one a second", 1, game.frames);
+            swipe(g, 500, 900, 300);
+            assertEquals(1, p.page());
+            assertEquals("a swipe chooses nothing", "crt", game.filter);
+            shot(g, "filters-more-" + lang);
+            new PanelTesting(g).tap(new float[] { 900, 800 });
+            assertEquals("no filter there", "crt", game.filter);
+            swipe(g, 500, 900, 300);
+            new PanelTesting(g).tap(new float[] { 300, 300 });
+            assertEquals("none", game.filter);
+        }
+    }
+
+    /** The Xbox's presenter draws no pixel grid: the panel must not offer one. */
+    @Test
+    public void anXboxGameHasNoLcdGrid() {
+        assertFalse(java.util.Arrays.asList(FilterPictures.of(Console.XBOX)).contains("lcd"));
+        assertFalse(java.util.Arrays.asList(FilterPictures.of(null)).contains("lcd"));
+        assertArrayEquals(FilterPictures.ALL, FilterPictures.of(Console.GBA));
+        game.console = Console.XBOX;
+        game.filter = "none";
+        Gallery g = only(FiltersPanel.KIND);
+        idle(1000);
+        new PanelTesting(g).tap(new float[] { 900, 800 });
+        assertEquals("what comes after takes its place", "sharp", game.filter);
+    }
+
+    /** Each filter on its own, large, for the list; and every one of the settings' is there. */
+    @Test
+    public void everyFilterHasItsPicture() throws Exception {
+        List<String> names = new ArrayList<>();
+        for (RecompConfig.Choice c : GameMenu.shaderOption().choices)
+            names.add(c == GameMenu.shaderOption().choices[0] ? "none" : GameMenu.firstValue(c));
+        assertEquals(new java.util.HashSet<>(names), new java.util.HashSet<>(java.util.Arrays.asList(FilterPictures.ALL)));
+        android.graphics.Bitmap f = GamePageTest.scene(640, 480, 250);
+        int[] px = new int[640 * 480];
+        f.getPixels(px, 0, 640, 0, 0, 640, 480);
+        FilterPictures p = new FilterPictures(px, 640, 480, 1080);
+        int[] plain = p.middle("none", 545, 390);
+        for (String n : FilterPictures.ALL) {
+            int[] o = p.middle(n, 545, 390);
+            assertEquals(n, n.equals("none"), java.util.Arrays.equals(plain, o));
         }
     }
 

@@ -3702,6 +3702,7 @@ next (`Gallery`).
 | Ambience (`AmbiencePanel`) | Soft lights in the colours of the picture's bottom edge (a 16 x 4 copy, `PixelCopy`, 4 a second), the time, the battery and what is left of it when the device says so | The colours of the game's last picture, no copy |
 | Disc (`DiscPanel`) | The game's picture on a disc that turns (20 drawings a second), the time played, the ring for the present hour; a touch pauses the game and opens its menu above, another goes on | The disc stands still |
 | Controller (`PadPanel`, `PadWatch`) | The pad, what is pressed lights up; drawn on a change only, 30 times a second at most. The buttons are the pad's own, read as the events pass, never taken | 10 a second |
+| Filters (`FiltersPanel`, `FilterPictures`) | The middle of the game's last frame through each picture filter, four at a time (a swipe shows the others); a touch puts one on at once, for this game, like the menu's row. A still picture, made on a worker, again every 20 s. Only the filters the game can be drawn with: an Xbox game has no LCD grid | One picture when it opens |
 
 ### The setting « Bottom screen »
 

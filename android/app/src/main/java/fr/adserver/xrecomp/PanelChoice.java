@@ -15,7 +15,7 @@ final class PanelChoice {
     private static final String NONE = "none";
 
     /** Every panel there is, in the order Settings lists them. */
-    static List<PanelModule.Kind> all = new ArrayList<>(java.util.Arrays.asList(AmbiencePanel.KIND, DiscPanel.KIND, PadPanel.KIND));
+    static List<PanelModule.Kind> all = new ArrayList<>(java.util.Arrays.asList(AmbiencePanel.KIND, DiscPanel.KIND, PadPanel.KIND, FiltersPanel.KIND));
 
     private PanelChoice() {}
 

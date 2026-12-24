@@ -33,6 +33,7 @@ final class ModuleView extends PanelView {
         this.module = module;
         this.game = game;
         this.budget = budget;
+        module.redraw = this::invalidate;
     }
 
     PanelModule module() {
@@ -110,7 +111,7 @@ final class ModuleView extends PanelView {
             return true;
         if (action == MotionEvent.ACTION_CANCEL) {
             for (int i = 0; i < e.getPointerCount(); i++)
-                module.touch(e.getPointerId(i), gridX(e, i), gridY(e, i), false);
+                module.touch(e.getPointerId(i), Float.NaN, Float.NaN, false);
             return true;
         }
         boolean one = action != MotionEvent.ACTION_MOVE;

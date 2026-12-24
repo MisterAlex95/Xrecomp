@@ -1184,6 +1184,41 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public String[] filters() {
+            return FilterPictures.of(menu.titleId() == null ? Console.XBOX : Console.ofKey(menu.titleId()));
+        }
+
+        @Override
+        public String filter() {
+            String f = menu.panelFilter();   // one it cannot be drawn with (set for all consoles) is none
+            return java.util.Arrays.asList(filters()).contains(f) ? f : FilterPictures.NONE;
+        }
+
+        @Override
+        public void filter(String name) {
+            menu.panelFilter(name);
+        }
+
+        @Override
+        public <T> void frame(java.util.function.Function<android.graphics.Bitmap, T> work, java.util.function.Consumer<T> done) {
+            Thread t = new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                File bmp = new File(getCacheDir(), "panel-frame.bmp");
+                android.graphics.Bitmap b = null;
+                try {
+                    if (CompanionNative.nativeScreenshot(bmp.getPath()))
+                        b = android.graphics.BitmapFactory.decodeFile(bmp.getPath());
+                } catch (UnsatisfiedLinkError e) {
+                    Log.w(LauncherActivity.TAG, "shell: panel: no native frame", e);
+                }
+                bmp.delete();
+                T made = b == null ? null : work.apply(b);
+                fpsLog.post(() -> done.accept(made));
+            }, "panel-frame");
+            t.start();
+        }
+
+        @Override
         public PadWatch pad() {
             return padWatch;
         }

@@ -29,6 +29,8 @@ abstract class PanelModule {
 
     protected final Context context;
     protected final GamePanel.Game game;
+    /** Draws the panel again, for what comes between two steps; set while it is shown. */
+    Runnable redraw;
 
     PanelModule(Context context, GamePanel.Game game) {
         this.context = context;
@@ -57,7 +59,8 @@ abstract class PanelModule {
         return CompanionPanel.GAME_DIM_MS;
     }
 
-    /** A finger came down, moved or left (down false), on the grid; true: this panel uses it. */
+    /** A finger came down, moved or left (down false), on the grid; true: it is drawn again. A touch taken back leaves at
+     * NaN: on nothing. */
     boolean touch(int pointer, float x, float y, boolean down) {
         return false;
     }
