@@ -375,6 +375,22 @@ static float frand(float lo, float hi)
 #define FT_ALL      63u
 static uint32_t s_ft_seen;              /* FT_* the shader batches' keys carried */
 
+/* The groups of cases, each its own ctest (CMakeLists.txt): one program compiles some 300 large vertex shaders in
+ * Mesa's LLVM, and under qemu (the arm64 job) that alone passed ctest's limit (XBA-330). Without an argument: all. */
+#define GR_DRAW     1u                  /* cases 1-10, 14 and 6 */
+#define GR_FFP      2u                  /* case 11: the 41 states and the picture */
+#define GR_COORDS   4u                  /* case 11's parts: texgen, texture matrices, vertex blending */
+#define GR_LIGHTS   8u                  /* specular, two-sided */
+#define GR_SPOT     16u                 /* spot lights */
+#define GR_TOGETHER 32u                 /* all together */
+#define GR_STREAM   64u                 /* cases 12, 13 and 15 */
+static const struct { const char *name; uint32_t bit; } s_group[] = {
+    { "draw", GR_DRAW }, { "ffp", GR_FFP }, { "ffp-coords", GR_COORDS }, { "ffp-lights", GR_LIGHTS },
+    { "ffp-spot", GR_SPOT }, { "ffp-together", GR_TOGETHER }, { "stream", GR_STREAM },
+};
+#define NGROUPS (sizeof s_group / sizeof s_group[0])
+static uint32_t s_run;
+
 /* Every XBA-306 register back off (the trials leave them set). */
 static void ffp_trial_reset(void)
 {
@@ -390,8 +406,10 @@ static void ffp_trial_reset(void)
 /* One random fixed-function state and batch (trial t), drawn through the
  * CPU transform and through the generated shader; the vertices compared.
  * feat: the XBA-306 parts turned on at random settings (every register of
- * the others is written off). Returns the worst difference. */
-static float ffp_trial(int t, uint32_t feat)
+ * the others is written off). Returns the worst difference.
+ * run = 0 sets the state up and draws nothing: the random numbers it takes
+ * keep the later trials' states the same whatever groups run. */
+static float ffp_trial(int t, uint32_t feat, int run)
 {
     static Nv2aVshOutput gpu[REC_MAX];
     static const uint32_t tg_modes[6] = { 0, 0x2400, 0x2401, 0x2402, 0x8512, 0x8511 };
@@ -518,6 +536,8 @@ static float ffp_trial(int t, uint32_t feat)
     if (feat & FT_SKIN) { m(0x1724, VB + 52); m(0x1764, 2 | (3 << 4) | (80 << 8)); }
     if (feat & FT_SPECULAR) { m(0x1730, VB + 64); m(0x1770, 0 | (4 << 4) | (80 << 8)); }
 
+    if (!run)
+        return 0.0f;
     memset(&s_rec, 0, sizeof s_rec);
     nv2a_gpu_ffp_enable(0);
     draw(5, 0, n);                           /* TRIANGLES: the CPU transform */
@@ -708,9 +728,22 @@ static void vis_test(uint32_t n, uint32_t first, float x0, float y0, float x1, f
     m(0x17D0, REPORTS + 16u * n);            /* GET_REPORT */
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     uint32_t n;
+    int arg;
+
+    for (arg = 1; arg < argc; arg++) {
+        for (n = 0; n < NGROUPS && strcmp(argv[arg], s_group[n].name); n++)
+            ;
+        if (n == NGROUPS) {
+            fprintf(stderr, "no group of cases named %s\n", argv[arg]);
+            return 2;
+        }
+        s_run |= s_group[n].bit;
+    }
+    if (!s_run)
+        s_run = ~0u;
 
     s_mem = (uint8_t *)calloc(1, MEM_BYTES);
     setenv("RECOMP_GPU", "1", 1);
@@ -729,6 +762,8 @@ int main(void)
            (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION),
            NV2A_GL_ES ? "GLES" : "desktop GL", (double)s_point_max, (double)s_line_max);
     arrays();
+    if (!(s_run & GR_DRAW))
+        goto after_draw;
 
     /* 1. Screen space (no composite matrix yet): a line strip along row 10
      * (y 10.5, pixel centres) then down column 40. */
@@ -1252,13 +1287,15 @@ int main(void)
     nv2a_gl_install_from_env();
     printf("6. gaps: points on the GPU 0, on the CPU rasteriser %llu\n",
            (unsigned long long)nv2a_gap_count("points"));
+after_draw:
 
     /* 11. XBA-134 item 1: the fixed-function unit as a generated vertex
      * shader (RECOMP_GPU_FFP=1), against the CPU transform: 41 random
      * states (lit with 0-8 infinite and local lights, colour material,
      * ranges; unlit; no colour; no normal), 48 vertices each, every output
      * compared; then the same lit picture drawn both ways. */
-    {
+    if (s_run & (GR_FFP | GR_COORDS | GR_LIGHTS | GR_SPOT | GR_TOGETHER)) {
+        const int base = (s_run & GR_FFP) != 0;
         float worst = 0.0f, w;
         int t, pdiff = 0, lit_px = 0;
         uint32_t x, y, ref[W * H];
@@ -1269,61 +1306,65 @@ int main(void)
         m(0x1E70, 0);
         m(0x1B00, 0);
         for (t = 0; t < 41; t++) {        /* the last (40): lit, 4 lights */
-            w = ffp_trial(t, 0);
+            w = ffp_trial(t, 0, base);
             if (w > worst)
                 worst = w;
         }
-        printf("11. fixed-function shader vs CPU transform: 41 states x 48 vertices,"
-               " worst difference %.2g\n", (double)worst);
-        CHECK(worst < 2e-4f);
-        /* The picture: the last state, drawn by each path. */
-        clear_black();
-        nv2a_gpu_ffp_enable(0);
-        draw(5, 0, 48);
-        readback();
-        for (y = 0; y < H; y++)
-            for (x = 0; x < W; x++)
-                lit_px += (ref[y * W + x] = px(x, y)) != 0;
-        clear_black();
-        nv2a_gpu_ffp_enable(1);
-        draw(5, 0, 48);
-        readback();
-        nv2a_gpu_ffp_enable(0);
-        for (y = 0; y < H; y++)
-            for (x = 0; x < W; x++) {
-                uint32_t a = ref[y * W + x], b = px(x, y), c;
-                for (c = 0; c < 24; c += 8) {
-                    int d = (int)((a >> c) & 0xFF) - (int)((b >> c) & 0xFF);
-                    if (d > 2 || d < -2) {
-                        pdiff++;
-                        break;
+        if (base) {
+            printf("11. fixed-function shader vs CPU transform: 41 states x 48 vertices,"
+                   " worst difference %.2g\n", (double)worst);
+            CHECK(worst < 2e-4f);
+            /* The picture: the last state, drawn by each path. */
+            clear_black();
+            nv2a_gpu_ffp_enable(0);
+            draw(5, 0, 48);
+            readback();
+            for (y = 0; y < H; y++)
+                for (x = 0; x < W; x++)
+                    lit_px += (ref[y * W + x] = px(x, y)) != 0;
+            clear_black();
+            nv2a_gpu_ffp_enable(1);
+            draw(5, 0, 48);
+            readback();
+            nv2a_gpu_ffp_enable(0);
+            for (y = 0; y < H; y++)
+                for (x = 0; x < W; x++) {
+                    uint32_t a = ref[y * W + x], b = px(x, y), c;
+                    for (c = 0; c < 24; c += 8) {
+                        int d = (int)((a >> c) & 0xFF) - (int)((b >> c) & 0xFF);
+                        if (d > 2 || d < -2) {
+                            pdiff++;
+                            break;
+                        }
                     }
                 }
-            }
-        printf("    the same picture both ways: %d of 4096 pixels differ by more than 2"
-               " (%d drawn)\n", pdiff, lit_px);
-        CHECK(pdiff <= 4 && lit_px > 200);
+            printf("    the same picture both ways: %d of 4096 pixels differ by more than 2"
+                   " (%d drawn)\n", pdiff, lit_px);
+            CHECK(pdiff <= 4 && lit_px > 200);
+        }
         /* XBA-306: each part the generator gained, alone (12 states each),
          * then all of them together (24): vertex blending, texgen, texture
          * matrices, specular, two-sided lighting, spot lights. d1 and the
          * four coordinate sets compared too. */
         {
-            static const struct { uint32_t feat; const char *name; } part[7] = {
-                { FT_TEXGEN, "texgen" }, { FT_TEXMAT, "texture matrices" },
-                { FT_SKIN, "vertex blending" }, { FT_SPECULAR, "specular" },
-                { FT_TWOSIDE, "two-sided" }, { FT_SPOT, "spot lights" },
-                { FT_ALL, "all together" },
+            static const struct { uint32_t feat; const char *name; uint32_t group; } part[7] = {
+                { FT_TEXGEN, "texgen", GR_COORDS }, { FT_TEXMAT, "texture matrices", GR_COORDS },
+                { FT_SKIN, "vertex blending", GR_COORDS }, { FT_SPECULAR, "specular", GR_LIGHTS },
+                { FT_TWOSIDE, "two-sided", GR_LIGHTS }, { FT_SPOT, "spot lights", GR_SPOT },
+                { FT_ALL, "all together", GR_TOGETHER },
             };
             int j;
             for (j = 0; j < 7; j++) {
                 float pw = 0.0f;
-                int count = part[j].feat == FT_ALL ? 24 : 12;
+                int count = part[j].feat == FT_ALL ? 24 : 12, run = (s_run & part[j].group) != 0;
                 s_ft_seen = 0;
                 for (t = 0; t < count; t++) {
-                    w = ffp_trial(t + 3 * j, part[j].feat);
+                    w = ffp_trial(t + 3 * j, part[j].feat, run);
                     if (w > pw)
                         pw = w;
                 }
+                if (!run)
+                    continue;
                 printf("    %s: %d states x 48 vertices, worst difference %.2g\n",
                        part[j].name, count, (double)pw);
                 CHECK(pw < 1e-3f);
@@ -1337,7 +1378,7 @@ int main(void)
 
     /* 12. XBA-302: streamed vertex and index uploads, byte for byte the
      * glBufferData-per-draw picture whatever the ring does. */
-    {
+    if (s_run & GR_STREAM) {
         static const uint32_t prog[2][4] = {
             { 0, (1u << 21) | (0u << 9) | 0x1Bu, 2u << 26, (0xFu << 12) | (1u << 11) | (0u << 3) },
             { 0, (1u << 21) | (3u << 9) | 0x1Bu, 2u << 26, (0xFu << 12) | (1u << 11) | (3u << 3) | 1u },
@@ -1352,6 +1393,10 @@ int main(void)
         int r, j;
         spy_install();                       /* gathered vertex-program batches */
         nv2a_gpu_ffp_enable(0);
+        /* The combiners on, as cases 14 and 11 leave them: their uniforms are most of what case 13 counts. */
+        m(0x1E60, 1);
+        m(0x0288, 0x04);
+        m(0x028C, 0x14u << 8);
         surface();
         ffp();
         arrays();                            /* case 11 left 80-byte strides (XBA-315) */
@@ -1407,7 +1452,7 @@ int main(void)
     }
 
     /* 15. XBA-313: visibility reports on real occlusion queries. */
-    {
+    if (s_run & GR_STREAM) {
         const float zf = 16777215.0f;
         uint32_t c0, c1, c2, c3;
         int any = (s_backend.caps & NV2A_BACKEND_CAP_ZPASS_ANY) != 0;

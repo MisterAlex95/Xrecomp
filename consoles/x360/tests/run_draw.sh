@@ -1,6 +1,6 @@
 #!/bin/sh
-# ctest helper (XBA-270): run_draw.sh TEST WORKDIR [--render] -- make_draw.py's shaders and shader cache, then the
-# renderer test on them (xenos_draw_test WORKDIR, or x360_hle_test --render WORKDIR). Exits 77 when python3 is
+# ctest helper (XBA-270): run_draw.sh TEST WORKDIR [--render | PART] -- make_draw.py's shaders and shader cache, then the
+# renderer test on them (xenos_draw_test WORKDIR [PART], or x360_hle_test --render WORKDIR). Exits 77 when python3 is
 # missing or EGL / GLES 3.0 cannot be had (the test's own 77).
 test=$1
 work=$2
@@ -16,5 +16,5 @@ mkdir -p "$work"
 if [ "${3:-}" = "--render" ]; then
     EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $emu "$test" --render "$work"
 else
-    EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $emu "$test" "$work"
+    EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 $emu "$test" "$work" ${3:+"$3"}
 fi

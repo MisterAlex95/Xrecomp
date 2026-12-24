@@ -60,9 +60,18 @@
 static uint8_t mem[MEM_SIZE];
 static int failures;
 
+/* The parts, each its own ctest (CMakeLists.txt): every shader is compiled by Mesa's LLVM, and with that under qemu
+ * (the arm64 job) one process passed ctest's limit (XBA-330). A part that was not asked for still sends its packets,
+ * so the registers, the loaded shaders and guest memory are the ones the next part always started from, but nothing
+ * is drawn (no hooks) and nothing is checked. */
+static const char *const part_names[] = {"frames", "blocks", "blocks2", "renderers"};
+enum { PART_FRAMES, PART_BLOCKS, PART_BLOCKS2, PART_RENDERERS, NPARTS };
+static unsigned parts_asked = (1u << NPARTS) - 1;
+static int part_on = 1;
+
 #define CHECK(cond, ...)                                                                                               \
     do {                                                                                                               \
-        if (!(cond)) {                                                                                                 \
+        if (part_on && !(cond)) {                                                                                      \
             fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);                                                       \
             fprintf(stderr, __VA_ARGS__);                                                                              \
             fprintf(stderr, "\n");                                                                                     \
@@ -175,6 +184,13 @@ static uint32_t tiled_off_pitch(int x, int y, int pitch, unsigned log2)
                       ((oi >> 5) & 7) << 8 | (oi >> 8) << 12);
 }
 
+static void begin_part(xenos_cp *cp, int part)
+{
+    part_on = (parts_asked >> part) & 1;
+    cp->draw_hook = part_on ? (void (*)(void *, const xenos_cp *, const xenos_draw *))xenos_gl_draw : NULL;
+    cp->swap_hook = part_on ? (void (*)(void *, const xenos_cp *))xenos_gl_swap : NULL;
+}
+
 static void run(xenos_cp *cp)
 {
     for (uint32_t i = 0; i < npk; i++)
@@ -213,7 +229,10 @@ static void vertex(uint32_t at, float x, float y, float r, float g, float b)
 
 static const uint8_t *px(xenos_gl *g, int x, int y)
 {
+    static const uint8_t none[4];
     int w, h;
+    if (!part_on)
+        return none;
     const uint8_t *f = xenos_gl_frame(g, &w, &h);
     return f + 4 * ((size_t)y * w + x);
 }
@@ -410,10 +429,16 @@ static void msaa_view_clear(xenos_gl *g, xenos_cp *cp, const uint32_t *ps, uint3
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: xenos_draw_test DIR\n");
+    int asked = -1;
+    for (int i = 0; argc == 3 && i < NPARTS; i++)
+        if (!strcmp(argv[2], part_names[i]))
+            asked = i;
+    if (argc != 2 && asked < 0) {
+        fprintf(stderr, "usage: xenos_draw_test DIR [frames | blocks | blocks2 | renderers]\n");
         return 2;
     }
+    if (asked >= 0)
+        parts_asked = 1u << asked;
     char cache[1024], why[256];
     snprintf(cache, sizeof cache, "%s/cache", argv[1]);
     /* XENOS_DRAW_SCALE=N: the same frames at an internal resolution of N x (read back at the guest size) */
@@ -440,8 +465,7 @@ int main(int argc, char **argv)
     cp.read32 = rd32;
     cp.write32 = wr32;
     cp.render_ctx = g;
-    cp.draw_hook = (void (*)(void *, const xenos_cp *, const xenos_draw *))xenos_gl_draw;
-    cp.swap_hook = (void (*)(void *, const xenos_cp *))xenos_gl_swap;
+    begin_part(&cp, PART_FRAMES);
 
     uint32_t im[2 + 1024];
     im[0] = 0, im[1] = nvs;
@@ -645,7 +669,7 @@ int main(int argc, char **argv)
     int tiles_ok = 1;
     for (int i = 0; i < 4; i++) {
         const uint8_t *p = px(g, 2 * probe[i][0] + 1, 2 * probe[i][1] + 1);
-        if (p[0] != 8 * probe[i][0] || p[1] != 8 * probe[i][1])
+        if (part_on && (p[0] != 8 * probe[i][0] || p[1] != 8 * probe[i][1]))
             tiles_ok = 0, fprintf(stderr, "  texel %d,%d read %u,%u\n", probe[i][0], probe[i][1], p[0], p[1]);
     }
     CHECK(tiles_ok, "frame 10 (tiled texture)");
@@ -1194,6 +1218,7 @@ int main(int argc, char **argv)
           (unsigned long long)st.surfaces, (unsigned long long)st.copy_textures);
 
     /* ---- XBA-296: each block below checks its own frames; the totals above stay those of frames 0-30 ---- */
+    begin_part(&cp, PART_BLOCKS);
     reg(0x2200, 0), reg(0x2205, 0), reg(0x2208, 4), reg(0x2000, 0), reg(0x2001, 0), reg(0x2102, 0);
 
     /* WP-9: a draw with RB_COLOR_MASK 0 and depth / stencil off cannot write: counted, not drawn
@@ -1777,9 +1802,11 @@ int main(int argc, char **argv)
         CHECK(inside == 255 && outside == 0, "MSAA target: inside %u, outside %u", inside, outside);
         if (m1.msaa_surfaces > m0.msaa_surfaces)
             CHECK(between >= 16, "MSAA target: %d edge pixels between red and black", between);
-        else
+        else if (part_on)
             printf("MSAA: no multisampled buffers here, drawn single-sampled (fallback)\n");
     }
+
+    begin_part(&cp, PART_BLOCKS2);
 
     /* three textures in one draw (ps_tex3 adds them up): 1x1 red, green and blue ones, uploaded during the same draw,
      * then all three rewritten as a video's planes are every frame: each sampler reads its own texture */
@@ -2319,6 +2346,9 @@ int main(int argc, char **argv)
     window_offset_tiles(g, &cp, ps, nps, 0);
     viewport_z_reversed(g, &cp, ps, nps);
     xenos_gl_destroy(g);
+    begin_part(&cp, PART_RENDERERS);
+    if (!part_on)
+        goto done;
 
     /* WP-28's clear through an MSAA view, on a renderer of its own whose rectangle lists are read back
      * (RECOMP_X360_RECTS=cpu): the GPU path loses a rectangle now and then under SwiftShader at scale 2 on a loaded
@@ -2631,6 +2661,7 @@ int main(int argc, char **argv)
         free(rect_frame[0]);
         free(rect_frame[1]);
     }
+done:
     free(pst);
     free(vs);
     free(ps);
@@ -2638,6 +2669,10 @@ int main(int argc, char **argv)
         printf("%d check(s) failed\n", failures);
         return 1;
     }
-    printf("xenos_gl: every frame drawn and read back as expected (the first 33 with six resolves, then XBA-296's)\n");
+    if (asked >= 0)
+        printf("xenos_gl, part %s: as expected\n", part_names[asked]);
+    else
+        printf("xenos_gl: every frame drawn and read back as expected (the first 33 with six resolves, then "
+               "XBA-296's)\n");
     return 0;
 }

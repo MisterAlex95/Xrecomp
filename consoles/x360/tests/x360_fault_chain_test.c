@@ -56,6 +56,7 @@ static void set_prev(void)
 }
 
 #define BAD_GUEST 0x3F7FFFFEu /* Adventure Time's "event" (report 3.1): unmapped in a bare machine */
+#define BAD_ALIGNED 0x3F800100u /* unmapped too; its signal state (+ 4) is an aligned word inside a page */
 
 /* a guest fault with the machine's handler installed, outside any HLE: the previous handler, as before WP8 */
 static int child_guest_outside(int unused)
@@ -112,6 +113,39 @@ static int run(int with_prev, int *status)
     return run_fn(child, with_prev, status);
 }
 
+static sigjmp_buf probe_jmp;
+static void *volatile probe_addr;
+
+static void probe_handler(int sig, siginfo_t *si, void *ctx)
+{
+    (void)sig; (void)ctx;
+    probe_addr = si->si_addr;
+    siglongjmp(probe_jmp, 1);
+}
+
+/* The guest address the host gives (si_addr) for a 4-byte read of the unmapped `a`: `a` itself from a kernel. From
+ * qemu-user (the arm64 CI) it is `a` rounded down when `a` is not aligned (XBA-366): with an LSE2 CPU model and a
+ * process it runs in parallel mode, qemu does such a load as one wider aligned load and reports that one's address. */
+static uint32_t host_fault_addr(uint32_t a)
+{
+    struct sigaction sa, segv, bus;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = probe_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &segv);
+    sigaction(SIGBUS, &sa, &bus);
+    probe_addr = NULL;
+    if (!sigsetjmp(probe_jmp, 1)) {
+        static volatile uint32_t sink;
+        sink = x360_r32(X, a);
+        (void)sink;
+    }
+    sigaction(SIGSEGV, &segv, NULL);
+    sigaction(SIGBUS, &bus, NULL);
+    return a + (uint32_t)((uint8_t *)probe_addr - x360_p(X, a));
+}
+
 /* in this process: the HLE faults come back as a stopped machine */
 static void hle_faults(void)
 {
@@ -119,13 +153,25 @@ static void hle_faults(void)
         exit(1);
     K(X360_xboxkrnl_KeSetEvent, 3, BAD_GUEST, 1, 0);
     CHECK(X->status == X360_ERROR, "KeSetEvent(%08X): status %d, not X360_ERROR", BAD_GUEST, X->status);
-    CHECK(strstr(X->error, "xboxkrnl!KeSetEvent touched the unmapped guest address 3F800002"), "message: %s",
-          X->error);
+    char want[96];
+    uint32_t host = host_fault_addr(BAD_GUEST + 4);
+    CHECK(host <= BAD_GUEST + 4 && BAD_GUEST + 4 - host < 16, "the host reports a fault at %08X as %08X",
+          BAD_GUEST + 4, host);
+    snprintf(want, sizeof want, "xboxkrnl!KeSetEvent touched the unmapped guest address %08X ", host);
+    CHECK(strstr(X->error, want), "message: %s, want %s", X->error, want);
     CHECK(strstr(X->error, "thread ") && strstr(X->error, "LR "), "message without thread / LR: %s", X->error);
     CHECK(!atomic_load(&X->hle_jmp), "the HLE mark is still set after the stop");
     sigset_t m;
     pthread_sigmask(SIG_BLOCK, NULL, &m);
     CHECK(!sigismember(&m, SIGSEGV) && !sigismember(&m, SIGBUS), "SIGSEGV / SIGBUS still blocked after the jump");
+
+    /* an aligned word: the exact address on every host */
+    X->status = X360_RUNNING;
+    X->error[0] = 0;
+    K(X360_xboxkrnl_KeSetEvent, 3, BAD_ALIGNED, 1, 0);
+    CHECK(X->status == X360_ERROR, "KeSetEvent(%08X): status %d, not X360_ERROR", BAD_ALIGNED, X->status);
+    CHECK(strstr(X->error, "xboxkrnl!KeSetEvent touched the unmapped guest address 3F800104 "), "message: %s",
+          X->error);
 
     /* again (the signal was unblocked), through an HLE that calls another: both named */
     X->status = X360_RUNNING;

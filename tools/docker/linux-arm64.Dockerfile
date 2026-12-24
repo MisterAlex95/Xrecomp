@@ -22,7 +22,10 @@ COPY . .
 ARG JOBS=4
 # RECOMP_GUEST_WINDOW=1: the memory layout Android uses by default (XBA-21); without it the contiguous window at
 # base + 2 GB lands on a taken range under qemu-user, as it would in an app process.
-ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} RECOMP_GUEST_WINDOW=1 \
+# GALLIVM_PERF=nopt: Mesa's software renderer compiles every shader with LLVM, itself emulated here; without LLVM's
+# optimisation passes the OpenGL tests take half the time (XBA-330). The checks are the same, and linux.Dockerfile
+# runs them with the passes on.
+ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} RECOMP_GUEST_WINDOW=1 GALLIVM_PERF=nopt \
     XBR_CMAKE_ARGS="-DCMAKE_TOOLCHAIN_FILE=/src/cmake/toolchains/linux-aarch64-cross.cmake" \
     XBR_JUNIT_DIR=/reports/junit
 # The generated C meets the aarch64 glibc headers here only: the lifter's reserved identifiers, compiled (not run) with
