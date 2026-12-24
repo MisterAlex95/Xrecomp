@@ -233,6 +233,11 @@ final class PrepareProtocol {
     static final String RUNNING = "running", DONE = "done", FAILED = "failed", CANCELLED = "cancelled",
             QUEUED = "queued";
 
+    /** The whole Prepare's percentage. */
+    static int percent(Status s) {
+        return s.step > 0 ? Math.round(overall(s.step, s.n, s.pct) * 100) : s.pct;
+    }
+
     /** <files>/prepare/<TID>/status.json, written atomically (temporary file, then rename). */
     static final class Status {
         String state = RUNNING;

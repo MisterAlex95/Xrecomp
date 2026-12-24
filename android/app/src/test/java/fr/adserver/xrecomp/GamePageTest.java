@@ -2,6 +2,7 @@ package fr.adserver.xrecomp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -205,13 +206,12 @@ public class GamePageTest {
         saves();
         LauncherActivity a = launch();
         assertEquals(3, all(a.getWindow().getDecorView(), Widgets.SaveCard.class).size());
-        Object[][] want = { { R.string.GAME_SETTINGS, LauncherActivity.Screen.GAME_SETTINGS },
+        Object[][] want = { { R.string.PAGE_SETTINGS, LauncherActivity.Screen.GAME_SETTINGS },
                             { R.string.CONTROLS, LauncherActivity.Screen.CONTROLS },
                             { R.string.PAGE_SAVE_FILES, LauncherActivity.Screen.GAME_DATA },
                             { R.string.PAGE_FILES, LauncherActivity.Screen.GAME_DATA },
-                            { R.string.PAGE_JOURNAL, LauncherActivity.Screen.JOURNAL },
-                            { R.string.SETTINGS, LauncherActivity.Screen.SETTINGS } };
-        assertNotNull(tile(a, R.string.CHEATS));
+                            { R.string.PAGE_JOURNAL, LauncherActivity.Screen.JOURNAL } };
+        assertNotNull(tile(a, R.string.PAGE_CHEATS));
         for (Object[] w : want) {
             Widgets.Tile t = tile(a, (int)w[0]);
             assertNotNull(app.getString((int)w[0]), t);
@@ -223,6 +223,10 @@ public class GamePageTest {
             key(a, KeyEvent.KEYCODE_BUTTON_B);
             assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
         }
+        key(a, KeyEvent.KEYCODE_BUTTON_Y);   // every game's settings: a hint, not a tile of this game
+        assertEquals(LauncherActivity.Screen.SETTINGS, a.screenForTest());
+        key(a, KeyEvent.KEYCODE_BUTTON_B);
+        assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
     }
 
     @Test
@@ -238,12 +242,29 @@ public class GamePageTest {
         shots("-bare");
     }
 
+    /** Before a Prepare: what it does, card by card, and one main action. */
+    @Test
+    public void toPrepare() throws Exception {
+        game(true);
+        for (File f : Pack.packDir(app.getFilesDir(), TID).listFiles())
+            assertTrue(f.delete());
+        for (String q : new String[] { "fr-w837dp-h471dp-land-367dpi", "en-w640dp-h480dp-land-320dpi" }) {
+            TestSupport.device(q);
+            LauncherActivity a = launch();
+            List<Widgets.StepCard> l = all(a.getWindow().getDecorView(), Widgets.StepCard.class);
+            assertEquals(4, l.size());
+            for (Widgets.StepCard s : l)
+                assertEquals("to do", -1, s.stateForTest());
+            TestSupport.screenshot(a.getWindow().getDecorView(), "page-prepare-" + q.substring(0, 2));
+        }
+    }
+
     /** Game settings: a profile chosen from its row, what the player set himself kept and named, before and after. */
     @Test
     public void settings() throws Exception {
         game(false);
         LauncherActivity a = launch();
-        tile(a, R.string.GAME_SETTINGS).performClick();
+        tile(a, R.string.PAGE_SETTINGS).performClick();
         idle(500);
         assertEquals(LauncherActivity.TAB_PROFILE, a.gameTabForTest());
         assertTrue("no picture of this game: the example", a.compareForTest().exampleForTest());
@@ -255,20 +276,34 @@ public class GamePageTest {
         assertEquals(GameProfile.BEST, GameProfile.of(GameSettings.load(app, TID)));
         idle(300);
         TestSupport.screenshot(a.getWindow().getDecorView(), "gs-profile");
-        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_SIMPLE));
+        for (int i = 0; i < 3; i++) {
+            row(a, new int[] { R.string.OPT_LANGUAGE, R.string.OPT_RUMBLE, R.string.PROFILE_BEST }[i]).requestFocus();
+            idle(100);
+            assertFalse("what it does is said under the picture", a.contextForTest().isEmpty());
+            assertTrue(a.noteOnScreenForTest());
+        }
+        Widgets.MenuRow shape = row(a, R.string.OPT_ASPECT);
+        assertTrue("a tile: left and right go on to the next one", shape.isTile());
+        String was = shape.value;
+        shape.performClick();
+        assertNotEquals(was, shape.value);
+        assertEquals(app.getString(R.string.GS_BADGE), shape.badge);
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_EXPERT));
         idle(300);
         Widgets.MenuRow res = row(a, R.string.OPT_GPU_SCALE);
         assertEquals(app.getString(R.string.ROM_OPT_PROFILE, app.getString(R.string.VAL_SCALE_3)), res.value);
         res.cycler.step(1);
         res.cycler.step(1);
         assertEquals("1", GameSettings.load(app, TID).get("RECOMP_GPU_SCALE"));
-        assertEquals(1, a.compareForTest().afterForTest().level);
-        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-simple");
+        TestSupport.screenshot(a.getWindow().getDecorView(), "gs-expert-own");
         assertTrue(a.showGameTabForTest(LauncherActivity.TAB_PROFILE));
         idle(300);
-        assertEquals("1", row(a, R.string.PROFILE_YOURS).value);
         row(a, R.string.PROFILE_ECO).performClick();
         assertEquals("1", GameSettings.load(app, TID).get("RECOMP_GPU_SCALE"));
+        assertEquals(1, a.compareForTest().afterForTest().level);
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_GAME));
+        idle(300);
+        assertEquals("the resolution; no profile sets the shape", "1", row(a, R.string.PROFILE_YOURS).value);
         row(a, R.string.PROFILE_YOURS).requestFocus();
         idle(300);
         TestSupport.screenshot(a.getWindow().getDecorView(), "gs-yours");
@@ -294,6 +329,8 @@ public class GamePageTest {
         idle(300);
         for (GameProfile p : GameProfile.values())
             assertEquals(app.getString(p.brief), row(a, p.label).subtitle);
+        assertTrue(a.showGameTabForTest(LauncherActivity.TAB_GAME));
+        idle(300);
         assertEquals(app.getString(R.string.PROFILE_NONE_SHORT), row(a, R.string.PROFILE_NONE).subtitle);
     }
 
@@ -327,6 +364,10 @@ public class GamePageTest {
     public void noOptionLost() throws Exception {
         game(false);
         java.util.Set<String> before = options(false), after = options(true);
+        // the new interface's own rows: the profiles, and the way to the experts' tab
+        for (int n : new int[] { R.string.PROFILE_ECO, R.string.PROFILE_BALANCED, R.string.PROFILE_BEST,
+                                 R.string.PROFILE_NONE, R.string.PROFILE_YOURS, R.string.GS_TAB_EXPERT })
+            assertTrue(after.remove(app.getString(n)));
         assertEquals(before, after);
         assertTrue(before.size() > 15);
     }
@@ -340,7 +381,7 @@ public class GamePageTest {
         a.goForTest(LauncherActivity.Screen.GAME_SETTINGS);
         idle(300);
         java.util.Set<String> l = new java.util.TreeSet<>();
-        for (int t : on ? new int[] { LauncherActivity.TAB_SIMPLE, LauncherActivity.TAB_EXPERT, LauncherActivity.TAB_GAME }
+        for (int t : on ? new int[] { LauncherActivity.TAB_PROFILE, LauncherActivity.TAB_EXPERT, LauncherActivity.TAB_GAME }
                         : new int[] { 0, 1, 2, 3, LauncherActivity.TAB_GAME }) {
             if (!a.showGameTabForTest(t))
                 continue;
@@ -391,7 +432,8 @@ public class GamePageTest {
                 View root = a.getWindow().getDecorView();
                 String n = "page-" + s[0] + (look == GameStore.Look.LIGHT ? "-light" : "") + kind;
                 TestSupport.screenshot(root, n);
-                Widgets.Tile last = tile(a, R.string.SETTINGS);
+                List<Widgets.Tile> tiles = all(root, Widgets.Tile.class);
+                Widgets.Tile last = tiles.get(tiles.size() - 1);
                 last.requestFocus();
                 idle(400);
                 TestSupport.screenshot(root, n + "-down");

@@ -76,6 +76,8 @@ final class CompareView extends View {
     private String afterName = "";
     private Bitmap before, now;
     private float split = 0.5f;
+    /** The new interface's large picture: as big as it is given, its captions over it, head the screen's title. */
+    private String head;
     private final Paint face = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sharp = new Paint(), smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final TextPaint tag = new TextPaint(Paint.ANTI_ALIAS_FLAG), caption = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -129,6 +131,12 @@ final class CompareView extends View {
         return getContext().getString(example ? R.string.CMP_EXAMPLE : R.string.CMP_REAL);
     }
 
+    void setHead(String s) {
+        head = s;
+        tag.setTypeface(Theme.BOLD);
+        requestLayout();
+    }
+
     /** The two pictures at their own size: only made again when a setting changes. */
     private void remake() {
         before = at(1);
@@ -145,19 +153,31 @@ final class CompareView extends View {
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
         int w = MeasureSpec.getSize(wSpec);
+        if (head != null) {
+            setMeasuredDimension(w, MeasureSpec.getSize(hSpec));
+            return;
+        }
         int h = Theme.portrait ? Math.min(w * 9 / 16, 360) : w * 9 / 16;
         setMeasuredDimension(w, h + CAPTION_H);
     }
 
     @Override
     protected void onDraw(Canvas c) {
-        float w = getWidth(), h = getHeight() - CAPTION_H;
+        float w = getWidth(), h = getHeight() - (head != null ? 0 : CAPTION_H);
         box.set(0, 0, w, h);
         clip.reset();
         clip.addRoundRect(box, Theme.ROW_RADIUS, Theme.ROW_RADIUS, Path.Direction.CW);
         c.save();
         c.clipPath(clip);
         c.drawColor(0xFF000000);
+        if (head != null) {   // beside a 4:3 picture: its own colours, not black
+            if (far == null || farOf != source) {
+                far = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(source, 24, 18, true), 6, 5, true);
+                farOf = source;
+            }
+            c.drawBitmap(far, null, box, smooth);
+            c.drawColor(0x90000000);
+        }
         float x = w * split;
         c.save();
         c.clipRect(0, 0, x, h);
@@ -172,7 +192,13 @@ final class CompareView extends View {
         tag(c, getContext().getString(R.string.CMP_BEFORE), getContext().getString(R.string.CMP_BEFORE_SHORT), 16, h, false);
         tag(c, getContext().getString(R.string.CMP_AFTER, afterName), getContext().getString(R.string.CMP_AFTER_SHORT),
             w - 16, h, true);
+        if (head != null) {
+            float used = chip(c, head, 16, 16, w * 0.6f, false);
+            chip(c, captionText(), w - 16, 16, w - used - 64, true);
+        }
         c.restore();
+        if (head != null)
+            return;
         caption.setColor(Theme.TEXT_DIM);
         c.drawText(Widgets.fit(captionText(), caption, w), 0, h + 34, caption);
     }
@@ -201,6 +227,20 @@ final class CompareView extends View {
             c.drawRect(pic, face);
             face.setShader(null);
         }
+    }
+
+    private Bitmap far, farOf;
+
+    /** A dark plate with s at the top; its width. */
+    private float chip(Canvas c, String s, float x, float y, float room, boolean right) {
+        s = Widgets.fit(s, tag, room - 40);
+        float tw = tag.measureText(s) + 36;
+        t.set(right ? x - tw : x, y, right ? x : x + tw, y + 54);
+        face.setColor(0xC00B100E);
+        c.drawRoundRect(t, 12, 12, face);
+        tag.setColor(right ? 0xFFC9CCC6 : 0xFFFFFFFF);
+        c.drawText(s, t.left + 18, y + 37, tag);
+        return tw;
     }
 
     private void tag(Canvas c, String s, String brief, float x, float h, boolean right) {

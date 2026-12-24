@@ -154,6 +154,11 @@ final class Theme {
     static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
+    /** The new interface's headings, tabs and main actions. */
+    static final Typeface BOLD = Typeface.create("sans-serif", Typeface.BOLD);
+
+    /** A game's name in the new interface, over its picture. */
+    static final float T_HERO = 88;
     static final float T_DISPLAY = 64, T_TITLE = 40, T_ROW = 34, T_BODY = 28;
     /** 28 in the new interface: nothing smaller than Body there. */
     static float T_SMALL = 24;
@@ -179,6 +184,8 @@ final class Theme {
     static final int ART_COMPACT = 240;
     /** The quiet right column of a list screen (the focused row's description). */
     static final int DESC_W = 600;
+    /** The new interface's plates and buttons: their corner, and the focus frame around them (its gap and line). */
+    static final int PLATE_RADIUS = 22, FRAME_GAP = 6, FRAME_W = 6;
     /** An overlay's corner (the in-game menu's flash and overlay pills keep their own). */
     static final int RADIUS = 22;
 
