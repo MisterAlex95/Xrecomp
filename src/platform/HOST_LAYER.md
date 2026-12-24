@@ -57,7 +57,7 @@ interface target when there is no Vulkan bridge). The `*.cmake` files have inclu
 ### src/input
 | File | Class | Note |
 |---|---|---|
-| `host_pad.[ch]` | G (new) | SDL controllers on 4 ports (`input_ports` rules), console-neutral state, rumble (`RECOMP_RUMBLE=0`: `host_pad_rumble_env`) |
+| `host_pad.[ch]` | G (new) | SDL controllers on 4 ports (`input_ports` rules), console-neutral state, rumble (`RECOMP_RUMBLE=0`: `host_pad_rumble_env`; how strong now: `host_pad_rumble_now`) |
 | `input_ports.[ch]` | G | pure logic; split out of `xbox_input_map` into `input_ports` |
 | `xinput_device.c`, `xinput_xbox.h`, `mkb_input.[ch]` | X | XInput-shaped Xbox pads, Win32 raw input |
 | `keyboard.[ch]`, `keyboard_sdl.[ch]`, `input_map.[ch]`, `input_overlay.[ch]` | M, kept X | generic rules over the Xbox pad struct (`XINPUT_GAMEPAD`); the type would have to change, so they stay with the Xbox side |

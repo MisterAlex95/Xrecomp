@@ -207,6 +207,13 @@ static int run_core(void)
     setenv("RECOMP_RUMBLE", "1", 1);
     CHECK(host_pad_rumble_env() == 1);
     unsetenv("RECOMP_RUMBLE");
+    CHECK(host_pad_rumble_now() == 0);
+    host_pad_rumble(1, 500, 0, 60000);
+    CHECK(host_pad_rumble_now() == 0);
+    host_pad_rumble(0, 500, 300, 60000);
+    CHECK(host_pad_rumble_now() == 500);
+    host_pad_rumble(0, 0, 0, 0);
+    CHECK(host_pad_rumble_now() == 0);
     unsetenv("RECOMP_AUDIO_BUF_SAMPLES");
     CHECK(host_audio_env_buffer_samples() == HOST_AUDIO_BUF_SAMPLES_DEFAULT);
     setenv("RECOMP_AUDIO_BUF_SAMPLES", "256", 1);

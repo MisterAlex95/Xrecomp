@@ -104,7 +104,13 @@ final class Gallery extends FrameLayout {
         changing = true;
         removeAllViews();
         PanelModule.Kind k = to == 0 ? null : kinds.get(to - 1);
-        addView(k == null ? tools : new ModuleView(getContext(), k.maker.make(getContext(), game), game, budget), full());
+        if (k == null) {
+            addView(tools, full());
+        } else {
+            PanelModule m = k.maker.make(getContext(), game);
+            m.tools = () -> post(() -> go(0));   // not in the middle of its own touch
+            addView(new ModuleView(getContext(), m, game, budget), full());
+        }
         changing = false;
         Log.i(LauncherActivity.TAG, "shell: bottom screen page " + (k == null ? "tools" : k.id));
         showDots();

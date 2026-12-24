@@ -1003,4 +1003,68 @@ public class GalleryTest {
         assertFalse("the same again", Album.worth(scene, scene));
         assertEquals(480, Album.small(Bitmap.createBitmap(1280, 960, Bitmap.Config.ARGB_8888)).getHeight());
     }
+
+    // ---- Companion ---------------------------------------------------------------------------------------------------
+
+    @Test
+    public void companion() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            Gallery g = only(PetPanel.KIND);
+            PetPanel p = (PetPanel)((ModuleView)g.shown()).module();
+            idle(300);
+            assertEquals(PetPanel.Mood.CALM, p.mood());
+            assertEquals(PetPanel.WATCH_MS, p.stepMs(false));
+            shot(g, "companion-" + lang);
+            game.rumble = 0.05f;
+            idle(300);
+            assertEquals("the hum of an engine", PetPanel.Mood.CALM, p.mood());
+            game.rumble = 0.9f;
+            idle(300);
+            assertEquals(PetPanel.Mood.SHAKEN, p.mood());
+            assertEquals("it jumps", PetPanel.JUMP_STEP_MS, p.stepMs(false));
+            shot(g, "companion-shaken-" + lang);
+            game.rumble = 0;
+            idle(700);
+            assertEquals("down again, still surprised", PetPanel.Mood.SHAKEN, p.mood());
+            assertEquals(PetPanel.WATCH_MS, p.stepMs(false));
+            idle(1000);
+            assertEquals(PetPanel.Mood.CALM, p.mood());
+            game.open = true;
+            idle(1100);
+            assertEquals(PetPanel.Mood.ASLEEP, p.mood());
+            shot(g, "companion-asleep-" + lang);
+            game.open = false;
+            idle(1100);
+            assertEquals(PetPanel.Mood.CALM, p.mood());
+            PanelTesting t = new PanelTesting(g);
+            t.tap(new float[] { 100, 950 });
+            idle(50);
+            assertEquals("beside it", 1, g.page());
+            t.tap(new float[] { 620, 600 });
+            idle(50);
+            assertEquals("its actions are the tools", 0, g.page());
+            host.removeView(g);
+        }
+    }
+
+    /** Nothing happens: it draws nothing but a blink now and then, and never jumps in the simple one. */
+    @Test
+    public void theCompanionIsStill() {
+        PetPanel p = new PetPanel(app, game);
+        PanelView.clock.now();
+        p.step(false);
+        int drawn = 0;
+        for (int i = 0; i < 100; i++) {
+            idle(100);
+            if (p.step(false))
+                drawn++;
+        }
+        assertTrue("ten seconds: " + drawn, drawn <= 4);
+        game.rumble = 1;
+        p.step(true);
+        assertEquals(PetPanel.Mood.SHAKEN, p.mood());
+        assertEquals(PetPanel.SIMPLE_MS, p.stepMs(true));
+        game.rumble = 0;
+    }
 }

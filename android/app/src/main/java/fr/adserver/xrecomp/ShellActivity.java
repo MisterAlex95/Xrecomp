@@ -1226,6 +1226,15 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public float rumble() {
+            try {
+                return CompanionNative.nativeRumble() / 65535f;
+            } catch (UnsatisfiedLinkError e) {
+                return 0;
+            }
+        }
+
+        @Override
         public TouchPad.Layout layout() {
             String key = menu.titleId();
             return TouchPad.layoutFor(key == null ? Console.XBOX : Console.ofKey(key), ps1Analog());

@@ -475,6 +475,13 @@ abstract class PanelView extends View {
         return pct + " %" + (bm.isCharging() ? " +" : "");
     }
 
+    /** Under 15 %, and not charging. */
+    static boolean batteryLow(Context c) {
+        BatteryManager bm = c.getSystemService(BatteryManager.class);
+        int pct = bm == null ? 0 : bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        return pct > 0 && pct < 15 && !bm.isCharging();
+    }
+
     /** The battery temperature in °C from the sticky battery broadcast, or NaN. */
     static float batteryTemp(Context c) {
         Intent i;

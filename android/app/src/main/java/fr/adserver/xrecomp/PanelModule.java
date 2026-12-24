@@ -32,6 +32,9 @@ abstract class PanelModule {
     /** Draws the panel again, for what comes between two steps; set while it is shown. */
     Runnable redraw;
 
+    /** Goes to the page of tools; set while it is shown. */
+    Runnable tools;
+
     PanelModule(Context context, GamePanel.Game game) {
         this.context = context;
         this.game = game;

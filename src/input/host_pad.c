@@ -2,6 +2,7 @@
 #include "host_pad.h"
 #include "console_pad.h"
 #include "input_ports.h"
+#include "rumble_note.h"
 
 #include <SDL.h>
 
@@ -182,11 +183,20 @@ int host_pad_read(int port, HostPadState *out)
     return out->connected;
 }
 
+static uint64_t s_rumble_note;
+
+unsigned host_pad_rumble_now(void)
+{
+    return rumble_note_get(&s_rumble_note);
+}
+
 int host_pad_rumble(int port, uint16_t low, uint16_t high, uint32_t ms)
 {
     int ok = 0;
     if (port < 0 || port >= HOST_PAD_PORTS)
         return 0;
+    if (port == 0)
+        rumble_note_set(&s_rumble_note, low, high, ms);
     pthread_mutex_lock(&s_mu);
     if (s_pad[port])
         ok = SDL_GameControllerRumble(s_pad[port], low, high, ms) == 0;

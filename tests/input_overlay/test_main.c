@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct SDL_Joystick { SDL_JoystickID instance_id; };
 struct SDL_GameController { struct SDL_Joystick joystick; int attached; };
@@ -253,6 +254,24 @@ static void concurrent(void)
     xbox_InputOverlaySet(0, NULL);
 }
 
+/* What the title asked of the first pad's motors, with no pad there; the other ports do not count. */
+static void rumble_now(void)
+{
+    XBOX_VIBRATION v = {1000, 40000};
+    struct timespec t = {1, 200000000};
+
+    CHECK(xbox_InputRumbleNow() == 0);
+    xbox_InputSetState(1, &v);
+    CHECK(xbox_InputRumbleNow() == 0);
+    xbox_InputSetState(0, &v);
+    CHECK(xbox_InputRumbleNow() == 40000);
+    v.wRightMotorSpeed = 0;
+    xbox_InputSetState(0, &v);
+    CHECK(xbox_InputRumbleNow() == 1000);
+    nanosleep(&t, NULL);   /* as long as SDL is asked to shake */
+    CHECK(xbox_InputRumbleNow() == 0);
+}
+
 int main(void)
 {
     xbox_InputInit();
@@ -260,6 +279,7 @@ int main(void)
     merge_over_pad();
     keyboard_stand_in();
     concurrent();
+    rumble_now();
     if (!s_fail)
         puts("input overlay: ok");
     return s_fail;
