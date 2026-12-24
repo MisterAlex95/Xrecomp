@@ -275,7 +275,7 @@ static void *worker(void *arg)
         } else {
             todo = s_pipe[i].state == P_QUEUED;         /* a batch may have asked for one that was AHEAD */
             if (todo)
-                s_pipe[i].state = P_MAKING;
+                __atomic_store_n(&s_pipe[i].state, P_MAKING, __ATOMIC_RELAXED);
             pthread_mutex_unlock(&s_mu);
             if (todo)
                 pipe_make(&s_pipe[i]);
@@ -512,7 +512,8 @@ static uint32_t pipe_at(const PipeKey *k)
     uint64_t h = nv2a_hash4((const uint8_t *)k, sizeof *k);
     uint32_t at = (uint32_t)(h ^ h >> 32) & (MAX_PIPES - 1);
 
-    while (s_pipe[at].state != P_EMPTY && memcmp(&s_pipe[at].k, k, sizeof *k) != 0)
+    while (__atomic_load_n(&s_pipe[at].state, __ATOMIC_RELAXED) != P_EMPTY
+           && memcmp(&s_pipe[at].k, k, sizeof *k) != 0)
         at = (at + 1) & (MAX_PIPES - 1);
     return at;
 }
@@ -733,8 +734,8 @@ int nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uint32_t p
         if (s_worker_on) {
             /* One that is AHEAD in the queue comes first now, once: it stays in both, and is made once. */
             pthread_mutex_lock(&s_mu);
-            if (fresh || (e->state == P_QUEUED && e->known == 1)) {
-                e->state = P_QUEUED;
+            if (fresh || (__atomic_load_n(&e->state, __ATOMIC_RELAXED) == P_QUEUED && e->known == 1)) {
+                __atomic_store_n(&e->state, P_QUEUED, __ATOMIC_RELAXED);
                 e->known *= 2;
                 queue_put(LIVE, at);
                 pthread_cond_signal(&s_cv);
@@ -752,4 +753,14 @@ int nv_vk_pipe(const Nv2aGlShaderKey *key, const Nv2aRenderState *rs, uint32_t p
     return state == P_READY ? NV_VK_PIPE_READY : state == P_FAILED_VS ? NV_VK_PIPE_CPU : NV_VK_PIPE_NEVER;
 }
 
-NvVkPipeStats nv_vk_pipe_stats(void) { return s_st; }
+NvVkPipeStats nv_vk_pipe_stats(void)
+{
+    NvVkPipeStats r;
+
+    r.compiled = __atomic_load_n(&s_st.compiled, __ATOMIC_RELAXED);
+    r.loaded = __atomic_load_n(&s_st.loaded, __ATOMIC_RELAXED);
+    r.made = __atomic_load_n(&s_st.made, __ATOMIC_RELAXED);
+    r.ahead = __atomic_load_n(&s_st.ahead, __ATOMIC_RELAXED);
+    r.waited_us = s_st.waited_us;       /* the caller's thread writes it */
+    return r;
+}
