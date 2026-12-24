@@ -38,6 +38,18 @@ How the job checks it: [toolchain.md « CI gating »](toolchain.md#ci-gating).
 |---|---|---|---|
 | (none) | | | |
 
+**Fixed, the emulator's (XBA-366):** `x360_fault_chain` wanted the exact address of a fault on an unaligned word and
+got it rounded down (3F800000 for 3F800002). With a CPU model that has LSE2 (`-cpu max`, the default) and a process in
+parallel mode, qemu-user 10.0 reports an unaligned load's fault at an aligned address; a small program without our code
+shows it, and `-cpu neoverse-n1` does not do it. The test now asks the host for the address of the same access and
+wants the runtime to report that one, and adds an aligned word, exact on every host. A real arm64 kernel is expected
+to give the exact address; not checked on a device.
+
+**Fixed, too slow (XBA-330):** `nv2a-gl-coverage(-es)` and `xenos_draw` passed ctest's limit. Nearly all their time is
+Mesa's LLVM compiling shaders, itself emulated. `xenos_draw` passed on its second run in the job only because the first
+one had filled Mesa's shader cache. Each is now several tests (same cases, same random states), and the job sets
+`GALLIVM_PERF=nopt`, which leaves out LLVM's optimisation passes: the x86-64 job keeps them.
+
 **Fixed, ours (XBA-189):** `mmio_decode_a64` and `recomp_selftest` (`mmio_simd`) failed on trapped `ldr s/d/q` (got
 0x2F2F2F2F, want 0x3FC00000): the decoder wrote the loaded value to the frame's `fpsimd_context` only. Once a thread has
 run SVE code the frame also carries an `sve_context` with Z0..Z31, and qemu-user (`-cpu max`, its default) always
