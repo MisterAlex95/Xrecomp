@@ -16,6 +16,7 @@ void nv_vk_tex_unbound(int unit);
 /* The sampler a stage reads through. levels: of the image. compare: SET_SHADOW_DEPTH_FUNC for a shadow map, else -1.
  * NULL: out of memory. */
 VkSampler nv_vk_sampler(const Nv2aTexture *t, uint32_t shade, uint32_t levels, int compare);
+VkSampler nv_vk_sampler_none(void);     /* a stage's that reads nothing: most of a batch's four */
 
 /* A white texel, for the units a shader does not read. */
 VkImageView nv_vk_tex_white(void);

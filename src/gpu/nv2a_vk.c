@@ -715,7 +715,7 @@ static void rt_cpu_check(Rt *r, int once)
         if (!at)
             return;
         if (!d.runs) {
-            nv2a_rt_fill_box(&r->l, mem, buf, mask, &d);
+            nv2a_rt_fill_box(&r->l, mem, buf, &d);
             at[n++] = region(r, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
         }
         for (y = d.y0; d.runs && y < d.y1; y++) {
@@ -1742,9 +1742,8 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     uniforms(ps, rs, &u);
     for (st = 0; st < 4; st++)
         if (tex[st] == NV2A_GL_TEX_NONE) {      /* the shader reads nothing there */
-            static const Nv2aTexture none;
             g[st].view = nv_vk_tex_white();
-            g[st].samp = nv_vk_sampler(&none, NV2A_SHADE_REPLACE, 1, -1);
+            g[st].samp = nv_vk_sampler_none();
         }
     nv2a_gl_shader_key(ps, rs, tex, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;

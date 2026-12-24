@@ -1677,7 +1677,10 @@ frame, and what only the lost device held is gone.
 per colour surface address, seeded from guest memory, read back on demand, with
 the guest CPU's writes merged into it, at the internal resolution. `nv2a_rt.h`
 has the conversions, so both back ends write the same bytes. Images hold guest
-row y in row y.
+row y in row y. Swizzled memory is read and written in 4x4 squares
+(`xbox_unswizzle_rows4`, also used for textures); `tests/nv2a_swizzle` compares
+all of it with the definition, a pixel at a time, and `nv2a_swizzle_test time`
+prints both speeds.
 
 **Passes.** A render pass opens at the first command that draws and closes when
 something needs its result: a copy, another target, the flip. A clear of a whole
@@ -1762,10 +1765,7 @@ where it is installed, synchronisation checks included, and logs what it says.
 random batches drawn by both back ends, OpenGL on its Android path. Clears must
 match byte for byte, and a picture of batches may have 24 pixels of 19200 off.
 
-**Still to come**, in this order: vertex programs and the fixed-function unit on
-the GPU, with the pipelines cached on disk and compiled off the drawing thread;
-visibility counts and the remaining effects; then speed, measured against OpenGL
-on a phone.
+**Still to come**: speed, measured against OpenGL on a phone.
 
 ## Android
 
