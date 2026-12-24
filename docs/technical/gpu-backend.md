@@ -1611,9 +1611,9 @@ The original list (the interpreter was 41 % of the in-world executor):
    of an anti-aliased surface" below).
 6. Done: asynchronous visibility queries (deferred reports, "Visibility
    tests" above).
-7. Done (XBA-119): `SET_CLEAR_RECT` for swizzled surfaces (the executor
-   hands a back end the clear rectangle as the clip, as the CPU path clears
-   it).
+7. Done (XBA-119): `SET_CLEAR_RECT` (the executor hands a back end the clear
+   rectangle as the clip, as the CPU path clears it): whole on a swizzled
+   surface, its part inside the clip on a linear one.
 8. Done on the GPU (XBA-120): mip chains ("Mip chains" above). The CPU
    path still samples level 0.
 
@@ -1695,7 +1695,7 @@ The blockers the earlier note listed, checked against the code then:
 | Synchronous visibility queries ending the render pass | Gone with deferred reports (G2, "Visibility tests"): no wait at `GET_REPORT`, a flush after 300 us and a wait after 2 ms only for a report the title spins on. `RECOMP_GPU_ZPASS=lazy` (never flush or wait from the idle hook) is the default on GLES since XBA-313 (`=deferred` to go back); the device measurement is the XBA-313 check list. |
 | Per-frame vertex uploads (115 MB/frame) | Vertex-program batches come from cached guest vertex buffers (G3, `RECOMP_GPU_VBO`, on by default; 0 KB a frame in Oakvale's steady state). Fixed-function batches go to a generated vertex shader over cached vertex buffers by default (`RECOMP_GPU_FFP`, XBA-134, default since XBA-306); screen-space batches, and fixed-function ones while their program compiles, are still transformed on the CPU and uploaded per batch; the frame line gives that figure (`KB transformed on the CPU`). |
 | CPU writes into a surface the GPU does not see | Done: "Guest CPU writes". |
-| Clear rectangles on swizzled surfaces | Done: the executor hands a back end `SET_CLEAR_RECT` on a swizzled surface. |
+| Clear rectangles | Done: the executor hands a back end `SET_CLEAR_RECT`, inside the clip on a linear surface. |
 | Anti-aliased surfaces without a resolve | Done: "Present of an anti-aliased surface"; drawing and sampling them already worked at their real size. |
 
 Found on the way: a depth re-creation (the scratch depth growing for a

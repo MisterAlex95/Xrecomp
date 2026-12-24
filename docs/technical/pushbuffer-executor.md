@@ -226,6 +226,11 @@ alone, a title that draws 640x480 frames and also a 1024x512 texture had the
 texture shown, its picture in the left 640 of 1024 columns
 (`tests/nv2a_ffp_backend`, `nv2a-present-surface`).
 
+Sizes are compared without the anti-aliasing (`frame_size`), and at equal size
+the surface that has none wins: D3D may stall for the flip after the next
+anti-aliased scene is drawn, and Beyond Good & Evil then showed that scene
+instead of the frame, without the menu labels it adds to the frame.
+
 ## Index Width
 
 The index list was `uint16_t` and held 4096 entries, but `DRAW_ARRAYS` starts

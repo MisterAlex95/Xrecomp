@@ -3,14 +3,15 @@
  * The CPU path clears SET_CLEAR_RECT_HORIZONTAL / _VERTICAL on a swizzled
  * surface (SSX 3 clears its 128x128 shadow maps whole and draws them through
  * a 124x124 clip; sampled clamped, the ring the clip leaves must hold the
- * clear colour) and the clip rectangle on a linear one. A back end clears the
+ * clear colour), and the part of it inside the clip on a linear one. A back end clears the
  * rectangle it is handed in Nv2aSurface (clip_x/clip_y/width/height), so the
  * executor must hand it the clear rectangle for a swizzled surface (XBA-119:
  * the GL back end cleared the 124x124 clip, leaving the ring dark):
  *
  *   - swizzled, no clear rectangle sent yet: the clip;
  *   - swizzled with one: the clear rectangle, clamped to the surface;
- *   - linear: the clip, whatever the clear rectangle says. */
+ *   - linear: the clear rectangle inside the clip, scaled by the
+ *     anti-aliasing as the clip is, on the CPU path too. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -107,11 +108,43 @@ int main(void)
     CHECK(s_last.clip_x == 16 && s_last.width == 112 && s_last.clip_y == 8
           && s_last.height == 16);
 
-    surface(0);                         /* linear: the clip */
+    surface(0);                         /* linear: inside the clip too */
     clear();
     CHECK(s_clears == 4);
+    CHECK(s_last.clip_x == 16 && s_last.clip_y == 8 && s_last.width == 110
+          && s_last.height == 16);
+    m(0x1D98, 0u | 127u << 16);         /* the whole surface: the clip */
+    m(0x1D9C, 0u | 127u << 16);
+    clear();
+    CHECK(s_clears == 5);
     CHECK(s_last.clip_x == 2 && s_last.clip_y == 2 && s_last.width == 124
           && s_last.height == 124);
+    m(0x1D9C, 126u | 127u << 16);       /* nothing of it in the clip */
+    clear();
+    CHECK(s_clears == 5);
+
+    m(0x0208, 0x1108u);                 /* 2x1 anti-aliased: logical pixels */
+    m(0x0200, 0u | 64u << 16);
+    m(0x0204, 0u | 128u << 16);
+    m(0x1D98, 8u | 15u << 16);
+    m(0x1D9C, 8u | 15u << 16);
+    clear();
+    CHECK(s_last.clip_x == 16 && s_last.width == 16 && s_last.clip_y == 8
+          && s_last.height == 8);
+
+    /* The CPU path: Beyond Good & Evil's bars around a finished picture. */
+    nv2a_backend_register(NULL);
+    surface(0);
+    memset(s_mem + FB_ADDR, 0x55, 128 * 4 * 128);
+    m(0x1D98, 0u | 127u << 16);
+    m(0x1D9C, 0u | 19u << 16);
+    clear();
+    {
+        const uint32_t *px = (const uint32_t *)(void *)(s_mem + FB_ADDR);
+        CHECK(px[1 * 128 + 64] == 0x55555555u && px[2 * 128 + 1] == 0x55555555u);
+        CHECK(px[2 * 128 + 2] == 0xFFFFFFFFu && px[19 * 128 + 125] == 0xFFFFFFFFu);
+        CHECK(px[20 * 128 + 64] == 0x55555555u && px[19 * 128 + 126] == 0x55555555u);
+    }
 
     if (!s_fail)
         puts("NV2A CLEAR_SURFACE rectangle through a back end: ok");

@@ -4,6 +4,7 @@
  *   - a 640x480 frame, then a 1024x512 texture, swizzled or linear: the frame;
  *   - a small target after the frame, on the frame's pitch or not: the frame;
  *   - an anti-aliased 1280x960 frame, then a small target: the frame;
+ *   - a frame and an anti-aliased scene of its size, in either order: the frame;
  *   - before a display mode is set: linear before swizzled, then the biggest;
  *   - only a swizzled surface drawn: that one, there is nothing else. */
 #include <stddef.h>
@@ -61,6 +62,7 @@ static const Nv2aBackend s_backend = {NULL, fake_draw, fake_flip};
 #define TARGET  0x20000u
 #define LINEAR  0x0128u                    /* A8R8G8B8, Z24S8, pitch */
 #define AA_2X2  0x2128u
+#define AA_2X1  0x1128u
 #define SWZ(lw, lh) (0x0228u | (uint32_t)(lw) << 16 | (uint32_t)(lh) << 24)
 
 /* One screen-space triangle into a surface of this shape (logical size). */
@@ -125,6 +127,12 @@ int main(void)
     draw(FRAME, AA_2X2, 5120, 640, 480);
     draw(TARGET, LINEAR, 2560, 256, 256);
     flip("anti-aliased frame", FRAME, 1280, 960);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    draw(TARGET, AA_2X1, 5120, 640, 480);
+    flip("the next anti-aliased scene after the frame", FRAME, 640, 480);
+    draw(TARGET, AA_2X1, 5120, 640, 340);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    flip("the frame an anti-aliased scene went into", FRAME, 640, 480);
     draw(TARGET, SWZ(10, 9), 2560, 1024, 512);
     flip("only a swizzled surface", TARGET, 1024, 512);
 
