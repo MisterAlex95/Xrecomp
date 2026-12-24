@@ -58,6 +58,8 @@ final class LibraryScreen {
         Map<String, RemoteLibrary.Game> remote = Collections.emptyMap();
         /** XBA-321: the downloads (NetDownloads), by key. */
         Map<String, NetDownloads.Job> downloads = Collections.emptyMap();
+        /** How each game really played (PlayEvidence), by key; read for the new interface only (null: not read). */
+        Map<String, PlayEvidence.Of> evidence;
 
         /** The folder of item i can be read (accessible, and not one of noAccess). */
         boolean accessible(LibraryIndex.Item i) {
@@ -75,6 +77,8 @@ final class LibraryScreen {
         GameState.Chip chip;
         /** How prepared a Ready game is (GameState.prepared): the card's label then. */
         GameState.Prepared prepared = GameState.Prepared.NONE;
+        /** Its real state (PlayState), or null when the library does not say it (the interface before the new one). */
+        PlayState.Seen play;
         /** 1 for the next Prepare to run, 0 when not queued. */
         int queuePos;
         /** XBA-258: whether the game resumes where the player left off (Pack.resume), read for a Ready game only. */
@@ -244,6 +248,7 @@ final class LibraryScreen {
             en.chip = GameState.chip(f);
             en.prepared = GameState.Prepared.NONE;
             en.resume = Pack.Resume.NO;
+            en.play = env.evidence == null ? null : PlayState.of(en.chip, null, 0);
             return;
         }
         en.active = LibraryIndex.active(en.variants, en.record == null ? null : en.record.source);
@@ -294,6 +299,27 @@ final class LibraryScreen {
         en.resume = en.chip == GameState.Chip.READY ? Pack.resume(filesDir, en.tid) : Pack.Resume.NO;
         en.found = en.prepared == GameState.Prepared.PREPARED || en.chip == GameState.Chip.READY && prepares
                    ? found(filesDir, en) : 0;
+        en.play = env.evidence == null ? null
+                  : PlayState.of(en.chip, env.evidence.get(en.tid),
+                                 f.pack == Pack.Check.VALID ? Pack.builtAt(filesDir, en.tid) : 0);
+    }
+
+    /**
+     * The new interface says the game's real state in words, unless the chip says something the player must act on
+     * (a failed or outdated preparation, new code, a queue's place, a download's progress).
+     */
+    private static boolean saysPlay(Entry e) {
+        if (e.play == null)
+            return false;
+        switch (e.play.state) {
+        case BOOTS_ONLY:
+        case BROKEN:
+            return e.chip == GameState.Chip.READY;
+        case READY:
+            return e.chip == GameState.Chip.READY && e.found == 0 && e.prepared != GameState.Prepared.OUTDATED;
+        default:
+            return false;
+        }
     }
 
     /**
@@ -397,6 +423,8 @@ final class LibraryScreen {
 
     /** The colour of an entry's state: its preparation's when it says one (OK, WARN, neutral), else its chip's. */
     static int chipColor(Entry e) {
+        if (saysPlay(e))
+            return e.play.state.color();
         if (e.found > 0 && e.prepared != GameState.Prepared.OUTDATED)
             return Theme.WARN;
         switch (e.prepared) {
@@ -421,7 +449,7 @@ final class LibraryScreen {
 
     /** The card shows a state line: not for a plain « Ready » (no toolchain: nothing worth saying). */
     static boolean chipShown(Entry e) {
-        return e.chip != GameState.Chip.READY || e.prepared != GameState.Prepared.NONE || e.found > 0;
+        return e.play != null || e.chip != GameState.Chip.READY || e.prepared != GameState.Prepared.NONE || e.found > 0;
     }
 
     static int chipColor(GameState.Chip c) {
@@ -449,6 +477,8 @@ final class LibraryScreen {
 
     /** « Queued (2) » for a queued entry, « Prepared · out of date » etc. for a Ready one, else the chip's label. */
     static String chipText(Context c, Entry e) {
+        if (saysPlay(e))
+            return c.getString(e.play.label());
         if (e.chip == GameState.Chip.QUEUED && e.queuePos > 0)
             return c.getString(R.string.LIB_QUEUED_N, e.queuePos);
         if (e.chip == GameState.Chip.DOWNLOADING && e.download != null)

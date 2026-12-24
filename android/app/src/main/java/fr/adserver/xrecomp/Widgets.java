@@ -112,7 +112,7 @@ final class Widgets {
          * screen, down to Theme.DESIGN_MIN_W on a narrower one.
          */
         static int designWidth(int w, int h) {
-            float sc = Math.min(Math.max(1, w) / (float)Theme.DESIGN_MIN_W, Math.max(1, h) / (float)Theme.DESIGN_H);
+            float sc = Math.min(Math.max(1, w) / (float)Theme.minW(w, h), Math.max(1, h) / (float)Theme.DESIGN_H);
             return Math.round(Math.max(1, w) / sc);
         }
 
@@ -124,11 +124,20 @@ final class Widgets {
             return designWidth(b.width() - i.left - i.right, b.height() - i.top - i.bottom);
         }
 
+        /** The stage's design height for the activity's window now: DESIGN_H, more on a screen held upright. */
+        static int designHeight(android.app.Activity a) {
+            android.view.WindowMetrics m = a.getWindowManager().getCurrentWindowMetrics();
+            Rect b = m.getBounds();
+            Insets i = m.getWindowInsets().getInsets(WindowInsets.Type.displayCutout());
+            int w = Math.max(1, b.width() - i.left - i.right), h = Math.max(1, b.height() - i.top - i.bottom);
+            return Math.round(h / Math.min(w / (float)Theme.minW(w, h), h / (float)Theme.DESIGN_H));
+        }
+
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec), h = MeasureSpec.getSize(hSpec);
             int aw = Math.max(1, w - cut.left - cut.right), ah = Math.max(1, h - cut.top - cut.bottom);
-            scale = Math.min(aw / (float)Theme.DESIGN_MIN_W, ah / (float)Theme.DESIGN_H);
+            scale = Math.min(aw / (float)Theme.minW(aw, ah), ah / (float)Theme.DESIGN_H);
             ArtCache.setScale(scale);   // art is decoded at the size it is drawn
             dw = Math.round(aw / scale);
             dh = Math.round(ah / scale);
@@ -180,6 +189,14 @@ final class Widgets {
         private final Paint heroP = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private int glow = Theme.GLOW;
         private android.graphics.Bitmap hero;
+        /** The new interface's big picture (a game's art or its poster), on the right; coverOn: there is one. */
+        private android.graphics.Bitmap cover;
+        private boolean coverOn;
+        private int coverHue;
+        private String coverText = "";
+        private final Poster poster = new Poster();
+        private final RectF coverR = new RectF();
+        private Shader coverSide, coverFoot, coverTop;
         private Shader bg, glowS, heroS;
         private int shaderW = -1, shaderH = -1;
 
@@ -203,6 +220,46 @@ final class Widgets {
                 shaderW = -1;
                 invalidateSelf();
             }
+        }
+
+        /** A game's picture, on the right (above, upright), fading into the ground: no blur, two gradients. */
+        void setCover(android.graphics.Bitmap b, int hue, String initials) {
+            if (coverOn && b == cover && hue == coverHue && initials.equals(coverText))
+                return;
+            coverOn = true;
+            cover = b;
+            coverHue = hue;
+            coverText = initials;
+            invalidateSelf();
+        }
+
+        void clearCover() {
+            if (coverOn)
+                invalidateSelf();
+            coverOn = false;
+            cover = null;
+        }
+
+        boolean coverForTest() {
+            return coverOn;
+        }
+
+        private void drawCover(Canvas c, float w, float h) {
+            c.save();
+            c.clipRect(coverR);
+            poster.fill(c, coverR, cover, coverHue, coverText);
+            c.restore();
+            RectF r = coverR;
+            paint.setShader(coverSide);
+            if (coverSide != null)
+                c.drawRect(r.left - 1, r.top, r.right, r.bottom, paint);
+            paint.setShader(coverFoot);
+            c.drawRect(r.left, r.top, r.right, r.bottom + 1, paint);
+            if (coverTop != null) {
+                paint.setShader(coverTop);
+                c.drawRect(r, paint);
+            }
+            paint.setShader(null);
         }
 
         int glowForTest() {
@@ -246,6 +303,24 @@ final class Widgets {
                 Shader mask = new android.graphics.ComposeShader(fx, fy, android.graphics.PorterDuff.Mode.DST_IN);
                 heroS = new android.graphics.ComposeShader(bs, mask, android.graphics.PorterDuff.Mode.DST_IN);
             }
+            if (Theme.portrait)
+                coverR.set(0, 0, w, h * 0.36f);
+            else
+                coverR.set(w * 0.40f, 0, w, h * 0.60f);
+            int ground = Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h * 0.6f);
+            int none = ground & 0x00FFFFFF;
+            coverSide = Theme.portrait ? null
+                    : new android.graphics.ComposeShader(   // the ground itself, so that the picture has no edge
+                            bg, new LinearGradient(coverR.left, 0, coverR.left + coverR.width() * 0.62f, 0,
+                                                   new int[] { 0xFF000000, 0xB8000000, 0 },
+                                                   new float[] { 0, 0.4f, 1 }, Shader.TileMode.CLAMP),
+                            android.graphics.PorterDuff.Mode.DST_IN);
+            coverTop = !Theme.portrait ? null   // the tabs are over the picture there
+                       : new LinearGradient(0, 0, 0, Theme.TOP_BAR_H * 2.6f, new int[] { Theme.alpha(ground, 0.9f), Theme.alpha(ground, 0.75f), none },
+                                            new float[] { 0, 0.6f, 1 }, Shader.TileMode.CLAMP);
+            coverFoot = new LinearGradient(0, coverR.height() * (Theme.portrait ? 0.35f : 0.5f), 0, coverR.bottom, none,
+                                           Theme.blend(Theme.BG_TOP, Theme.BG_BOTTOM, coverR.height() / h),
+                                           Shader.TileMode.CLAMP);
             shaderW = (int)w;
             shaderH = (int)h;
         }
@@ -258,15 +333,17 @@ final class Widgets {
                 makeShaders(w, h);
             paint.setShader(bg);
             c.drawRect(b, paint);
-            if (heroS != null) {
+            if (heroS != null && !coverOn) {
                 heroP.setShader(heroS);
                 c.drawRect(b, heroP);
             }
-            if (glowS != null) {
+            if (glowS != null && !coverOn) {
                 paint.setShader(glowS);
                 c.drawRect(b, paint);
             }
             paint.setShader(null);
+            if (coverOn)
+                drawCover(c, w, h);
         }
     }
 
@@ -635,6 +712,80 @@ final class Widgets {
             super(c);
         }
 
+        /** The in-game band's shape (the new interface): an icon, or a large picture, over the words. */
+        private boolean card;
+        private Icon cardIcon;
+        private final Paint iconP = stroke(Theme.TEXT, 3.5f);
+
+        void setCard(Icon icon) {
+            card = true;
+            cardIcon = icon;
+            invalidate();
+        }
+
+        private void drawCard(Canvas c, float w, float h) {
+            r.set(0, 0, w, h);
+            fillP.setColor(Theme.alpha(Theme.PANEL_HI, isPressed() ? 1 : 0.7f));
+            c.drawRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, fillP);
+            int ink = dim ? Theme.TEXT_FAINT : Theme.TEXT;
+            subP.setColor(dim ? Theme.TEXT_FAINT : Theme.TEXT_DIM);
+            badgeP.setColor(ink);
+            if (cardIcon == null) {   // a saved game
+                float ph = h - 92;
+                thumbR.set(8, 8, w - 8, ph);
+                thumbClip.reset();
+                thumbClip.addRoundRect(thumbR, THUMB_RADIUS, THUMB_RADIUS, Path.Direction.CW);
+                c.save();
+                c.clipPath(thumbClip);
+                fillP.setColor(Theme.alpha(Theme.BG_BOTTOM, 0.6f));
+                c.drawRect(thumbR, fillP);
+                if (thumb != null) {
+                    float s = Math.max(thumbR.width() / thumb.getWidth(), thumbR.height() / thumb.getHeight());
+                    float x = thumbR.centerX(), y = thumbR.centerY(), tw = thumb.getWidth() * s / 2, th = thumb.getHeight() * s / 2;
+                    r.set(x - tw, y - th, x + tw, y + th);
+                    thumbP.setAlpha(255);
+                    c.drawBitmap(thumb, null, r, thumbP);
+                }
+                c.restore();
+                c.drawText(fit(title, badgeP, w - 28), 14, h - 54, badgeP);
+                if (subtitle != null)
+                    c.drawText(fit(subtitle, subP, w - 28), 14, h - 18, subP);
+                return;
+            }
+            boolean said = value != null && !value.isEmpty();
+            iconP.setColor(ink);
+            drawIcon(c, cardIcon, w / 2, 50, 40, iconP);
+            String[] l = twoLines(title, badgeP, w - 20);
+            float y = l[1] == null ? (said ? 116 : 130) : 112;
+            for (String t : l) {
+                if (t != null)
+                    c.drawText(t, (w - badgeP.measureText(t)) / 2, y, badgeP);
+                y += 34;
+            }
+            if (said && l[1] == null) {
+                valueP.setColor(Theme.ACCENT);
+                String v = fit(value, valueP, w - 20);
+                c.drawText(v, (w - valueP.measureText(v)) / 2, 156, valueP);
+            }
+        }
+
+        /** s on one line, or cut at the space that shares it best over two. */
+        private static String[] twoLines(String s, Paint p, float w) {
+            if (p.measureText(s) <= w)
+                return new String[] { s, null };
+            int cut = -1;
+            float best = Float.MAX_VALUE;
+            for (int i = s.indexOf(' '); i > 0; i = s.indexOf(' ', i + 1)) {
+                float m = Math.max(p.measureText(s.substring(0, i)), p.measureText(s.substring(i + 1)));
+                if (m < best) {
+                    best = m;
+                    cut = i;
+                }
+            }
+            return cut < 0 ? new String[] { fit(s, p, w), null }
+                           : new String[] { fit(s.substring(0, cut), p, w), fit(s.substring(cut + 1), p, w) };
+        }
+
         MenuRow set(String title, String description) {
             this.title = title == null ? "" : title;
             this.description = description;
@@ -649,7 +800,7 @@ final class Widgets {
 
         @Override
         float plateInsetY() {
-            return 4;
+            return card ? 0 : 4;
         }
 
         @Override
@@ -749,6 +900,10 @@ final class Widgets {
         @Override
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), t = focusT;
+            if (card) {
+                drawCard(c, w, h);
+                return;
+            }
             r.set(plateInsetX(), plateInsetY(), w - plateInsetX(), h - plateInsetY());
             if (isPressed()) {
                 fillP.setColor(Theme.alpha(Theme.ACCENT, 0.12f));
@@ -1095,6 +1250,9 @@ final class Widgets {
      */
     static final class ListSplit extends LinearLayout {
         private final int listW, descMin;
+        /** The description's room under the list on an upright stage. */
+        static final int DESC_UPRIGHT = 420;
+        int descUpright = DESC_UPRIGHT;
 
         ListSplit(Context c, int listW, int descMin) {
             super(c);
@@ -1105,7 +1263,20 @@ final class Widgets {
 
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
-            if (getChildCount() == 2 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
+            if (getChildCount() == 2 && Theme.portrait) {
+                // Upright: the list over the whole width, the focused row's description under it.
+                setOrientation(VERTICAL);
+                LayoutParams list = (LayoutParams)getChildAt(0).getLayoutParams();
+                LayoutParams desc = (LayoutParams)getChildAt(1).getLayoutParams();
+                list.width = LayoutParams.MATCH_PARENT;
+                list.height = 0;
+                list.weight = 1;
+                list.rightMargin = list.leftMargin;
+                desc.width = LayoutParams.MATCH_PARENT;
+                desc.height = descUpright;
+                desc.weight = 0;
+                desc.leftMargin = 0;
+            } else if (getChildCount() == 2 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
                 int w = MeasureSpec.getSize(wSpec);
                 LayoutParams list = (LayoutParams)getChildAt(0).getLayoutParams();
                 LayoutParams desc = (LayoutParams)getChildAt(1).getLayoutParams();
@@ -1155,6 +1326,141 @@ final class Widgets {
                 u += v.getMeasuredWidth() + p.leftMargin + p.rightMargin;
             }
             return u;
+        }
+    }
+
+    // ---- Tile, Flow, SavesStrip: a game's page (the new interface) ------------------------------------------------------
+
+    /** One thing to do with a game: an icon, its name, and what it is set to. */
+    static final class Tile extends Selectable {
+        static final int H = 128;
+        private final Icon icon;
+        private String sub = "";
+        private final Paint faceP = fill(0), iconP = stroke(Theme.TEXT, 3.5f);
+        private final TextPaint nameP = textPaint(Theme.T_BODY + 2, Theme.MEDIUM, Theme.TEXT);
+        private final TextPaint subP = textPaint(Theme.T_SMALL - 2, Theme.REGULAR, Theme.TEXT_DIM);
+        private final RectF r = new RectF();
+
+        Tile(Context c, Icon icon, String title, String sub) {
+            super(c);
+            this.icon = icon;
+            this.title = title;
+            setSub(sub);
+        }
+
+        void setSub(String s) {
+            sub = s == null ? "" : s;
+            setContentDescription(sub.isEmpty() ? title : title + ", " + sub);
+            invalidate();
+        }
+
+        @Override
+        float plateInsetX() {
+            return 0;
+        }
+
+        @Override
+        float plateInsetY() {
+            return 0;
+        }
+
+        @Override
+        float plateRadius(float h) {
+            return Theme.ROW_RADIUS;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            r.set(0, 0, w, h);
+            faceP.setColor(Theme.alpha(Theme.PANEL_HI, isPressed() ? 1 : 0.75f));
+            c.drawRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, faceP);
+            iconP.setColor(Theme.TEXT);
+            drawIcon(c, icon, 44, h / 2, 36, iconP);
+            Paint.FontMetrics a = nameP.getFontMetrics(), b = subP.getFontMetrics();
+            float th = a.descent - a.ascent, sh = sub.isEmpty() ? 0 : b.descent - b.ascent + 2, y = (h - th - sh) / 2;
+            c.drawText(fit(title, nameP, w - 96), 80, y - a.ascent, nameP);
+            if (sh > 0)
+                c.drawText(fit(sub, subP, w - 96), 80, y + th + 2 - b.ascent, subP);
+        }
+    }
+
+    /** Children of one height in equal columns, as many as fit at least minW wide. */
+    static final class Flow extends ViewGroup {
+        private final int minW, childH;
+
+        Flow(Context c, int minW, int childH) {
+            super(c);
+            this.minW = minW;
+            this.childH = childH;
+            setClipChildren(false);
+        }
+
+        private int columns(int w) {
+            int most = Math.max(1, (w + Theme.S2) / (minW + Theme.S2)), n = Math.max(1, getChildCount());
+            return n <= most ? most : Math.min(most, (n + (n - 1) / most) / ((n - 1) / most + 1));   // even lines
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int w = MeasureSpec.getSize(wSpec), n = columns(w), cw = (w - (n - 1) * Theme.S2) / n;
+            for (int i = 0; i < getChildCount(); i++)
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
+                                      MeasureSpec.makeMeasureSpec(childH, MeasureSpec.EXACTLY));
+            int lines = (getChildCount() + n - 1) / n;
+            setMeasuredDimension(w, Math.max(0, lines * (childH + Theme.S2) - Theme.S2));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int n = columns(r - l);
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                int x = i % n * (v.getMeasuredWidth() + Theme.S2), y = i / n * (childH + Theme.S2);
+                v.layout(x, y, x + v.getMeasuredWidth(), y + childH);
+            }
+        }
+    }
+
+    /** One saved game: its picture, large, with its place and its date. Shown, not chosen: the game's menu loads it. */
+    static final class SaveCard extends View {
+        static final int H = 236;
+        private final android.graphics.Bitmap picture;
+        private final String name, when;
+        private final Paint faceP = fill(0), bmpP = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint nameP = textPaint(Theme.T_BODY, Theme.MEDIUM, Theme.TEXT);
+        private final TextPaint whenP = textPaint(Theme.T_SMALL - 2, Theme.REGULAR, Theme.TEXT_DIM);
+        private final RectF r = new RectF();
+        private final Path clip = new Path();
+
+        SaveCard(Context c, android.graphics.Bitmap picture, String name, String when) {
+            super(c);
+            this.picture = picture;
+            this.name = name;
+            this.when = when;
+            setContentDescription(name + ", " + when);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight() - 76;
+            r.set(0, 0, w, h);
+            clip.reset();
+            clip.addRoundRect(r, Theme.ROW_RADIUS, Theme.ROW_RADIUS, Path.Direction.CW);
+            c.save();
+            c.clipPath(clip);
+            faceP.setColor(Theme.PANEL_HI);
+            c.drawRect(r, faceP);
+            if (picture != null) {
+                float s = Math.max(w / picture.getWidth(), h / picture.getHeight());
+                float pw = picture.getWidth() * s / 2, ph = picture.getHeight() * s / 2;
+                c.drawBitmap(picture, null, new RectF(w / 2 - pw, h / 2 - ph, w / 2 + pw, h / 2 + ph), bmpP);
+            } else {
+                drawIcon(c, Icon.PLAY, w / 2, h / 2, 48, stroke(Theme.TEXT_DIM, 3.5f));
+            }
+            c.restore();
+            c.drawText(fit(name, nameP, w), 0, h + 34, nameP);
+            c.drawText(fit(when, whenP, w), 0, h + 66, whenP);
         }
     }
 
@@ -1292,6 +1598,7 @@ final class Widgets {
         static final float SCRIM = 0.55f;
         final android.widget.LinearLayout rows, hints;
         private final android.widget.LinearLayout panel;
+        private int textAt;
 
         Sheet(Context c, String title, Runnable onClose) {
             super(c);
@@ -1315,7 +1622,15 @@ final class Widgets {
             android.widget.LinearLayout.LayoutParams rl =
                     new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1);
             rl.leftMargin = rl.rightMargin = Theme.S3 - Theme.S5;   // the plates 24 px from the sheet's edges
-            panel.addView(rows, rl);
+            if (Theme.newUi) {   // taller rows: a long sheet scrolls
+                android.widget.ScrollView s = new android.widget.ScrollView(c);
+                s.setVerticalScrollBarEnabled(false);
+                s.addView(rows, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                panel.addView(s, rl);
+            } else {
+                panel.addView(rows, rl);
+            }
+            textAt = panel.getChildCount() - 1;
             hints = new android.widget.LinearLayout(c);
             hints.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             hints.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1336,7 +1651,7 @@ final class Widgets {
             android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(
                     LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             p.bottomMargin = Theme.S4;
-            panel.addView(t, panel.indexOfChild(rows), p);
+            panel.addView(t, textAt++, p);
             return t;
         }
 
@@ -1523,7 +1838,7 @@ final class Widgets {
      * The game's identity on Home: its title image from the XBE (TitleArt) in a rounded tile, or, without one, a monogram (the title's initials on a gradient whose hue comes from the title ID), or,
      * with no game at all, a disc.
      */
-    static final class ArtTile extends View {
+    static class ArtTile extends View {
         private android.graphics.Bitmap art;
         private String initials = "";
         private int color = Theme.ACCENT_DEEP;
@@ -1532,7 +1847,7 @@ final class Widgets {
         private final Paint bgP = fill(0xFF000000), lineP = stroke(Theme.alpha(Theme.TEXT, 0.10f), 2);
         private final Paint ringP = stroke(Theme.alpha(Theme.TEXT, 0.06f), 2);
         private final Paint iconP = stroke(Theme.TEXT_FAINT, 5);
-        private final TextPaint monoP = textPaint(150, Theme.MEDIUM, Theme.alpha(Theme.TEXT_BRIGHT, 0.94f));
+        private final TextPaint monoP = textPaint(150, Theme.MEDIUM, Theme.alpha(Theme.ON_ART, 0.94f));
         private final RectF r = new RectF();
         private final Path clip = new Path();
 
@@ -1634,6 +1949,9 @@ final class Widgets {
         private final TextPaint labP = textPaint(Theme.T_SMALL, Theme.MEDIUM, Theme.ACCENT);
         private final TextPaint scrP = textPaint(Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_FAINT);
         private final RectF r = new RectF();
+        /** What the callouts take above and below the body. */
+        private static final int ABOVE = 146, BELOW = 76;
+        private float drawnW;
 
         PadDiagram(Context c) {
             super(c);
@@ -1649,6 +1967,7 @@ final class Widgets {
             c.drawCircle(tx, ty, 5, dotP);
             float w = labP.measureText(s);
             float lx = align == 0 ? x + 12 : align == 1 ? x - w / 2 : x - w - 12;
+            lx = Math.max(0, Math.min(lx, drawnW - w));
             float ly = align == 1 ? y - 14 : y + 9;
             c.drawText(s, lx, ly, labP);
         }
@@ -1662,9 +1981,21 @@ final class Widgets {
 
         @Override
         protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            float bw = Math.min(w * bodyFrac, 640), bh = bw * 0.48f;
-            float bx = (w - bw) / 2, by = h * 0.30f;
+            // the labels beside the body decide its width; a view too narrow or too low for them draws it all smaller
+            float beside = 0;
+            for (int i : new int[] { 1, 3, 6, 7, 8, 9 })
+                beside = Math.max(beside, labP.measureText(lab(i)));
+            beside += 44;
+            float w = getWidth(), h = getHeight(), least = 2 * beside + 300;
+            float k = Math.min(1, w / least);
+            float bw = Math.min(Math.min(w / k * bodyFrac, w / k - 2 * beside), 640), bh = bw * 0.48f;
+            k = Math.min(k, h / (ABOVE + bh + BELOW));
+            c.save();
+            c.scale(k, k);
+            w /= k;
+            h /= k;
+            drawnW = w;
+            float bx = (w - bw) / 2, by = Math.max(ABOVE, Math.min(h * 0.30f, h - bh - BELOW));
             // shoulders
             float sw = bw * 0.2f;
             r.set(bx + bw * 0.04f, by - 34, bx + bw * 0.04f + sw, by + 20);
@@ -1694,7 +2025,8 @@ final class Widgets {
             c.drawRoundRect(r, 6, 6, ctlP);
             r.set(lcx - arm, dpy - d, lcx + arm, dpy + d);
             c.drawRoundRect(r, 6, 6, ctlP);
-            float fy = by + bh * 0.30f, fo = side * 0.17f, fr = side * 0.085f;
+            float fy = by + bh * 0.30f, fo = side * 0.2f, fr = side * 0.12f;
+            keyP.setTextSize(Math.min(24, fr * 1.6f));
             key(c, rcx, fy - fo, fr, "Y");
             key(c, rcx - fo, fy, fr, "X");
             key(c, rcx + fo, fy, fr, "B");
@@ -1716,9 +2048,9 @@ final class Widgets {
 
             // callouts: shoulders above, the rest on the sides and below
             float top = by - 34;
-            callout(c, lab(0), bx + bw * 0.04f + sw * 0.5f, top - 70, 1, bx + bw * 0.04f + sw * 0.5f, top + 10);
+            callout(c, lab(0), bx + bw * 0.04f + sw * 0.5f, top - 70, bw < 400 ? 2 : 1, bx + bw * 0.04f + sw * 0.5f, top + 10);
             callout(c, lab(1), bx - 30, top - 18, 2, bx + bw * 0.04f + 10, top + 6);
-            callout(c, lab(2), bx + bw * 0.96f - sw * 0.5f, top - 70, 1, bx + bw * 0.96f - sw * 0.5f, top + 10);
+            callout(c, lab(2), bx + bw * 0.96f - sw * 0.5f, top - 70, bw < 400 ? 0 : 1, bx + bw * 0.96f - sw * 0.5f, top + 10);
             callout(c, lab(3), bx + bw + 30, top - 18, 0, bx + bw * 0.96f - 10, top + 6);
             callout(c, lab(4), selX - 40, by + bh + 60, 2, selX, ssy);
             callout(c, lab(5), staX + 40, by + bh + 60, 0, staX, ssy);
@@ -1726,8 +2058,53 @@ final class Widgets {
             callout(c, lab(7), bx - 30, lsy, 2, lcx - stickR, lsy);
             callout(c, lab(8), bx + bw + 30, rsy, 0, rcx + stickR, rsy);
             callout(c, lab(9), bx + bw + 30, fy, 0, rcx + fo + fr, fy);
+            c.restore();
         }
     }
+    // ---- StateLine: a game's real state, its shape and its words (the new interface) ----------------------------------
+
+    static final class StateLine extends View {
+        private PlayState state;
+        private String label = "";
+        private int color;
+        private final Paint markP = fill(0);
+        private final TextPaint tp = textPaint(Theme.T_BODY, Theme.MEDIUM, Theme.TEXT);
+
+        StateLine(Context c) {
+            super(c);
+        }
+
+        void set(PlayState s, String label, int color) {
+            state = s;
+            this.label = label;
+            this.color = color;
+            setContentDescription(label);
+            requestLayout();
+            invalidate();
+        }
+
+        String label() {
+            return label;
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            setMeasuredDimension(state == null ? 0 : Math.round(tp.measureText(label)) + 42,
+                                 Math.round(fm.descent - fm.ascent) + 8);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (state == null)
+                return;
+            float cy = getHeight() / 2f;
+            ShelvesView.mark(c, markP, state, 14, cy, 13, color);
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            c.drawText(label, 42, cy - (fm.ascent + fm.descent) / 2, tp);
+        }
+    }
+
     // ---- Chip: a status (a dot and its label) ------------------------------------------------------------------------
 
     /** A status worth saying (not « Ready »): a dot in its colour and its label in TEXT_DIM. No pill. */

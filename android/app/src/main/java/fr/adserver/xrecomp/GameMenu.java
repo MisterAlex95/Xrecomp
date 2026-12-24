@@ -299,8 +299,13 @@ final class GameMenu {
     final View scrim;
     final FrameLayout content, drawer;
     final Widgets.Glide glide;
-    private final LinearLayout list;
+    /** The rows of the page: upright, or side by side in the new interface's band (cards()). */
+    private LinearLayout list;
+    private final LinearLayout listV, listH;
     private final ScrollView scroll;
+    private final android.widget.HorizontalScrollView scrollH;
+    /** The new interface: a band at the bottom, the game in sight above it, instead of the drawer on the left. */
+    private final boolean band;
     private final TextView titleV, sessionV, pageV, perfV;
     private final LinearLayout hints;
     private final FrameLayout flashBox;
@@ -409,6 +414,9 @@ final class GameMenu {
         this.feedback = new UiFeedback(activity);
         float density = activity.getResources().getDisplayMetrics().density;
         swipe = new MenuTriggers.EdgeSwipe(20 * density);
+        band = GameStore.newUi(activity);
+        if (band)
+            Theme.fit(activity, true);   // sizes for a finger
 
         root = new FrameLayout(activity);
         scrim = new View(activity);
@@ -433,8 +441,13 @@ final class GameMenu {
                 new android.graphics.drawable.Drawable[] { under, new Widgets.Panel(0) }));
         drawer.setClickable(true);   // touches on it never reach the game
         drawer.setPadding(HIDDEN + 64, Theme.S6 - Theme.S2, Theme.S4, Theme.MARGIN_BOTTOM);
-        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(DRAWER_W + HIDDEN, ViewGroup.LayoutParams.MATCH_PARENT);
+        FrameLayout.LayoutParams dlp = band ? new FrameLayout.LayoutParams(-1, BAND_MAIN, Gravity.BOTTOM)
+                : new FrameLayout.LayoutParams(DRAWER_W + HIDDEN, ViewGroup.LayoutParams.MATCH_PARENT);
         dlp.leftMargin = -HIDDEN;
+        if (band) {
+            drawer.setPadding(Theme.MARGIN_X, Theme.S2, Theme.MARGIN_X, Theme.S4);
+            scrim.setBackgroundColor(0x33000000);
+        }
         drawer.setVisibility(View.GONE);
         content.addView(drawer, dlp);
 
@@ -445,12 +458,25 @@ final class GameMenu {
 
         // The header: the game's title, then « Paused · 0:42 played ».
         titleV = Theme.oneLine(Theme.text(activity, Theme.T_ROW, Theme.MEDIUM, Theme.TEXT));
-        col.addView(titleV, new LinearLayout.LayoutParams(-1, -2));
         sessionV = Theme.oneLine(Theme.text(activity, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM));
-        col.addView(sessionV, lpTop(-1, -2, Theme.S2));
         pageV = Theme.oneLine(Theme.label(activity, ""));
-        LinearLayout.LayoutParams plp = lpTop(-1, -2, Theme.S5);
-        col.addView(pageV, plp);
+        LinearLayout head = new LinearLayout(activity);
+        if (band) {   // one line: the title, the page or the time played, the hints
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            titleV.setMaxWidth(Widgets.Stage.designWidth(activity) * 2 / 5);
+            head.addView(titleV, new LinearLayout.LayoutParams(-2, -2));
+            for (TextView t : new TextView[] { pageV, sessionV }) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+                p.leftMargin = Theme.S4;
+                head.addView(t, p);
+            }
+            head.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
+            col.addView(head, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
+        } else {
+            col.addView(titleV, new LinearLayout.LayoutParams(-1, -2));
+            col.addView(sessionV, lpTop(-1, -2, Theme.S2));
+            col.addView(pageV, lpTop(-1, -2, Theme.S5));
+        }
 
         // The rows overflow sideways (their focus plates reach into the margin) but never up or down: a scrolled list
         // stays between the page title and the hints instead of running over them.
@@ -458,7 +484,7 @@ final class GameMenu {
             @Override
             protected void dispatchDraw(android.graphics.Canvas c) {
                 c.save();
-                c.clipRect(-getLeft(), getScrollY(), getWidth() + Theme.S6, getScrollY() + getHeight());
+                c.clipRect(band ? -Theme.MARGIN_X : -getLeft(), getScrollY(), getWidth() + Theme.S6, getScrollY() + getHeight());
                 super.dispatchDraw(c);
                 c.restore();
             }
@@ -467,14 +493,35 @@ final class GameMenu {
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
-        list = new LinearLayout(activity);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setClipChildren(false);
-        scroll.addView(list, new FrameLayout.LayoutParams(-1, -2));
+        listV = new LinearLayout(activity);
+        listV.setOrientation(LinearLayout.VERTICAL);
+        listV.setClipChildren(false);
+        scroll.addView(listV, new FrameLayout.LayoutParams(-1, -2));
+        list = listV;
+        listH = new LinearLayout(activity);
+        listH.setClipChildren(false);
+        scrollH = new android.widget.HorizontalScrollView(activity);
+        scrollH.setHorizontalScrollBarEnabled(false);
+        scrollH.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scrollH.setClipChildren(false);
+        scrollH.setClipToPadding(false);
+        scrollH.addView(listH, new FrameLayout.LayoutParams(-2, -1));
+        scrollH.setVisibility(View.GONE);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1);
         slp.topMargin = Theme.S5 - Theme.S1;
         slp.leftMargin = -Theme.ROW_INSET;   // the rows' text on the header's edge, their focus plates in the margin
+        if (band)
+            slp.topMargin = Theme.S2;
         col.addView(scroll, slp);
+        if (band) {
+            LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, 0, 1);
+            hl.topMargin = Theme.S2;
+            hl.rightMargin = -Theme.MARGIN_X;   // what goes on is cut by the screen, not by a margin
+            scrollH.setPadding(0, 0, Theme.MARGIN_X, 0);
+            drawer.setClipToPadding(false);
+            drawer.setClipChildren(false);
+            col.addView(scrollH, hl);
+        }
 
         hints = new LinearLayout(activity);
         hints.setOrientation(LinearLayout.HORIZONTAL);
@@ -483,7 +530,10 @@ final class GameMenu {
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2);
         hlp.leftMargin = Theme.S4;
         hints.addView(new Widgets.Hint(activity, "B", s(R.string.MENU_RESUME), v -> back()), hlp);
-        col.addView(hints, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
+        if (band)
+            head.addView(hints, new LinearLayout.LayoutParams(-2, -1));
+        else
+            col.addView(hints, new LinearLayout.LayoutParams(-1, Theme.FOOTER_H));
 
         glide = new Widgets.Glide(activity);
         content.addView(glide, match());
@@ -685,8 +735,16 @@ final class GameMenu {
     private void hideNow() {
         drawer.setVisibility(View.GONE);
         scrim.setVisibility(View.GONE);
-        drawer.setTranslationX(0);
+        shift(1);
         scrim.setAlpha(1);
+    }
+
+    /** The menu's place, from out of the screen (0) to in place (1). */
+    private void shift(float t) {
+        if (band)
+            drawer.setTranslationY(bandH * (1 - t));
+        else
+            drawer.setTranslationX(-(DRAWER_W + HIDDEN) * (1 - t));
     }
 
     private void slide(boolean in, Runnable then) {
@@ -694,7 +752,7 @@ final class GameMenu {
             anim.cancel();
         if (!animate) {
             if (in) {
-                drawer.setTranslationX(0);
+                shift(1);
                 scrim.setAlpha(1);
             } else {
                 hideNow();
@@ -710,7 +768,7 @@ final class GameMenu {
         anim.setInterpolator(new DecelerateInterpolator(1.6f));
         anim.addUpdateListener(a -> {
             float t = (float)a.getAnimatedValue();
-            drawer.setTranslationX(-(DRAWER_W + HIDDEN) * (1 - t));
+            shift(t);
             scrim.setAlpha(t);
         });
         anim.addListener(new AnimatorListenerAdapter() {
@@ -731,13 +789,13 @@ final class GameMenu {
                     then.run();
             }
         });
-        drawer.setTranslationX(-(DRAWER_W + HIDDEN) * (1 - start));
+        shift(start);
         scrim.setAlpha(start);
         anim.start();
     }
 
     private float progress() {
-        return 1 + drawer.getTranslationX() / (DRAWER_W + HIDDEN);
+        return band ? 1 - drawer.getTranslationY() / bandH : 1 + drawer.getTranslationX() / (DRAWER_W + HIDDEN);
     }
 
     /**
@@ -828,16 +886,16 @@ final class GameMenu {
     private void keyDown(int k) {
         switch (k) {
         case KeyEvent.KEYCODE_DPAD_UP:
-            move(-1);
+            navStep(1);
             break;
         case KeyEvent.KEYCODE_DPAD_DOWN:
-            move(1);
+            navStep(2);
             break;
         case KeyEvent.KEYCODE_DPAD_LEFT:
-            stepFocused(-1);
+            navStep(3);
             break;
         case KeyEvent.KEYCODE_DPAD_RIGHT:
-            stepFocused(1);
+            navStep(4);
             break;
         default:
             break;
@@ -920,6 +978,11 @@ final class GameMenu {
     }
 
     private void navStep(int d) {
+        if (list == listH) {   // side by side
+            if (d >= 3)
+                move(d == 3 ? -1 : 1);
+            return;
+        }
         if (d == 1)
             move(-1);
         else if (d == 2)
@@ -1048,6 +1111,8 @@ final class GameMenu {
         boolean hadFocus = focused() != null;
         page = p;
         list.removeAllViews();
+        if (band)
+            arrange(p);
         rows.clear();
         disarmQuit();
         disarmRestart();
@@ -1081,7 +1146,8 @@ final class GameMenu {
             // A game's own app has no launcher to go back to: the row leaves to Android's home screen (the game
             // waits there as it would behind the launcher; the « Launcher » app shortcut still opens the settings).
             row(Item.LAUNCHER, s(TitleApp.ownTitleId(activity) != null ? R.string.MENU_LEAVE : R.string.MENU_LAUNCHER));
-            list.addView(new View(activity), new LinearLayout.LayoutParams(-1, Theme.S3));   // Quit stands apart
+            if (!band)
+                list.addView(new View(activity), new LinearLayout.LayoutParams(-1, Theme.S3));   // Quit stands apart
             row(Item.QUIT, s(R.string.MENU_QUIT));
             break;
         case SETTINGS: {
@@ -1261,6 +1327,7 @@ final class GameMenu {
             break;
         }
         scroll.scrollTo(0, 0);
+        scrollH.scrollTo(0, 0);
         if (hadFocus || focusItem != null) {
             Widgets.MenuRow target = focusItem != null ? rows.get(focusItem) : null;
             if (target == null) {
@@ -1278,8 +1345,73 @@ final class GameMenu {
         r.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, r);
         r.setOnClickListener(v -> onItem(item));
         rows.put(item, r);
-        list.addView(r, new LinearLayout.LayoutParams(-1, ROW_H));
+        if (list == listH)
+            r.setCard(icon(item));
+        list.addView(r, rowParams());
+        if (list == listH && item == Item.BACK)
+            r.getLayoutParams().width = CARD_W;
         return r;
+    }
+
+    // ---- The band (the new interface) --------------------------------------------------------------------------
+
+    /** The band's heights: its actions, the saves with their pictures, the pages that are lists. */
+    static final int BAND_MAIN = 330, BAND_SAVES = 500, BAND_LIST = 700;
+    static final int CARD_W = 212, SAVE_W = 372;
+    private int bandH = BAND_MAIN;
+
+    private void arrange(Page p) {
+        boolean saves = p == Page.SAVE_SLOTS || p == Page.LOAD_SLOTS, cards = saves || p == Page.MAIN;
+        list = cards ? listH : listV;
+        listV.removeAllViews();
+        listH.removeAllViews();
+        scroll.setVisibility(cards ? View.GONE : View.VISIBLE);
+        scrollH.setVisibility(cards ? View.VISIBLE : View.GONE);
+        sessionV.setVisibility(p == Page.MAIN ? View.VISIBLE : View.GONE);
+        bandH = Theme.FOOTER_H - 72 + (saves ? BAND_SAVES : cards ? BAND_MAIN : BAND_LIST);
+        drawer.getLayoutParams().height = bandH;
+        drawer.requestLayout();
+    }
+
+    private LinearLayout.LayoutParams rowParams() {
+        if (list != listH)
+            return new LinearLayout.LayoutParams(-1, band ? Theme.ROW_H : ROW_H);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(page == Page.MAIN ? CARD_W : SAVE_W, -1);
+        p.rightMargin = Theme.S2;
+        return p;
+    }
+
+    private static Widgets.Icon icon(Item i) {
+        switch (i) {
+        case RESUME:
+            return Widgets.Icon.PLAY;
+        case STATE_SAVE:
+            return Widgets.Icon.COPY;
+        case STATE_LOAD:
+            return Widgets.Icon.FOLDER;
+        case FAST_FORWARD:
+            return Widgets.Icon.ARROW;
+        case CHEATS:
+            return Widgets.Icon.KEY;
+        case SETTINGS:
+            return Widgets.Icon.SLIDERS;
+        case CONTROLS:
+            return Widgets.Icon.PAD;
+        case SCREENSHOT:
+            return Widgets.Icon.CAMERA;
+        case DISC:
+            return Widgets.Icon.DISC;
+        case REPORT:
+            return Widgets.Icon.SHARE;
+        case BENCH:
+            return Widgets.Icon.BARS;
+        case LAUNCHER:
+            return Widgets.Icon.HOME;
+        case QUIT:
+            return Widgets.Icon.POWER;
+        default:
+            return Widgets.Icon.BACK;
+        }
     }
 
     /** XBA-166: the discs, read once (the folder is listed the first time the menu opens). */
@@ -1307,7 +1439,7 @@ final class GameMenu {
             r.setSubtitle(s(R.string.MENU_DISC_PLAYING));
         r.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, r);
         r.setOnClickListener(v -> chooseDisc(d));
-        list.addView(r, new LinearLayout.LayoutParams(-1, ROW_H));
+        list.addView(r, rowParams());
     }
 
     private void chooseDisc(Ps1Discs.Disc d) {
@@ -1388,7 +1520,7 @@ final class GameMenu {
             };
             r.setOnClickListener(v -> toggle.run());
         }
-        list.addView(r, new LinearLayout.LayoutParams(-1, ROW_H));
+        list.addView(r, rowParams());
     }
 
     // ---- Report a problem (XBA-339) ------------------------------------------------------------------------------
@@ -1927,7 +2059,7 @@ final class GameMenu {
     private void slotRow(int slot, boolean save) {
         long when = host.stateTime(slot);
         Widgets.MenuRow r = new Widgets.MenuRow(activity);
-        r.set(slot == AUTO_SLOT ? s(R.string.MENU_STATE_AUTO) : activity.getString(R.string.MENU_STATE_SLOT, slot),
+        r.set(slot == AUTO_SLOT ? s(band ? R.string.PAGE_SAVE_AUTO : R.string.MENU_STATE_AUTO) : activity.getString(R.string.MENU_STATE_SLOT, slot),
               null);
         r.setSubtitle(when > 0 ? slotTime(activity, when, System.currentTimeMillis()) : s(R.string.MENU_STATE_EMPTY));
         if (when > 0)
@@ -1941,7 +2073,9 @@ final class GameMenu {
             else
                 loadSlot(slot, when > 0, r);
         });
-        list.addView(r, new LinearLayout.LayoutParams(-1, ROW_H));
+        if (list == listH)
+            r.setCard(null);
+        list.addView(r, rowParams());
     }
 
     private void saveSlot(int slot) {
@@ -2377,6 +2511,8 @@ final class GameMenu {
         if (r != null) {
             r.setTitle(s(R.string.MENU_QUIT_CONFIRM));
             r.setSubtitle(s(autoResumes() ? R.string.MENU_QUIT_CONFIRM_KEPT : R.string.MENU_QUIT_CONFIRM_SUB));
+            if (band)
+                sessionV.setText(r.subtitle);   // a card has no room for it
         }
         feedback.play(UiFeedback.Cue.ERROR, r);
         handler.removeCallbacks(quitDisarm);
@@ -2391,6 +2527,8 @@ final class GameMenu {
         Widgets.MenuRow r = rows.get(Item.QUIT);
         if (r != null) {
             r.setTitle(s(R.string.MENU_QUIT));
+            if (band)
+                updateSession();
             r.setSubtitle(null);
         }
     }
@@ -2442,10 +2580,14 @@ final class GameMenu {
      * the « This game » badge when it differs from Settings'.
      */
     private Widgets.MenuRow gameOptionRow(RecompConfig.Option o, String title) {
-        RecompConfig cfg = RecompConfig.load(GameStore.externalFilesDir(activity));
+        RecompConfig set = RecompConfig.load(GameStore.externalFilesDir(activity));
+        RecompConfig own = GameSettings.load(activity, titleId()).view();
+        GameSettings.setPosition(own, o, 0);   // what the row follows once it has no value of its own
+        boolean driven = profiled() && GameProfile.drives(own, Console.ofKey(titleId()), lsfgBuilt(), o);
+        RecompConfig cfg = driven ? GameProfile.base(set, own, Console.ofKey(titleId()), lsfgBuilt()) : set;
         int gi = GameSettings.globalIndex(cfg, o);
         String[] labels = new String[o.choices.length + 1];
-        labels[0] = activity.getString(R.string.ROM_OPT_FOLLOW, s(gi < 0 ? R.string.VAL_CUSTOM : o.choices[gi].label));
+        labels[0] = activity.getString(driven ? R.string.ROM_OPT_PROFILE : R.string.ROM_OPT_FOLLOW, s(gi < 0 ? R.string.VAL_CUSTOM : o.choices[gi].label));
         for (int i = 0; i < o.choices.length; i++)
             labels[i + 1] = s(o.choices[i].label);
         Widgets.MenuRow r = new Widgets.MenuRow(activity);
@@ -2473,7 +2615,7 @@ final class GameMenu {
             afterChange();
         };
         r.setOnClickListener(v -> r.cycler.step(1));
-        list.addView(r, new LinearLayout.LayoutParams(-1, ROW_H));
+        list.addView(r, rowParams());
         return r;
     }
 
@@ -2490,7 +2632,18 @@ final class GameMenu {
         String key = titleId();
         Console con = key == null ? Console.XBOX : Console.ofKey(key);
         return ConsoleVideo.livePicture(con, RecompConfig.load(GameStore.externalFilesDir(activity)),
-                                        key == null ? null : GameSettings.load(activity, key));
+                                        key == null ? null : played(key, con));
+    }
+
+    /** The profile (GameProfile) counts with the new interface only. */
+    private boolean profiled() {
+        return titleId() != null && GameStore.newUi(activity);
+    }
+
+    /** The game's values as it plays: its own, then its profile's. */
+    private RecompConfig played(String key, Console con) {
+        RecompConfig game = GameSettings.load(activity, key);
+        return profiled() ? GameProfile.play(game, con, lsfgBuilt()) : game;
     }
 
     /** Sends the picture to the game when it is not the one it shows. */
@@ -2515,7 +2668,7 @@ final class GameMenu {
             return "";
         Console con = Console.ofKey(key);
         RecompConfig cfg = RecompConfig.load(GameStore.externalFilesDir(activity));
-        RecompConfig game = GameSettings.load(activity, key);
+        RecompConfig game = played(key, con);
         GameSettings.Env env = GameSettings.runEnv(con, cfg, game, Locale.getDefault(), lsfgBuilt());
         StringBuilder b = new StringBuilder();
         for (String[] kv : env.vars) {

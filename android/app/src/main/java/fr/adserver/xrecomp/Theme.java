@@ -62,6 +62,11 @@ final class Theme {
             return v.clone();
         }
 
+        /** The same game's colours in the light look (GamePalette.light). */
+        Colors light() {
+            return new Colors(GamePalette.light(v));
+        }
+
         @Override
         public boolean equals(Object o) {
             return o instanceof Colors && java.util.Arrays.equals(v, ((Colors)o).v);
@@ -72,6 +77,9 @@ final class Theme {
             return java.util.Arrays.hashCode(v);
         }
     }
+
+    /** Text and marks drawn on a picture or its dark pills: white in the dark look and the light one. */
+    static final int ON_ART = 0xFFFFFFFF;
 
     private static Colors current;
     static {
@@ -146,28 +154,80 @@ final class Theme {
     static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
-    static final float T_DISPLAY = 64, T_TITLE = 40, T_ROW = 34, T_BODY = 28, T_SMALL = 24;
+    static final float T_DISPLAY = 64, T_TITLE = 40, T_ROW = 34, T_BODY = 28;
+    /** 28 in the new interface: nothing smaller than Body there. */
+    static float T_SMALL = 24;
     /** The hints' labels (between Small and Body: they are read at a glance). */
     static final float T_HINT = 26;
 
     // ---- Layout -------------------------------------------------------------------------------------------------
     /** The spacing scale: every gap is one of these. */
     static final int S1 = 8, S2 = 16, S3 = 24, S4 = 32, S5 = 48, S6 = 96;
-    static final int MARGIN_X = 96, MARGIN_TOP = S5, MARGIN_BOTTOM = S3;
+    static int MARGIN_X = 96;
+    static final int MARGIN_TOP = S5, MARGIN_BOTTOM = S3;
     /** The top bar (a screen's title, Settings' tabs) and the one footer line (the note left, the hints right). */
-    static final int TOP_BAR_H = 96, FOOTER_H = 72;
+    static int TOP_BAR_H = 96, FOOTER_H = 72;
     /** A list row (label and value), its focus plate's corner, the art tiles' corner. */
-    static final int ROW_H = 88, ROW_RADIUS = 16, ART_RADIUS = 24;
+    static int ROW_H = 88;
+    static final int ROW_RADIUS = 16, ART_RADIUS = 24;
     /** A row's text starts this far inside its focus plate: lists sit this much left of the margin. */
     static final int ROW_INSET = 32;
     /** Home: the art tile; a button (Play and the pills next to it). */
-    static final int ART = 400, BUTTON_H = 96;
+    static final int ART = 400;
+    static int BUTTON_H = 96;
     /** The art tile on a narrow stage, above the title (Widgets.HeroRow). */
     static final int ART_COMPACT = 240;
     /** The quiet right column of a list screen (the focused row's description). */
     static final int DESC_W = 600;
     /** An overlay's corner (the in-game menu's flash and overlay pills keep their own). */
     static final int RADIUS = 22;
+
+    // ---- The new interface: sizes that follow the screen -----------------------------------------------------------
+    // docs/android/app-shell.md « The new interface ». Set before the views are built (fit), like the colours.
+
+    /** The least height of what a finger touches, in dp, and the most design pixels it may ask for. */
+    static final int TOUCH_DP = 48, TOUCH_MAX = 156;
+    /** The stage's design width on a screen held upright. */
+    static final int PORTRAIT_W = 1080;
+    /** The new interface is on; portrait: its stage stands upright now. */
+    static boolean newUi, portrait;
+
+    /** The narrowest stage for a window of w x h pixels: PORTRAIT_W upright (new interface), else DESIGN_MIN_W. */
+    static int minW(int w, int h) {
+        return newUi && upright(w, h) ? PORTRAIT_W : DESIGN_MIN_W;
+    }
+
+    private static boolean upright(int w, int h) {
+        return h > w * 1.2f;   // a square screen stays a landscape stage
+    }
+
+    /**
+     * The sizes for a window of w x h pixels (cutout left out) at density: today's in the interface of before; in the
+     * new one, rows, buttons, tabs and hints are at least TOUCH_DP tall for real, whatever the screen's size.
+     */
+    static void fit(boolean on, int w, int h, float density) {
+        newUi = on;
+        portrait = on && upright(w, h);
+        int touch = 0;
+        if (on) {
+            float scale = Math.min(Math.max(1, w) / (float)minW(w, h), Math.max(1, h) / (float)DESIGN_H);
+            touch = Math.min(TOUCH_MAX, (int)Math.ceil(TOUCH_DP * density / scale));
+        }
+        ROW_H = Math.max(88, touch);
+        BUTTON_H = Math.max(96, touch);
+        TOP_BAR_H = Math.max(96, touch);
+        FOOTER_H = Math.max(72, touch);
+        T_SMALL = on ? T_BODY : 24;
+        MARGIN_X = portrait ? S5 : 96;
+    }
+
+    /** fit() for the activity's window as it is now. */
+    static void fit(android.app.Activity a, boolean on) {
+        android.view.WindowMetrics m = a.getWindowManager().getCurrentWindowMetrics();
+        android.graphics.Insets i = m.getWindowInsets().getInsets(android.view.WindowInsets.Type.displayCutout());
+        fit(on, m.getBounds().width() - i.left - i.right, m.getBounds().height() - i.top - i.bottom,
+            a.getResources().getDisplayMetrics().density);
+    }
 
     // ---- Motion -------------------------------------------------------------------------------------------------
     /** A new screen fades in and slides in from the side it comes from (ANIM_SLIDE design pixels). */

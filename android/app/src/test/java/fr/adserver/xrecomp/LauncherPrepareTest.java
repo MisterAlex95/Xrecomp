@@ -1,6 +1,7 @@
 package fr.adserver.xrecomp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -219,6 +220,50 @@ public class LauncherPrepareTest {
         assertEquals(LauncherActivity.Screen.HOME, a.screenForTest());
         assertEquals(LauncherActivity.Prep.FAILED, a.homePrepForTest());
         shot(a, "3b-home-failed");
+    }
+
+    /** The new interface: what happened and what to do; the code and the tool's words unfold on a button. */
+    @Test
+    public void failedInPlainWords() throws Exception {
+        withToolchain();
+        GameStore.setNewUi(app, true);
+        TestSupport.write(PrepareService.logFile(app, TID), "XBA_RESULT error code=COMPILE_FAILED msg=x\n");
+        status(PrepareProtocol.FAILED, "compile", 4, 37, -1, "clang: error: 3 files failed to compile", "COMPILE_FAILED");
+        LauncherActivity a = launch("3c-failed-plain");
+        assertTrue(shown(a, app.getString(R.string.TROUBLE_TRANSLATION)));
+        assertFalse(shown(a, "COMPILE_FAILED"));
+        press(a, app.getString(R.string.TROUBLE_DETAIL));
+        assertTrue(shown(a, "COMPILE_FAILED"));
+        assertTrue(shown(a, "3 files failed to compile"));
+        shot(a, "3d-failed-detail");
+        press(a, app.getString(R.string.TROUBLE_DETAIL_HIDE));
+        assertFalse(shown(a, "COMPILE_FAILED"));
+    }
+
+    private static boolean shown(LauncherActivity a, String text) {
+        return find(a.getWindow().getDecorView(), v -> v instanceof android.widget.TextView && v.isShown()
+                    && ((android.widget.TextView)v).getText().toString().contains(text)
+                    || v instanceof Widgets.Chip && ((Widgets.Chip)v).label().contains(text)) != null;
+    }
+
+    private static void press(LauncherActivity a, String label) {
+        android.view.View b = find(a.getWindow().getDecorView(),
+                                   v -> v instanceof Widgets.PillButton && label.contentEquals(((Widgets.PillButton)v).title));
+        assertNotNull(label, b);
+        b.performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+    }
+
+    private static android.view.View find(android.view.View v, java.util.function.Predicate<android.view.View> p) {
+        if (p.test(v))
+            return v;
+        if (v instanceof android.view.ViewGroup)
+            for (int i = 0; i < ((android.view.ViewGroup)v).getChildCount(); i++) {
+                android.view.View f = find(((android.view.ViewGroup)v).getChildAt(i), p);
+                if (f != null)
+                    return f;
+            }
+        return null;
     }
 
     /** XBA-335: « Send report » beside a failed Prepare: a sheet says what leaves, Send posts it, Cancel does not. */

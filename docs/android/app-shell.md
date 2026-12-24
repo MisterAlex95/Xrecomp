@@ -773,6 +773,8 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 |---|---|---|
 | General › Start in the game | Off (default), On | none: a launcher preference (`game` SharedPreferences, `auto_start`) |
 | General › Sounds | On (default), Off | none: `ui_sound` |
+| General › Appearance (new interface only) | Dark (default), Light, Same as Android | none: `look` |
+| General › New interface (trial) | Off (default), On | none: `new_ui` ([The new interface](#the-new-interface)) |
 | General › Vibration | On (default), Off | none: `ui_haptics` |
 | General › Bottom screen (only with a second display) | Panel (default), Black, Off | none: [Dual screen](#dual-screen-ayn-thor), `GameStore.bottomScreen` |
 | General › Updates (not in a game's own app) | the last check as the value; A opens the Updates screen | none: [Updates](#updates), `app_update` SharedPreferences |
@@ -1899,6 +1901,45 @@ Use the Thor's gamepad for everything unless a step says touch.
     and About, and the logcat lines (`launcher:`, `import:`, `recomp.cfg:`, `storage: game=...`). Say if the A /
     B buttons are swapped on the Thor (its « Xbox » / « Nintendo » layout setting changes the key codes the app sees).
 
+## The new interface
+
+Settings › General › **New interface (trial)** (`GameStore.newUi`, `new_ui` in the `game` preferences), off by default
+until the redesign (« A1, Rayons ») is finished. It changes how the launcher looks and is arranged, never the player's
+data: games, `recomp.cfg`, saves and packs are the same files with it on or off. The setting acts at once.
+
+With it on:
+- **Appearance**: Dark (default), Light, or the same as Android (`GameStore.look`, `look`). `GamePalette.light` turns
+  any dark token set, stock or a game's own, into a legible light one (4.5:1 at least, `NewUiTest.lightIsLegible`).
+  The game process (in-game menu, second screen in a game) stays dark.
+- **Sizes for a finger**: `Theme.fit` raises rows, buttons and the footer so that they measure 48 dp on the real
+  screen (`TOUCH_DP`), whatever the stage's scale; text is never under 28 design pixels.
+- **Upright**: the launcher follows the device (`LauncherActivity.orientation`), on a stage 1080 wide
+  (`Theme.portrait`): tabs under the title, the description under the list. Games stay landscape.
+- **Errors in plain words** (`Trouble`): a failed Prepare says what happened and what to do; its code and the tool's
+  own message unfold under « Technical detail ». A note gives a readable reason (no room, no Internet, access refused,
+  missing file); the exact words are kept in Settings › Advanced › « Last problem ».
+- **Descriptions** no longer name `RECOMP_*` variables, but on the Advanced tab, on a line of their own.
+- **Library in rows** (`ShelvesView`, `LibraryShelves`): « Continue », then a row per state, per console or by name
+  (L1 / R1). A long row is crossed letter by letter (L2 / R2, held to go on, or the letters under the finger); Y
+  searches; Options › View has the grid, with a filter by state. One view draws what is on screen only. A game without
+  a picture gets a poster drawn from its name (`Poster`).
+- **A game's page** (`LauncherActivity.pageHero`, `pageSections`): its picture behind its name and its buttons, its
+  saved games with their pictures (`SlotFile` reads the header and the picture of `files/save/<key>/*.st`, nothing
+  else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal.
+- **Game settings**: Profile, Settings (the few that matter), Expert (all the others), This game. The three profiles
+  (`GameProfile`: Battery saver, Balanced, Best picture) are one key of the game's file, `XRECOMP_PROFILE`, read by
+  `ShellActivity` and the in-game menu: their values go between the game's own and Settings', and are never written.
+  What the player set for the game always wins and is named; so is a value of Settings that the profile replaces in this
+  game. No profile caps the frame rate: a fixed 30 slows down a game whose logic follows its frames. With the new
+  interface off, a profile is ignored.
+- **Before / after** (`CompareView`): the console's own resolution on the left, the choice on the right, on a picture of
+  the game (a kept frame, a saved game's, its cover) or on an example that says it is one. A simulation, not a render.
+- **In-game menu** (`GameMenu.band`): a band at the bottom, the game in sight above it. Its actions are side by side
+  (left / right, A), the same ones as the drawer's; Save state and Load state show each slot's picture large; Settings
+  and the other pages are lists, whose values left / right step as before.
+- **Second screen on the library** (`RowsPanel`): the selected game and its action, the plan of the rows (a tap goes to
+  one), the game being prepared. The other screens, and the panel in a game, are unchanged.
+
 ## Game library
 
 One APK, several games. **Library folders** (several since XBA-178, say one per console: `/sdcard/xbox`,
@@ -2734,6 +2775,26 @@ GBA / PS1 / N64 game without a valid pack, **Not prepared** (neutral grey: it pl
 found » stays on Home only (most played games have some). Without the toolchain a Ready card shows no chip.
 Variants: images with the same title ID are one game; the active one is the record's source, else the most recently
 modified.
+
+### Real state of a game
+
+With the new interface on ([below](#the-new-interface)), a card says how the game really plays, not only whether it is
+prepared. `PlayState` is computed from the chip and from `PlayEvidence`: the last line of the game in the library
+check's report (`check/compat-results.jsonl`) and how its last sessions went (`files/play_evidence.json`, written when
+a session closes, whatever the interface).
+
+| State | When |
+|---|---|
+| Ready | prepared, and the check graded it `responsive` or `sustained`, or one session lasted 10 minutes or more |
+| Ready · not tried yet | prepared, nothing known: no check, no session of 90 s |
+| Preparing | preparing, queued, importing or downloading |
+| To prepare | not prepared, not imported, on the network, or its preparation failed (the card then says so) |
+| Only starts | the check graded it `boots` or `renders` |
+| Does not work | graded lower, or its last two starts crashed within 90 s |
+| Files not found | the folder or image is gone, or cannot be read |
+
+Evidence older than the pack (`built_at`) is dropped: a new preparation is another build. A title the check could not
+start (« not booted ») has no grade.
 
 ### Home of a library game
 

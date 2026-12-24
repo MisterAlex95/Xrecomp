@@ -101,6 +101,7 @@ enum { K_RENDER, K_AUDIO, K_LOADER, K_SPIN, K_POLL, K_KICK, K_SWITCH, K_TEMP, K_
 static int failures;
 static uint32_t g_mark;                    /* guest_call's esi marks */
 static volatile uint32_t g_back_esi[16];   /* per call site: the older mark a load gave back */
+static volatile uint32_t g_call_esi[16];   /* per call site: the mark of the last call made */
 static volatile int g_site, g_switch_stop, g_temp_stop;   /* K_SWITCH: which call site, stop; K_TEMP: stop */
 static uint32_t g_thunks, g_stack, g_handles, g_pattern;
 static volatile int g_stop, g_spin_stop, g_hw_stop;
@@ -152,6 +153,8 @@ static uint32_t guest_call(uint32_t ordinal, uint32_t ret_va, int argc, const ui
         /* esi: a mark unique to this call. A same-run load (XBA-249) hands the thread the registers of the
          * state's call, so the call returns with an older mark: noted per call site. */
         uint32_t mark = __atomic_add_fetch(&g_mark, 1, __ATOMIC_RELAXED), k = (ret_va - 0x00011000u) / 0x10u;
+        if (k < 16)
+            g_call_esi[k] = mark;
         g_esi = mark;
         fn();
         if (g_esi != mark && k < 16)
@@ -253,6 +256,23 @@ static void spawn(int i, int kind)
         G32(g_stack + 4 + 4 * k) = argv[k];
     g_esp = g_stack;
     fn();
+}
+
+/* Waits, 5 s at most, until marks (per call site) has every thread's esi of the state (same) or none (!same). */
+static int wait_calls(const XboxStateThread *th, uint32_t n, const volatile uint32_t *marks, int same)
+{
+    int ms;
+    for (ms = 0; ms < 5000; ms += 10) {
+        uint32_t k, wrong = 0;
+        for (k = 0; k < n; k++) {
+            uint32_t site = (th[k].ret_va - 0x00011000u) / 0x10u;
+            wrong += site < 16 && (marks[site] == th[k].cpu.r_esi) != same;
+        }
+        if (!wrong)
+            return 1;
+        usleep(10000);
+    }
+    return 0;
 }
 
 static int wait_threads(int n, int ms)
@@ -1008,7 +1028,12 @@ static void phase_load(const char *dir)
     alloc_after = xbox_HeapAlloc(0x3000, 4096);
     if (nvreg) *nvreg = 0xDEADBEEFu;
     memset((void *)g_back_esi, 0, sizeof g_back_esi);
-    usleep(80000);    /* every thread is in another call than the state's (the loader sleeps 50 ms) */
+    /* Every thread is in another call than the state's (one still in it would return with its own mark, which is not
+     * noted): 80 ms, the loader sleeps 50, and on a loaded machine until it is so. */
+    usleep(80000);
+    xbox_StateSection(a, an, XBOX_STATE_TAG_CPU, &p, &len, NULL);
+    nth = (uint32_t)xbox_StateCpuThreads(p, len, th, XBOX_PARK_MAX_THREADS);
+    check(wait_calls(th, nth, g_call_esi, 0), "every thread has left the state's call", NULL);
 
     rc = xbox_StateLoad(a, an, 500, &ls);
     snprintf(d, sizeof d, "%s: %s; %d threads, %d calls made again, settle %.1f ms, backup %.1f ms, sections"
@@ -1027,7 +1052,8 @@ static void phase_load(const char *dir)
         snprintf(d, sizeof d, "0x%08X", *nvreg);
         check(*nvreg == nv_before, "the NV2A register file is back", d);
     }
-    usleep(150000);   /* every thread returns from its call at least once */
+    usleep(150000);   /* every thread returns from its call at least once; on a loaded machine that takes longer */
+    wait_calls(th, nth, g_back_esi, 1);
     xbox_StateSection(a, an, XBOX_STATE_TAG_CPU, &p, &len, NULL);
     nth = (uint32_t)xbox_StateCpuThreads(p, len, th, XBOX_PARK_MAX_THREADS);
     for (k = 0; k < (int)nth; k++) {

@@ -373,6 +373,8 @@ public class LauncherActivity extends Activity {
     private Widgets.Chip prepStatus;
     private Widgets.Meter prepMeter;
     private TextView prepPct, prepMsg, prepEta, prepCaption;
+    /** The error's code and own message, folded under « Technical detail » (new interface). */
+    private TextView prepDetail;
     private View prepProgress;
     private long cancelArmedAt;
     private boolean cancelSent;
@@ -463,6 +465,7 @@ public class LauncherActivity extends Activity {
         if (sessionStart > 0 && sessionTid != null && hadLibrary) {
             Library.sessionAdd(games, sessionTid, sessionStart, sessionLength);
             writeGames();
+            noteSession(sessionTid, sessionStart, now, sessionLength);
             Log.i(TAG, "launcher: play session of " + sessionTid + ": " + sessionLength / 1000 + " s on screen");
         }
         if (savedInstanceState == null) {
@@ -568,6 +571,7 @@ public class LauncherActivity extends Activity {
             toPrepare = p == Prep.RUNNING || p == Prep.FAILED;
         }
 
+        setRequestedOrientation(orientation(GameStore.newUi(this)));
         setUpWindow();
         feedback = new UiFeedback(this);
         syncTheme(first);       // the game's colours before any view is built: no flash of the stock green
@@ -811,6 +815,34 @@ public class LauncherActivity extends Activity {
     // ---- Window and stage ----------------------------------------------------------------------------------------
 
     /** Fullscreen, immersive, drawn under the display cutout (the stage keeps its content out of it). */
+    /** The launcher stands upright too in the new interface (as the player holds the device); games stay landscape. */
+    static int orientation(boolean newUi) {
+        return newUi ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                     : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+    }
+
+    /** The screen turned, or Android went dark or light: the new interface is laid out again for it. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (GameStore.newUi(this))
+            restage();
+    }
+
+    /** The stage and the screen shown, made again in the current look and for the window's shape; the note stays. */
+    private void restage() {
+        if (host == null || screen == null)
+            return;
+        String keep = noteText;
+        int kind = noteKind;
+        if (!syncTheme(screen))
+            buildStage();
+        show(screen, 0);
+        noteText = keep;
+        noteKind = kind;
+        paintNote();
+    }
+
     private void setUpWindow() {
         Window w = getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Theme.BG_BOTTOM));
@@ -873,6 +905,8 @@ public class LauncherActivity extends Activity {
     private void buildStage() {
         if (screenAnim != null)
             screenAnim.cancel();
+        Theme.fit(this, GameStore.newUi(this));
+        getWindow().setBackgroundDrawable(new ColorDrawable(Theme.BG_BOTTOM));
         host = new FrameLayout(this);
         backdrop = new Widgets.Backdrop();
         backdrop.setHero(heroFor(screen));
@@ -892,6 +926,7 @@ public class LauncherActivity extends Activity {
         root.setClipChildren(false);
         root.setClipToPadding(false);   // a focused row grows (FOCUS_SCALE) into the margin: its first letter stays whole
 
+        boolean upright = Theme.portrait;
         topBar = rowLayout();
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         screenTitle = Theme.oneLine(Theme.text(this, Theme.T_TITLE, Theme.MEDIUM, Theme.TEXT));
@@ -902,18 +937,29 @@ public class LauncherActivity extends Activity {
         // A narrow stage (4:3, square) brings the tabs closer to the title, so French ones fit too.
         tl.leftMargin = Widgets.Stage.designWidth(this) < Widgets.HeroRow.STACK_BELOW + 2 * Theme.MARGIN_X
                         ? Theme.S5 : Theme.S6 + Theme.S5;
-        topBar.addView(topTabs, tl);
+        tabsLeft = tl.leftMargin;
+        if (!upright)
+            topBar.addView(topTabs, tl);
+        else
+            topBar.addView(gap(this), lp(0, 1, 1));
         topRight = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
         topBar.addView(topRight, lp(WRAP, WRAP));
         LinearLayout.LayoutParams bl = lp(MATCH, Theme.TOP_BAR_H);
         bl.bottomMargin = Theme.S4;
+        if (upright) {   // the tabs under the title, over the whole width
+            LinearLayout top = column();
+            top.addView(topBar, lp(MATCH, Theme.TOP_BAR_H));
+            top.addView(topTabs, lp(MATCH, WRAP));
+            topBar = top;
+            bl.height = WRAP;
+        }
         root.addView(topBar, bl);
 
         body = new FrameLayout(this);
         body.setClipChildren(false);
         root.addView(body, lp(MATCH, 0, 1));
 
-        LinearLayout bottom = rowLayout();
+        LinearLayout bottom = upright ? column() : rowLayout();
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottomLeft = rowLayout();
         bottomLeft.setGravity(Gravity.CENTER_VERTICAL);
@@ -924,13 +970,13 @@ public class LauncherActivity extends Activity {
         note.setCompoundDrawables(noteDot, null, null, null);
         note.setCompoundDrawablePadding(Theme.S2);
         bottomLeft.addView(note, lp(WRAP, MATCH));
-        bottom.addView(bottomLeft, lp(0, MATCH, 1));
+        bottom.addView(bottomLeft, upright ? lp(MATCH, NOTE_UPRIGHT_H) : lp(0, MATCH, 1));
         hints = rowLayout();
         hints.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        LinearLayout.LayoutParams hl = lp(WRAP, MATCH);
-        hl.leftMargin = Theme.S5;
+        LinearLayout.LayoutParams hl = upright ? lp(MATCH, Theme.FOOTER_H) : lp(WRAP, MATCH);
+        hl.leftMargin = upright ? 0 : Theme.S5;
         bottom.addView(hints, hl);
-        LinearLayout.LayoutParams fl = lp(MATCH, Theme.FOOTER_H);
+        LinearLayout.LayoutParams fl = lp(MATCH, upright ? WRAP : Theme.FOOTER_H);
         fl.topMargin = Theme.S2;
         root.addView(bottom, fl);
 
@@ -938,8 +984,15 @@ public class LauncherActivity extends Activity {
         setNote(null, NOTE_INFO);
     }
 
+    /** The footer's note, on its own line above the hints, on an upright stage. */
+    private static final int NOTE_UPRIGHT_H = 56;
+    /** The tabs' place after the title (the library in rows, without a title, puts them on the margin). */
+    private int tabsLeft;
+
     /** The hero backdrop shows on Home and Preparing only; every other screen has the plain gradient and one glow. */
     private Bitmap heroFor(Screen s) {
+        if (GameStore.light(this))
+            return null;   // a dark picture: the light look keeps its plain gradient
         if (romEntry != null && (s == Screen.PREPARE || s == Screen.ROM_HOME))
             return null;   // a GBA game: no title image
         return s == Screen.HOME || s == Screen.PREPARE || s == Screen.DIRECT ? hero : null;
@@ -1102,9 +1155,11 @@ public class LauncherActivity extends Activity {
         if (s != Screen.LIBRARY && backdrop != null)
             backdrop.setGlows(Theme.GLOW, Theme.GLOW2);   // the library's per-card glow stays there
         backdrop.setHero(heroFor(s));
+        backdrop.clearCover();
         building = true;
         setDimmed(false);
         Screen was = screen;
+        refreshing = s == screen;
         if (s != screen)
             lastInputAt = clock.getAsLong();
         screen = s;
@@ -1121,8 +1176,13 @@ public class LauncherActivity extends Activity {
         xAction = yAction = startAction = l1Action = r1Action = null;
         topRight.setText("");
         screenTitle.setMaxWidth(Integer.MAX_VALUE);
+        screenTitle.setVisibility(View.VISIBLE);
         gameCounts = null;
         topTabs.removeAllViews();
+        shelves = null;
+        poller.removeCallbacks(shelfArt);
+        if (!Theme.portrait)
+            ((LinearLayout.LayoutParams)topTabs.getLayoutParams()).leftMargin = tabsLeft;
         setTopBar(s != Screen.HOME && s != Screen.PREPARE && s != Screen.DIRECT && s != Screen.ROM_HOME);
         contextText = "";
         deleteArmedAt = 0;
@@ -1133,7 +1193,7 @@ public class LauncherActivity extends Activity {
         prepShown = null;
         prepStatus = null;
         prepMeter = null;
-        prepPct = prepMsg = prepEta = prepCaption = null;
+        prepPct = prepMsg = prepEta = prepCaption = prepDetail = null;
         prepProgress = null;
         homePrimary = null;
         homeStatus = null;
@@ -1145,6 +1205,8 @@ public class LauncherActivity extends Activity {
         libCardEntries.clear();
         libCardsByKey.clear();
         heroTile = null;
+        compare = null;
+        page = null;
         libCaption = null;
         libContent = null;
         libScroll = null;
@@ -1279,6 +1341,8 @@ public class LauncherActivity extends Activity {
                 bakeTheme(gd != null ? gd : cachedXbeDir(), tid);
         }
         Theme.Colors want = g == null ? Theme.Colors.STOCK : g.colors;
+        if (GameStore.light(this))
+            want = want.light();
         File wantHero = g == null ? null : g.heroFile;
         String line = g != null ? g.logLine()
                                 : "launcher: theme " + (tid == null ? "none" : tid) + ": stock"
@@ -1488,6 +1552,15 @@ public class LauncherActivity extends Activity {
             return runOnce(once, yAction);
         case KeyEvent.KEYCODE_BUTTON_START:
             return runOnce(once, startAction);
+        case KeyEvent.KEYCODE_BUTTON_L2:
+        case KeyEvent.KEYCODE_BUTTON_R2:
+            if (shelves != null) {   // wherever the focus is; a pad that sends both the key and the axis counts once
+                shelfKeys = true;
+                if (down && e.getRepeatCount() == 0)
+                    shelves.jump(k == KeyEvent.KEYCODE_BUTTON_R2 ? 1 : -1);
+                return true;
+            }
+            break;
         case KeyEvent.KEYCODE_BUTTON_L1:
             return runOnce(once, l1Action);
         case KeyEvent.KEYCODE_BUTTON_R1:
@@ -1724,6 +1797,19 @@ public class LauncherActivity extends Activity {
         if (desc == null)
             return;
         desc.removeAllViews();
+        if (compare != null) {
+            LinearLayout.LayoutParams cp = lp(MATCH, WRAP);
+            cp.bottomMargin = Theme.S2;
+            desc.addView(compare, cp);
+        }
+        if (Theme.newUi && text != null) {   // the variable's name: for the experts' tab only
+            String name = Trouble.technical(text);
+            text = Trouble.plain(text);
+            if (!name.isEmpty() && settingsTab == TAB_ADVANCED && extra == null) {
+                extra = getString(R.string.TECHNICAL_NAME, name);
+                extraColor = Theme.TEXT_FAINT;
+            }
+        }
         if (text != null && !text.isEmpty())
             desc.addView(Theme.body(this, text), lp(MATCH, WRAP));
         if (extra != null && !extra.isEmpty()) {
@@ -2544,12 +2630,161 @@ public class LauncherActivity extends Activity {
             if (a != null && tile[0] != null && tile[0] == heroTile)
                 tile[0].setArt(a, artColor);
         });
+        pageKey = key;
         LinearLayout info = hero(title, false, b);
         tile[0] = heroTile;
         return info;
     }
 
+    /** A game's page (the new interface): what is under its picture and buttons is added to it (pageSections). */
+    private LinearLayout page;
+    /** The key whose colours the page takes. */
+    private String pageKey;
+
+    /**
+     * The new interface's hero(): the game's picture behind (Backdrop.setCover), its name and lines over it, in a
+     * column that scrolls when the screen is low.
+     */
+    private LinearLayout pageHero(String title, boolean empty, Bitmap art) {
+        String key = pageKey != null ? pageKey : titleId() != null ? titleId() : title;
+        pageKey = null;
+        int hue = Poster.hue(key);
+        String initials = TitleArt.initials(title);
+        heroIdentity = false;
+        heroTile = new Widgets.ArtTile(this) {   // never shown: what sets the picture later goes through it
+            @Override
+            void setArt(Bitmap b, int color) {
+                if (backdrop != null && heroTile == this)
+                    backdrop.setCover(b, hue, initials);
+            }
+        };
+        if (!empty)
+            backdrop.setCover(art, hue, initials);
+        ScrollView scroll = new ScrollView(this) {
+            @Override
+            protected void dispatchDraw(android.graphics.Canvas c) {   // up to the edges of the screen, but not over the hints
+                int y = getScrollY();
+                c.save();
+                c.clipRect(-Theme.MARGIN_X, y - Theme.TOP_BAR_H, getWidth() + Theme.MARGIN_X, y + getHeight());
+                super.dispatchDraw(c);
+                c.restore();
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipChildren(false);
+        scroll.setClipToPadding(false);
+        page = column();
+        page.setClipToPadding(false);
+        page.setPadding(0, 0, 0, Theme.S2);   // the last tile's focus ring
+        page.setClipChildren(false);
+        LinearLayout info = column();
+        info.setClipChildren(false);
+        if (Theme.portrait) {
+            info.setGravity(Gravity.BOTTOM);
+            info.setMinimumHeight(Math.round(Widgets.Stage.designHeight(this) * 0.36f));
+        }
+        TextView big = Theme.text(this, Theme.T_DISPLAY, Theme.MEDIUM, Theme.TEXT, title);
+        big.setMaxLines(2);
+        big.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(big, lp(MATCH, WRAP));
+        int w = Widgets.Stage.designWidth(this) - 2 * Theme.MARGIN_X;
+        page.addView(info, lp(Math.min(w, PAGE_TEXT_W), WRAP));
+        scroll.addView(page, new FrameLayout.LayoutParams(MATCH, WRAP));
+        body.addView(scroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return info;
+    }
+
+    /** The page's words stay on the ground's side of the picture. */
+    private static final int PAGE_TEXT_W = 1280;
+
+    private void pageLabel(int text, String sub) {
+        LinearLayout row = rowLayout();
+        row.setGravity(Gravity.BOTTOM);
+        row.addView(Theme.text(this, Theme.T_BODY + 2, Theme.MEDIUM, Theme.TEXT, getString(text)), lp(WRAP, WRAP));
+        if (sub != null) {
+            LinearLayout.LayoutParams s = lp(0, WRAP, 1);
+            s.leftMargin = Theme.S3;
+            row.addView(Theme.oneLine(Theme.text(this, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM, sub)), s);
+        }
+        LinearLayout.LayoutParams p = lp(MATCH, WRAP);
+        p.topMargin = Theme.S4;
+        p.bottomMargin = Theme.S2;
+        page.addView(row, p);
+    }
+
+    private void pageTile(Widgets.Flow flow, Icon icon, int name, String sub, Runnable click) {
+        Widgets.Tile t = new Widgets.Tile(this, icon, getString(name), sub);
+        t.onPress = () -> feedback.play(UiFeedback.Cue.SELECT, t);
+        t.setOnClickListener(v -> click.run());
+        flow.addView(focusable(t));
+    }
+
+    /**
+     * Under the buttons of a game's page: its saved games with their pictures, then a tile for each thing that is the
+     * game's own. Nothing of the old Home is lost: its icons are the tiles, and Cheats, Saves and Journal, found two
+     * screens further before, have theirs.
+     */
+    private void pageSections(String key, Console con, String title) {
+        List<SlotFile> saves = key == null ? Collections.emptyList() : SlotFile.of(this, key, con);
+        if (!saves.isEmpty()) {
+            pageLabel(R.string.PAGE_SAVES, getString(R.string.PAGE_SAVES_SUB));
+            Widgets.Flow f = new Widgets.Flow(this, 280, Widgets.SaveCard.H);
+            long now = System.currentTimeMillis();
+            for (SlotFile s : saves)
+                f.addView(new Widgets.SaveCard(this, s.picture(),
+                                               s.slot == 0 ? getString(R.string.PAGE_SAVE_AUTO) : getString(R.string.PAGE_SAVE_N, s.slot),
+                                               GameMenu.slotTime(this, s.savedAt, now)));
+            page.addView(f, lp(MATCH, WRAP));
+        }
+        pageLabel(R.string.PAGE_FOR_GAME, null);
+        Widgets.Flow f = new Widgets.Flow(this, 350, Math.max(Widgets.Tile.H, Theme.BUTTON_H));
+        boolean xbox = con == Console.XBOX;
+        Screen options = xbox ? Screen.GAME_SETTINGS : Screen.ROM_OPTIONS;
+        if (key != null) {
+            String own = gameSettingsMark(key, con);
+            GameProfile profile = GameProfile.of(GameSettings.load(this, key));
+            pageTile(f, Icon.SLIDERS, R.string.GAME_SETTINGS,
+                     profile != null ? getString(profile.label) + (own == null ? "" : " + " + own)
+                     : own == null ? getString(R.string.PAGE_AS_ALL) : getString(R.string.PAGE_OWN, own),
+                     () -> go(options));
+        }
+        pageTile(f, Icon.PAD, R.string.CONTROLS, null, () -> go(xbox ? Screen.CONTROLS : Screen.ROM_CONTROLS));
+        if (key != null) {
+            pageTile(f, Icon.COPY, R.string.PAGE_SAVE_FILES, getString(R.string.PAGE_SAVE_FILES_SUB), () -> manage(xbox, true));
+            pageTile(f, Icon.KEY, R.string.CHEATS, CheatsUi.countLabel(this, key),
+                     () -> CheatsUi.manage(this, con, key, this::refreshKeepingFocus));
+        }
+        pageTile(f, Icon.DISC, R.string.PAGE_FILES, getString(R.string.PAGE_FILES_SUB), () -> manage(xbox, false));
+        if (key != null && Toolchain.available(this) && (xbox || con.prepares()))
+            pageTile(f, Icon.INFO, R.string.PAGE_JOURNAL, null, () -> {
+                journalKey = key;
+                journalTitle = title;
+                go(Screen.JOURNAL);
+            });
+        pageTile(f, Icon.SLIDERS, R.string.SETTINGS, getString(R.string.PAGE_ALL_GAMES), () -> go(Screen.SETTINGS));
+        page.addView(f, lp(MATCH, WRAP));
+    }
+
+    /** The screen of a game's files opens on its saves (their export and import, the cloud). */
+    private boolean wantSaves;
+
+    private void manage(boolean xbox, boolean saves) {
+        wantSaves = saves;
+        if (xbox) {
+            focusMemory.remove(Screen.GAME_DATA);
+            go(Screen.GAME_DATA);
+        } else {
+            manageTab = true;
+            go(Screen.ROM_OPTIONS);
+        }
+    }
+
+    /** ROM_OPTIONS opens on « This game », where a console game's files are. */
+    private boolean manageTab;
+
     private LinearLayout hero(String title, boolean empty, Bitmap art) {
+        if (Theme.newUi)
+            return pageHero(title, empty, art);
         LinearLayout hero = new Widgets.HeroRow(this);
         hero.setGravity(Gravity.CENTER_VERTICAL);
         Widgets.ArtTile tile = new Widgets.ArtTile(this);
@@ -2630,6 +2865,10 @@ public class LauncherActivity extends Activity {
 
     /** Home's quiet pills: Settings, Controls, Manage. */
     private void homePills(LinearLayout row) {
+        if (Theme.newUi) {
+            pageSections(state() == State.NONE ? null : titleId(), Console.XBOX, gameTitle(gameDir()));
+            return;
+        }
         pill(row, Icon.SLIDERS, getString(R.string.SETTINGS), false, () -> go(Screen.SETTINGS));
         if (state() != State.NONE && titleId() != null)   // XBA-188: this title's own values
             pill(row, null, getString(R.string.GAME_SETTINGS), false, () -> go(Screen.GAME_SETTINGS))
@@ -2710,7 +2949,7 @@ public class LauncherActivity extends Activity {
                 break;
             case FAILED:
                 statusText = getString(R.string.CHIP_PREPARE_FAILED)
-                             + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
+                             + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
                 statusColor = Theme.ERROR;
                 break;
             default:
@@ -2888,6 +3127,10 @@ public class LauncherActivity extends Activity {
                          : DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS).toString();
     }
 
+    String lastPlayedTextForTest(long last) {
+        return lastPlayedText(last, System.currentTimeMillis());
+    }
+
     /** « 45 min », « 3 h 05 », « — » for none. */
     private String playTimeText(long ms) {
         long min = ms / 60_000;
@@ -3033,6 +3276,7 @@ public class LauncherActivity extends Activity {
                            GameStore::setUiSound, R.string.UI_SOUND_ON, R.string.UI_SOUND_OFF);
             launcherToggle(list, R.string.UI_HAPTICS, R.string.UI_HAPTICS_DETAIL, GameStore::uiHaptics,
                            GameStore::setUiHaptics, R.string.UI_HAPTICS_ON, R.string.UI_HAPTICS_OFF);
+            newUiRows(list);
             if (Toolchain.available(this))   // XBA-129: only where the app prepares games
                 launcherToggle(list, R.string.SELF_HEAL, R.string.SELF_HEAL_DETAIL, SelfHeal::auto, SelfHeal::setAuto,
                                R.string.SELF_HEAL_ON, R.string.SELF_HEAL_OFF);
@@ -3100,6 +3344,11 @@ public class LauncherActivity extends Activity {
                                           Theme.TEXT_DIM));
             listRow(list, getString(R.string.SHARE_LAST_GAME_LOG), getString(R.string.SHARE_LAST_GAME_LOG_DETAIL),
                     this::shareLastGameLog);
+            String trouble = Trouble.last(this);
+            if (Theme.newUi && !trouble.isEmpty()) {
+                MenuRow last = settingRow(list, getString(R.string.LAST_TROUBLE), getString(R.string.LAST_TROUBLE_DETAIL));
+                onFocus(last, () -> describe(getString(R.string.LAST_TROUBLE_DETAIL), trouble, Theme.TEXT_DIM));
+            }
             if (CrashReport.available(this))
                 listRow(list, getString(R.string.REPORT_LAST_GAME), getString(R.string.REPORT_LAST_GAME_DETAIL),
                         this::reportLastGame);
@@ -3160,6 +3409,38 @@ public class LauncherActivity extends Activity {
             if (t == R.string.OPT_GPU_FPS_CAP || t == R.string.OPT_GPU_SCALE)
                 e.getValue().setDim(!gpu);
         }
+    }
+
+    /** « New interface (trial) », and with it on its « Appearance »: both change this screen at once. */
+    private void newUiRows(LinearLayout list) {
+        MenuRow r = settingRow(list, getString(R.string.NEW_UI), getString(R.string.NEW_UI_DETAIL));
+        r.setChoices(new String[] { getString(R.string.VAL_ON), getString(R.string.VAL_OFF) });
+        r.setValue(getString(GameStore.newUi(this) ? R.string.VAL_ON : R.string.VAL_OFF));
+        r.cycler = d -> {
+            boolean on = !GameStore.newUi(this);
+            GameStore.setNewUi(this, on);
+            Log.i(TAG, "launcher: new interface " + (on ? "on" : "off"));
+            feedback.play(UiFeedback.Cue.MOVE, r);
+            setRequestedOrientation(orientation(on));
+            restage();
+            setNote(getString(on ? R.string.NEW_UI_ON : R.string.NEW_UI_OFF), NOTE_OK);
+        };
+        r.setOnClickListener(v -> r.cycler.step(1));
+        if (!GameStore.newUi(this))
+            return;
+        GameStore.Look[] looks = GameStore.Look.values();
+        String[] names = { getString(R.string.LOOK_DARK), getString(R.string.LOOK_LIGHT), getString(R.string.LOOK_SYSTEM) };
+        MenuRow l = settingRow(list, getString(R.string.LOOK), getString(R.string.LOOK_DETAIL));
+        l.setChoices(names);
+        l.setValue(names[GameStore.look(this).ordinal()]);
+        l.cycler = d -> {
+            GameStore.Look next = looks[Math.floorMod(GameStore.look(this).ordinal() + d, looks.length)];
+            GameStore.setLook(this, next);
+            Log.i(TAG, "launcher: appearance " + next);
+            feedback.play(UiFeedback.Cue.MOVE, l);
+            restage();
+        };
+        l.setOnClickListener(v -> l.cycler.step(1));
     }
 
     /**
@@ -3290,7 +3571,7 @@ public class LauncherActivity extends Activity {
             setNote(getString(gameRunning() ? R.string.SETTINGS_SAVED_RUNNING : R.string.SETTINGS_SAVED), NOTE_OK);
         } catch (IOException e) {
             Log.w(TAG, "launcher: cannot save settings", e);
-            setNote(getString(R.string.SETTINGS_SAVE_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.SETTINGS_SAVE_FAILED, Trouble.why(this, e)), NOTE_ERROR);
         }
     }
 
@@ -3425,7 +3706,7 @@ public class LauncherActivity extends Activity {
             X360Key.install(getNoBackupFilesDir(), in);
             setNote(getString(R.string.X360_KEY_SET), NOTE_INFO);
         } catch (IOException | SecurityException ex) {
-            setNote(getString(R.string.X360_KEY_BAD, String.valueOf(ex.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.X360_KEY_BAD, Trouble.why(this, ex)), NOTE_ERROR);
         }
         if (screen == Screen.ROM_HOME)
             refreshKeepingFocus();
@@ -3942,7 +4223,7 @@ public class LauncherActivity extends Activity {
                 workerNote = cancel ? getString(R.string.UPD_CANCELLED)
                                     : ex instanceof AppUpdate.BadApk
                                     ? getString(R.string.UPD_BAD_APK, String.valueOf(ex.getMessage()))
-                                    : getString(R.string.UPD_FAILED, String.valueOf(ex.getMessage()));
+                                    : getString(R.string.UPD_FAILED, Trouble.why(this, ex));
             }
         });
     }
@@ -4220,7 +4501,7 @@ public class LauncherActivity extends Activity {
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "launcher: game app " + TitleApk.packageName(tid) + " failed", e);
                 TitleApp.clean(this);
-                fail(getString(R.string.TITLE_APP_BUILD_FAILED, String.valueOf(e.getMessage())));
+                fail(getString(R.string.TITLE_APP_BUILD_FAILED, Trouble.why(this, e)));
             }
         });
     }
@@ -4369,7 +4650,7 @@ public class LauncherActivity extends Activity {
             } catch (IOException | RuntimeException ex) {
                 Log.w(TAG, "launcher: game app " + TitleApk.packageName(key) + " failed", ex);
                 TitleApp.clean(this);
-                fail(getString(R.string.TITLE_APP_BUILD_FAILED, String.valueOf(ex.getMessage())));
+                fail(getString(R.string.TITLE_APP_BUILD_FAILED, Trouble.why(this, ex)));
             }
         });
     }
@@ -5006,7 +5287,7 @@ public class LauncherActivity extends Activity {
         Log.w(TAG, "launcher: game app: taking the game out failed", err);
         String detail = err instanceof ConsoleApp.NoSpace
                         ? getString(R.string.CONSOLE_APP_NO_SPACE, size(((ConsoleApp.NoSpace)err).need))
-                        : String.valueOf(err == null ? "" : err.getMessage());
+                        : Trouble.why(this, err);
         directFail(getString(R.string.CONSOLE_APP_FAILED), detail, R.string.PLAY, this::consoleDirectStep, false);
     }
 
@@ -5091,7 +5372,7 @@ public class LauncherActivity extends Activity {
             return;
         case FAILED:
             directShow(Direct.ERROR, getString(R.string.CHIP_PREPARE_FAILED)
-                                     + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code),
+                                     + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code),
                        Theme.ERROR, ps == null || ps.msg.isEmpty() ? null : ps.msg, R.string.PREPARE_AGAIN,
                        this::directPrepare, true);
             return;
@@ -5501,7 +5782,7 @@ public class LauncherActivity extends Activity {
                 PrepareProtocol.writeStatus(sf, s);
             } catch (IOException ignored) {
             }
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, e)), NOTE_ERROR);
             return false;
         }
         Log.i(TAG, "launcher: prepare started for " + tid + " (" + dir + ")"
@@ -5562,7 +5843,7 @@ public class LauncherActivity extends Activity {
         cl.topMargin = Theme.S5;
         info.addView(prepCaption, cl);
         prepMsg = Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT, "");
-        prepMsg.setMaxLines(3);
+        prepMsg.setMaxLines(Theme.newUi ? 6 : 3);
         prepMsg.setEllipsize(TextUtils.TruncateAt.END);
         prepMsg.setLineSpacing(0, 1.2f);
         LinearLayout.LayoutParams ml = lp(PREPARE_BAR_W, WRAP);
@@ -5591,6 +5872,8 @@ public class LauncherActivity extends Activity {
                 pill(buttons, null, getString(R.string.REPORT_BUTTON), false, this::reportPrepare);
                 autoReportPrepare();
             }
+            if (Theme.newUi && PrepareProtocol.FAILED.equals(s.state))
+                foldedDetail(info, buttons);
             defaultFocus = retry;
             yAction = this::shareLog;
             addHint("A", R.string.HINT_SELECT, this::clickFocused);
@@ -5599,6 +5882,25 @@ public class LauncherActivity extends Activity {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         paintPrepare(s);
+    }
+
+    /** « Technical detail »: a button that unfolds the error's own words under the buttons, and folds them again. */
+    private void foldedDetail(LinearLayout info, LinearLayout buttons) {
+        prepDetail = Theme.text(this, Theme.T_SMALL, Theme.REGULAR, Theme.TEXT_DIM, "");
+        prepDetail.setMaxLines(6);
+        prepDetail.setEllipsize(TextUtils.TruncateAt.END);
+        prepDetail.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dl = lp(PREPARE_BAR_W, WRAP);
+        dl.topMargin = Theme.S4;
+        info.addView(prepDetail, dl);
+        TextView detail = prepDetail;
+        Widgets.PillButton[] b = new Widgets.PillButton[1];
+        b[0] = pill(buttons, null, getString(R.string.TROUBLE_DETAIL), false, () -> {
+            boolean open = detail.getVisibility() != View.VISIBLE;
+            detail.setVisibility(open ? View.VISIBLE : View.GONE);
+            b[0].set(null, getString(open ? R.string.TROUBLE_DETAIL_HIDE : R.string.TROUBLE_DETAIL), false);
+            b[0].requestLayout();
+        });
     }
 
     /** Y on the Preparing screen: back to the menu, the Prepare carries on. */
@@ -5619,8 +5921,8 @@ public class LauncherActivity extends Activity {
         boolean failed = s != null && !running && PrepareProtocol.FAILED.equals(s.state);
         boolean stopped = s != null && !running && !failed;
         if (failed) {
-            prepStatus.set(getString(R.string.PREPARE_FAILED_HEAD) + (s.code.isEmpty() ? "" : " · " + s.code),
-                           Theme.ERROR);
+            prepStatus.set(getString(R.string.PREPARE_FAILED_HEAD)
+                           + (s.code.isEmpty() || Theme.newUi ? "" : " · " + s.code), Theme.ERROR);
             String why = s.msg;
             if (PrepareRunner.KILLED.equals(s.code))
                 why = getString(R.string.PREPARE_HINT_KILLED);
@@ -5631,6 +5933,12 @@ public class LauncherActivity extends Activity {
                       + (why.isEmpty() ? "" : " " + why);
             else if (PrepareRunner.UNSUPPORTED_DISC.equals(s.code))   // XRECOMP-11: a PlayStation 2 disc
                 why = getString(R.string.PREPARE_HINT_PS2_DISC);
+            if (Theme.newUi) {
+                int plain = Trouble.prepare(s.code);
+                why = plain == R.string.TROUBLE_NO_SPACE ? getString(plain, size(internalFree())) : getString(plain);
+                if (prepDetail != null)
+                    prepDetail.setText(Trouble.detail(s));
+            }
             prepMsg.setText(why);
         } else if (stopped) {
             prepStatus.set(getString(R.string.PREPARE_CANCELLED_HEAD), Theme.WARN);
@@ -6013,6 +6321,7 @@ public class LauncherActivity extends Activity {
             // (not while the search is typed: the field and its keyboard would go)
             if (++libPolls % LIBRARY_POLL_EVERY == 0 && !libSearchTyped())
                 libraryCheckLater();
+            shelfProgress();
         } else if (screen == Screen.HOME && homePrep != null) {
             Prep now = prep();
             if (now != homePrep) {
@@ -6146,7 +6455,7 @@ public class LauncherActivity extends Activity {
             color = Theme.ACCENT;
             break;
         case FAILED:
-            line = getString(R.string.CHIP_PREPARE_FAILED) + (ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
+            line = getString(R.string.CHIP_PREPARE_FAILED) + (Theme.newUi || ps == null || ps.code.isEmpty() ? "" : " · " + ps.code);
             color = Theme.ERROR;
             break;
         case PLAYABLE:
@@ -6205,7 +6514,8 @@ public class LauncherActivity extends Activity {
                  });
         }
         // XBA-158 / XBA-168 / XBA-174: the console's buttons remapped, for all its games or this one (ROM_CONTROLS).
-        pill(buttons, Icon.PAD, getString(R.string.CONTROLS), false, () -> go(Screen.ROM_CONTROLS));
+        if (!Theme.newUi)
+            pill(buttons, Icon.PAD, getString(R.string.CONTROLS), false, () -> go(Screen.ROM_CONTROLS));
         // XBA-181: this game's picture (scale, filter) and its stored files (saves, Prepare files): ROM_OPTIONS.
         boolean x360 = e.console() == Console.X360;
         // XBA-282: the player's key file, which Prepare opens an encrypted title with (X360Key). With a key in the APK
@@ -6213,8 +6523,11 @@ public class LauncherActivity extends Activity {
         if (x360 && (!X360Key.builtin(this) || X360Key.present(this) || e.facts.prepare != null && "NO_KEY".equals(e.facts.prepare.code)))
             pill(buttons, Icon.KEY, getString(X360Key.present(this) ? R.string.X360_KEY_CHANGE : R.string.X360_KEY_PICK),
                  false, this::openX360KeyPicker);
-        pill(buttons, null, getString(R.string.ROM_OPTIONS), false, () -> go(Screen.ROM_OPTIONS))
-            .setMark(gameSettingsMark(e.tid, e.console()));
+        if (Theme.newUi)
+            pageSections(e.tid, e.console(), e.title());
+        else
+            pill(buttons, null, getString(R.string.ROM_OPTIONS), false, () -> go(Screen.ROM_OPTIONS))
+                .setMark(gameSettingsMark(e.tid, e.console()));
         homePrimary = play;
         defaultFocus = play;
         startAction = () -> launchRom(e);
@@ -6242,6 +6555,7 @@ public class LauncherActivity extends Activity {
             setNote(getString(R.string.ROM_PS1_NOTE), NOTE_INFO);
         else if (p == Prep.FAILED)
             setNote(x360 && ps != null && "NO_KEY".equals(ps.code) ? getString(R.string.X360_NO_KEY_NOTE)
+                    : Theme.newUi ? getString(x360 ? R.string.TROUBLE_PREPARE_NOTE : R.string.TROUBLE_PREPARE_NOTE_PLAYS)
                     : getString(x360 ? R.string.ROM_X360_FAILED_NOTE : R.string.ROM_FAILED_NOTE,
                                 ps == null ? "" : ps.code), NOTE_WARN);
         else if (p == Prep.PLAYABLE)
@@ -6313,7 +6627,7 @@ public class LauncherActivity extends Activity {
                 PrepareProtocol.writeStatus(sf, s);
             } catch (IOException ignored) {
             }
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(ex.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, ex)), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: prepare started for " + e.tid + " (" + rom + ")");
@@ -6353,8 +6667,21 @@ public class LauncherActivity extends Activity {
         if (tid != null && games != null && games.get(tid) != null) {
             Library.sessionAdd(games, tid, start, d);
             writeGames();
+            noteSession(tid, start, now, d);
         }
         Log.i(TAG, "launcher: play session of " + tid + " closed at the next launch: " + d / 1000 + " s on screen");
+    }
+
+    /** How the session went, for the game's real state (PlayEvidence): kept whatever the interface. */
+    private void noteSession(String tid, long start, long now, long onScreen) {
+        boolean crashed = false;
+        for (AutoReports.Exit x : AutoReports.exits.list(this)) {   // newest first: this session's end
+            if (x.time >= start)
+                crashed = AutoReports.CRASHED.equals(AutoReports.status(x.reason, x.status, false))
+                          || "not responding".equals(x.reason);
+            break;
+        }
+        PlayEvidence.sessionEnded(getFilesDir(), tid, now, onScreen, crashed, Pack.builtAt(getFilesDir(), tid));
     }
 
     private void writeGames() {
@@ -6396,6 +6723,8 @@ public class LauncherActivity extends Activity {
         for (NetDownloads.Job j : NetDownloads.read(getFilesDir()))
             d.put(j.key, j);
         e.downloads = d;
+        if (GameStore.newUi(this))
+            e.evidence = PlayEvidence.read(getFilesDir());
     }
 
     /** A copy of the games' list to read on another thread (the records are shared, read only). */
@@ -7112,6 +7441,12 @@ public class LauncherActivity extends Activity {
                 fetchCovers(index != null ? index : new LibraryIndex());
         }
         LibraryView.State view = libView();
+        if (Theme.newUi && !view.grid && !libEntries.isEmpty()) {
+            buildShelves();
+            return;
+        }
+        if (!Theme.newUi)
+            view.show = null;   // (a filter of the new interface only)
         // Games of several consoles: each card says its console (an Xbox-only library looks as before), and the top
         // bar's tabs filter them (XBA-206: All, Xbox, GBA, PS1, N64; L1 / R1).
         libConsoles = LibraryView.consoles(libEntries);
@@ -7161,6 +7496,8 @@ public class LauncherActivity extends Activity {
             Widgets.PillRow bar = new Widgets.PillRow(this);
             libSearchPill = pill(bar, Icon.SEARCH, searchLabel(), false, this::openSearch);
             libSortPill = pill(bar, Icon.SORT, sortLabel(), false, this::stepSort);
+            if (Theme.newUi)
+                libShowPill = pill(bar, Icon.CHECK, showLabel(), false, this::stepShow);
             // XBA-319: Show (all / on this device / on the network), when some games are on the network
             libWherePill = libHasRemote() ? pill(bar, Icon.CLOUD, whereLabel(), false, this::stepWhere) : null;
             if (libWherePill == null)
@@ -7203,6 +7540,345 @@ public class LauncherActivity extends Activity {
         addHint("Y", R.string.HINT_OPTIONS, this::openOptions);
         if (gameRunning())
             setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
+    }
+
+    // ---- The library in rows (the new interface, « A1 »): LibraryShelves, ShelvesView ------------------------------
+
+    /** The rows, null on every other screen (and in the grid). */
+    private ShelvesView shelves;
+    /** show() builds the screen already shown again. */
+    private boolean refreshing;
+    private String shelfFocus;
+    private TextView shelfTitle, shelfMeta;
+    private Widgets.StateLine shelfState;
+    private Widgets.PillRow shelfButtons;
+    private Widgets.PillButton shelfPlay, shelfFresh, shelfPage;
+    private int shelfTrigger;
+    private boolean shelfKeys;
+    private Widgets.PillButton libShowPill;
+    /** The big picture follows the selection once it rests: running along a row loads nothing large. */
+    private final Runnable shelfArt = this::paintShelfArt;
+    private static final long SHELF_ART_MS = 90;
+
+    ShelvesView shelvesForTest() {
+        return shelves;
+    }
+
+    List<Widgets.PillButton> shelfButtonsForTest() {
+        return java.util.Arrays.asList(shelfPlay, shelfFresh, shelfPage);
+    }
+
+    private void buildShelves() {
+        LibraryView.State view = libView();
+        libConsoles = LibraryView.consoles(libEntries);
+        libBadges = libConsoles.size() > 1;
+        // The top bar: how the rows are made (L1 / R1), then Search and Options.
+        List<LibraryShelves.Order> orders = new ArrayList<>(java.util.Arrays.asList(LibraryShelves.Order.values()));
+        if (!libBadges) {   // one console: nothing to arrange by console
+            orders.remove(LibraryShelves.Order.CONSOLE);
+            if (view.order == LibraryShelves.Order.CONSOLE)
+                view.order = LibraryShelves.Order.STATE;
+        }
+        screenTitle.setVisibility(View.GONE);
+        if (!Theme.portrait)
+            ((LinearLayout.LayoutParams)topTabs.getLayoutParams()).leftMargin = 0;
+        String[] names = new String[orders.size()];
+        for (int i = 0; i < names.length; i++)
+            names[i] = getString(orders.get(i).label);
+        int active = orders.indexOf(view.order);
+        java.util.function.IntConsumer order = i -> {
+            view.order = orders.get(Math.floorMod(i, orders.size()));
+            saveLibView();
+            Log.i(TAG, "launcher: library: rows by " + view.order.name().toLowerCase(Locale.ROOT));
+            feedback.play(UiFeedback.Cue.MOVE, host);
+            shelfFocus = null;
+            refreshKeepingFocus();
+        };
+        l1Action = () -> order.accept(active - 1);
+        r1Action = () -> order.accept(active + 1);
+        LinearLayout tabs = rowLayout();
+        tabs.addView(new Widgets.Tabs(this, names, active, order::accept), lp(WRAP, MATCH));
+        topTabs.addView(tabs, lp(0, Theme.TOP_BAR_H, 1));
+        for (Object[] o : new Object[][] { { Icon.SEARCH, R.string.LIB_SEARCH, (Runnable)this::openShelfSearch },
+                                           { Icon.SLIDERS, R.string.HINT_OPTIONS, (Runnable)this::openOptions } }) {
+            Widgets.PillButton b = pill(topTabs, (Icon)o[0], getString((int)o[1]), false, (Runnable)o[2]);
+            b.setCompact(true);
+        }
+
+        // The selected game: its name, its real state, when it was played, and what can be done now.
+        LinearLayout col = column();
+        col.setClipChildren(false);
+        LinearLayout info = column();
+        if (Theme.portrait) {   // under the picture
+            info.setGravity(Gravity.BOTTOM);
+            info.setMinimumHeight(Math.round(Widgets.Stage.designHeight(this) * 0.36f) - 2 * Theme.TOP_BAR_H);
+        }
+        shelfTitle = Theme.oneLine(Theme.text(this, Theme.T_DISPLAY, Theme.MEDIUM, Theme.TEXT, ""));
+        info.addView(shelfTitle, lp(MATCH, WRAP));
+        LinearLayout line = rowLayout();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        shelfState = new Widgets.StateLine(this);
+        line.addView(shelfState, lp(WRAP, WRAP));
+        shelfMeta = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM, ""));
+        LinearLayout.LayoutParams ml = lp(0, WRAP, 1);
+        ml.leftMargin = Theme.S4;
+        line.addView(shelfMeta, ml);
+        LinearLayout.LayoutParams ll = lp(MATCH, WRAP);
+        ll.topMargin = Theme.S1;
+        info.addView(line, ll);
+        shelfButtons = new Widgets.PillRow(this);
+        shelfButtons.setClipChildren(false);
+        shelfPlay = pill(shelfButtons, Icon.PLAY, "", true, () -> {
+            LibraryScreen.Entry e = shelves.selected();
+            if (e != null)
+                libraryPrimary(e);   // starts, prepares, imports or downloads, as the label says
+        });
+        shelfFresh = pill(shelfButtons, null, getString(R.string.ROM_START), false, () -> {
+            LibraryScreen.Entry e = shelves.selected();
+            if (e != null)
+                playFresh(e);
+        });
+        shelfPage = pill(shelfButtons, null, getString(R.string.SHELF_PAGE), false, this::openShelfGame);
+        LinearLayout.LayoutParams bl = lp(MATCH, Theme.BUTTON_H);
+        bl.topMargin = Theme.S3;
+        info.addView(shelfButtons, bl);
+        col.addView(info, lp(MATCH, WRAP));
+
+        ShelvesView v = new ShelvesView(this);
+        shelves = v;
+        v.setArt(e -> LibraryScreen.artLoader(getFilesDir(), e));
+        v.setMarks(libBadges, view.favourites);
+        v.setListener(new ShelvesView.Listener() {
+            @Override
+            public void selected(LibraryScreen.Entry e) {
+                shelfSelected(e);
+            }
+
+            @Override
+            public void opened(LibraryScreen.Entry e) {
+                openShelfGame();
+            }
+
+            @Override
+            public void moved() {
+                feedback.play(UiFeedback.Cue.MOVE, v);
+            }
+        });
+        v.setOnClickListener(x -> {
+            LibraryScreen.Entry e = v.selected();
+            if (e == null)
+                return;
+            feedback.play(UiFeedback.Cue.SELECT, v);
+            if (playsNow(e))
+                libraryPrimary(e);
+            else
+                openGame(e);
+        });
+        // To the edges of the screen: a poster leaves under them, not at the margin.
+        LinearLayout.LayoutParams vl = lp(MATCH, 0, 1);
+        vl.topMargin = Theme.S3;
+        col.addView(focusable(v), vl);
+        body.addView(col, new FrameLayout.LayoutParams(MATCH, MATCH));
+        defaultFocus = v;
+        if (!refreshing)   // coming here: the rows; a refresh leaves the focus on the button it is on
+            focusMemory.remove(Screen.LIBRARY);
+
+        libCaption = Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM, "");
+        paintScanCaption();
+        String caption = libCaption.getText().toString();
+        Library.Record sel = games.selected();
+        fillShelves(focusTid != null ? focusTid : sel != null ? sel.titleId : null);
+
+        startAction = this::openOptions;
+        xAction = this::openShelfGame;
+        yAction = this::openShelfSearch;
+        addHint("A", R.string.HINT_SELECT, this::clickFocused);
+        addHint("X", R.string.SHELF_PAGE, xAction);
+        addHint("Y", R.string.LIB_SEARCH, yAction);   // (Start, the options, has its button at the top)
+        if (!view.query.isEmpty())
+            showShelfSearch();
+        if (gameRunning())
+            setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
+        else if (!caption.isEmpty())
+            setNote(caption.replace('\n', ' '), NOTE_INFO);
+    }
+
+    /** The rows of the entries as the view and the search want them; want: the game to select, null the same place. */
+    private void fillShelves(String want) {
+        LibraryView.State view = libView();
+        shelves.setShelves(LibraryShelves.of(libEntries, view.order, view), shelfFocus, want);
+        LibraryScreen.Entry e = shelves.selected();
+        if (e != null) {
+            shelfSelected(e);
+            return;
+        }
+        shelfTitle.setText(getString(R.string.LIB_NO_MATCH, view.query.trim()));
+        shelfState.set(null, "", 0);
+        shelfMeta.setText("");
+        shelfButtons.setVisibility(View.INVISIBLE);
+        backdrop.clearCover();
+    }
+
+    /** The game starts at once with A: ready, and nothing says it does not work. */
+    private static boolean playsNow(LibraryScreen.Entry e) {
+        return (e.chip == GameState.Chip.READY || e.chip == GameState.Chip.RUNNING)
+               && LibraryShelves.state(e) == PlayState.READY;
+    }
+
+    private boolean resumable(LibraryScreen.Entry e) {
+        return e.chip == GameState.Chip.READY
+               && GameStore.canResume(this, e.otherConsole() ? e.tid : "xbox-" + e.tid.toUpperCase(Locale.ROOT));
+    }
+
+    private void shelfSelected(LibraryScreen.Entry e) {
+        focusTid = e.tid;
+        shelfFocus = shelves.shelfId();
+        shelfTitle.setText(e.title());
+        paintShelfState(e, null);
+        boolean resume = resumable(e);
+        String label = playsNow(e) ? getString(resume ? R.string.ROM_RESUME : R.string.PLAY)
+                       : e.chip == GameState.Chip.READY ? getString(R.string.SHELF_TRY) : primaryLabel(e);
+        shelfButtons.setVisibility(View.VISIBLE);
+        shelfPlay.setVisibility(label == null ? View.GONE : View.VISIBLE);
+        if (label != null)
+            shelfPlay.set(e.chip == GameState.Chip.READY || e.chip == GameState.Chip.RUNNING ? Icon.PLAY : null, label,
+                          true);
+        shelfPlay.getLayoutParams().width = Math.max(PRIMARY_MIN_W, shelfPlay.naturalWidth());
+        shelfFresh.setVisibility(resume ? View.VISIBLE : View.GONE);
+        shelfButtons.requestLayout();
+        poller.removeCallbacks(shelfArt);
+        if (building)
+            paintShelfArt();
+        else
+            poller.postDelayed(shelfArt, SHELF_ART_MS);
+    }
+
+    /** The state's shape and word, then the console (when there are several) and when it was played. */
+    private void paintShelfState(LibraryScreen.Entry e, String progress) {
+        shelfState.set(LibraryShelves.state(e), progress != null ? progress : LibraryScreen.chipText(this, e),
+                       LibraryScreen.chipColor(e));
+        String meta = homeMeta(e.record == null ? 0 : e.record.lastPlayed, e.record == null ? 0 : e.record.playMs);
+        shelfMeta.setText(libBadges ? e.console().badge() + " · " + meta : meta);
+    }
+
+    /** « Name · Compiling · 42 % … » of the game being prepared, or null. */
+    private String prepareLine() {
+        for (LibraryScreen.Entry e : libEntries) {
+            if (e.chip != GameState.Chip.PREPARING)
+                continue;
+            PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(this, e.tid));
+            return e.title() + " · " + (s != null && s.running() ? progressLine(s) : LibraryScreen.chipText(this, e));
+        }
+        return null;
+    }
+
+    /** The selected game being prepared: its step and what is left, each time the launcher polls. */
+    private void shelfProgress() {
+        if (companion != null && shelves != null)
+            companion.prepareLine(prepareLine());
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e == null || e.chip != GameState.Chip.PREPARING)
+            return;
+        PrepareProtocol.Status s = PrepareProtocol.readStatus(PrepareService.statusFile(this, e.tid));
+        if (s != null && s.running())
+            paintShelfState(e, progressLine(s));
+    }
+
+    private void paintShelfArt() {
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e == null || backdrop == null)
+            return;
+        int hue = Poster.hue(e.remote != null ? e.console().id : e.tid);
+        String initials = TitleArt.initials(e.title());
+        Bitmap b = ArtCache.get(e.tid, LibraryScreen.artLoader(getFilesDir(), e), ArtCache.px(Theme.ART), a -> {
+            if (a != null && shelves != null && e == shelves.selected() && !isDestroyed())
+                backdrop.setCover(a, hue, initials);
+        });
+        backdrop.setCover(b, hue, initials);
+        libCompanion(e);
+    }
+
+    /** « From the start »: not where the player left off. */
+    private void playFresh(LibraryScreen.Entry e) {
+        if (e.directLaunch()) {
+            launchRom(e, true);
+            return;
+        }
+        selectEntry(e);
+        GameStore.requestFreshStart(this);
+        onPlay();
+    }
+
+    private void openShelfGame() {
+        LibraryScreen.Entry e = shelves == null ? null : shelves.selected();
+        if (e != null)
+            openGame(e);
+    }
+
+    /** Y: a text field in the place of the tabs; the rows become what matches. B closes it. */
+    private void openShelfSearch() {
+        if (shelves == null)
+            return;
+        showShelfSearch();
+        showSearchKeyboard();
+    }
+
+    private void showShelfSearch() {
+        if (libSearch != null)
+            return;
+        libSearch = searchField();
+        topTabs.removeViewAt(0);
+        LinearLayout.LayoutParams p = lp(0, Theme.BUTTON_H, 1);
+        p.rightMargin = Theme.S3;
+        topTabs.addView(libSearch, 0, p);
+        focusables.add(0, libSearch);
+    }
+
+    /** Options › View: the rows, or every game in one grid (its filters: sort, state, console). */
+    private void setGrid(boolean on) {
+        LibraryView.State view = libView();
+        view.grid = on;
+        saveLibView();
+        Log.i(TAG, "launcher: library: " + (on ? "grid" : "rows"));
+        show(Screen.LIBRARY, 0);
+    }
+
+    private String showLabel() {
+        PlayState s = libView().show;
+        return getString(s == null ? R.string.SHELF_ALL_STATES : shelfName(s));
+    }
+
+    private static int shelfName(PlayState s) {
+        switch (s) {
+        case READY: return R.string.SHELF_READY;
+        case PREPARING: return R.string.SHELF_PREPARING;
+        case TO_PREPARE: return R.string.SHELF_TO_PREPARE;
+        case BOOTS_ONLY: return R.string.SHELF_BOOTS_ONLY;
+        case BROKEN: return R.string.SHELF_BROKEN;
+        default: return R.string.SHELF_MISSING;
+        }
+    }
+
+    /** A on the grid's state filter: every state, then each one that some game is in. */
+    private void stepShow() {
+        if (screen != Screen.LIBRARY || libContent == null)
+            return;
+        LibraryView.State view = libView();
+        PlayState[] all = PlayState.values();
+        int i = view.show == null ? -1 : view.show.ordinal();
+        PlayState next = null;
+        for (int j = i + 1; j < all.length && next == null; j++)
+            for (LibraryScreen.Entry e : libEntries)
+                if (LibraryShelves.state(e) == all[j]) {
+                    next = all[j];
+                    break;
+                }
+        view.show = next;
+        saveLibView();
+        fillLibrary(focusTid);
+        libShowPill.set(Icon.CHECK, showLabel(), false);
+        libShowPill.requestLayout();
+        feedback.play(UiFeedback.Cue.MOVE, libShowPill);
     }
 
     // ---- The library's view (XBA-206): sort, console filter, search, favourites, « Recently played » --------------
@@ -7436,43 +8112,7 @@ public class LauncherActivity extends Activity {
         if (screen != Screen.LIBRARY || libContent == null)
             return;
         if (libSearch == null) {
-            android.widget.EditText t = new android.widget.EditText(this);
-            t.setSingleLine(true);
-            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.T_ROW);
-            t.setTypeface(Theme.REGULAR);
-            t.setTextColor(Theme.TEXT_BRIGHT);
-            t.setHintTextColor(Theme.TEXT_DIM);
-            t.setHint(R.string.LIB_SEARCH_HINT);
-            t.setPadding(Theme.S4, 0, Theme.S4, 0);
-            t.setGravity(Gravity.CENTER_VERTICAL);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor(Theme.alpha(Theme.PANEL_HI, 0.9f));
-            bg.setCornerRadius(Theme.BUTTON_H / 2f);
-            bg.setStroke(3, Theme.ACCENT);
-            t.setBackground(bg);
-            t.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                           | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            t.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
-            t.setText(libView().query);
-            t.setSelection(t.getText().length());
-            t.addTextChangedListener(new android.text.TextWatcher() {
-                @Override
-                public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
-
-                @Override
-                public void onTextChanged(CharSequence c, int a, int b, int d) {}
-
-                @Override
-                public void afterTextChanged(android.text.Editable e) {
-                    onSearchTyped(e.toString());
-                }
-            });
-            t.setOnEditorActionListener((v, action, ev) -> {
-                searchDone();
-                return true;
-            });
+            android.widget.EditText t = searchField();
             LinearLayout bar = (LinearLayout)libSearchPill.getParent();
             bar.addView(t, bar.indexOfChild(libSearchPill), lp(SEARCH_W, Theme.BUTTON_H));
             libSearchPill.setVisibility(View.GONE);
@@ -7480,6 +8120,10 @@ public class LauncherActivity extends Activity {
             focusables.add(0, t);
             libSearch = t;
         }
+        showSearchKeyboard();
+    }
+
+    private void showSearchKeyboard() {
         libSearch.requestFocus();
         android.view.inputmethod.InputMethodManager imm = getSystemService(
                 android.view.inputmethod.InputMethodManager.class);
@@ -7488,10 +8132,56 @@ public class LauncherActivity extends Activity {
         Log.i(TAG, "launcher: library: search opened");
     }
 
+    /** The search's text field: the games follow each letter; the keyboard's Search (or Enter) goes to them. */
+    private android.widget.EditText searchField() {
+        android.widget.EditText t = new android.widget.EditText(this);
+        t.setSingleLine(true);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.T_ROW);
+        t.setTypeface(Theme.REGULAR);
+        t.setTextColor(Theme.TEXT_BRIGHT);
+        t.setHintTextColor(Theme.TEXT_DIM);
+        t.setHint(R.string.LIB_SEARCH_HINT);
+        t.setPadding(Theme.S4, 0, Theme.S4, 0);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Theme.alpha(Theme.PANEL_HI, 0.9f));
+        bg.setCornerRadius(Theme.BUTTON_H / 2f);
+        bg.setStroke(3, Theme.ACCENT);
+        t.setBackground(bg);
+        t.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                       | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        t.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        t.setText(libView().query);
+        t.setSelection(t.getText().length());
+        t.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+
+            @Override
+            public void onTextChanged(CharSequence c, int a, int b, int d) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                onSearchTyped(e.toString());
+            }
+        });
+        t.setOnEditorActionListener((v, action, ev) -> {
+            searchDone();
+            return true;
+        });
+        return t;
+    }
+
     private void onSearchTyped(String q) {
-        if (screen != Screen.LIBRARY || libContent == null)
+        if (screen != Screen.LIBRARY || libContent == null && shelves == null)
             return;
         libView().query = q;
+        if (shelves != null) {
+            fillShelves(null);
+            return;
+        }
         fillLibrary(focusTid);
         libSearchPill.set(Icon.SEARCH, searchLabel(), false);
     }
@@ -7499,7 +8189,9 @@ public class LauncherActivity extends Activity {
     /** The keyboard's Search: the keyboard goes, the focus to the first game found. */
     private void searchDone() {
         hideKeyboard();
-        if (!libCards.isEmpty())
+        if (shelves != null)
+            shelves.requestFocus();
+        else if (!libCards.isEmpty())
             libCards.get(0).requestFocus();
     }
 
@@ -7562,6 +8254,11 @@ public class LauncherActivity extends Activity {
         if (screen != Screen.LIBRARY)
             return;
         openSheet(R.string.HINT_OPTIONS);
+        if (Theme.newUi && !libEntries.isEmpty()) {
+            boolean grid = libView().grid;
+            sheetRow(getString(R.string.LIB_VIEW), () -> setGrid(!grid))
+                    .setValue(getString(grid ? R.string.LIB_VIEW_GRID : R.string.LIB_VIEW_ROWS));
+        }
         sheetRow(getString(R.string.LIB_RESCAN), this::rescanLibrary);
         sheetRow(getString(R.string.LIB_STORAGE), () -> go(Screen.STORAGE))
                 .setValue(getString(R.string.LIB_ST_FREE, size(freeSpace())));
@@ -7885,7 +8582,7 @@ public class LauncherActivity extends Activity {
             NetDownloads.enqueue(getFilesDir(), e.remote, System.currentTimeMillis());
         } catch (IOException ex) {
             Log.w(TAG, "launcher: net: cannot queue " + e.tid, ex);
-            setNote(ex.getMessage(), NOTE_ERROR);
+            setNote(Trouble.why(this, ex), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: net: download of " + e.tid + " (" + e.title() + ", " + need + " bytes) queued");
@@ -8095,6 +8792,21 @@ public class LauncherActivity extends Activity {
             if (b != null && e.tid.equals(focusTid) && screen == Screen.LIBRARY && !isDestroyed())
                 libCompanion(e);
         });
+        companion.noRows();
+        if (shelves != null) {   // the new interface: the plan of the rows under the game
+            List<String> names = new ArrayList<>(), counts = new ArrayList<>();
+            for (LibraryShelves.Shelf s : shelves.shelves()) {
+                names.add(s.title != 0 ? getString(s.title) : s.text);
+                counts.add(getResources().getQuantityString(R.plurals.SHELF_GAMES, s.games.size(), s.games.size()));
+            }
+            companion.rows(names, counts, shelves.row(), Poster.hue(e.remote != null ? e.console().id : e.tid), i -> {
+                if (shelves != null && screen == Screen.LIBRARY) {
+                    shelves.toRow(i);
+                    shelves.requestFocusFromTouch();
+                }
+            });
+            companion.prepareLine(prepareLine());
+        }
         companion.library(e.title(), LibraryScreen.chipText(this, e), LibraryScreen.chipColor(e), art,
                           primaryLabel(e));
     }
@@ -8209,7 +8921,7 @@ public class LauncherActivity extends Activity {
             return true;
         for (int i = 0; i < now.size(); i++) {
             LibraryScreen.Entry a = now.get(i), b = shown.get(i);
-            if (!a.tid.equals(b.tid) || a.chip != b.chip || a.prepared != b.prepared || a.queuePos != b.queuePos
+            if (!a.tid.equals(b.tid) || a.chip != b.chip || a.play != null && b.play != null && a.play.state != b.play.state || a.prepared != b.prepared || a.queuePos != b.queuePos
                 || !netState(a).equals(netState(b)))
                 return true;
         }
@@ -8695,6 +9407,15 @@ public class LauncherActivity extends Activity {
                 hkCapture = null;
             return true;
         }
+        if (shelves != null && sheet == null && (e.getSource() & android.view.InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
+            // L2 / R2 of a pad that sends them as axes only: letter to letter, once per press
+            float l = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float r = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS));
+            int now = l > 0.6f ? -1 : r > 0.6f ? 1 : l < 0.3f && r < 0.3f ? 0 : shelfTrigger;
+            if (now != shelfTrigger && now != 0 && !shelfKeys)
+                shelves.jump(now);
+            shelfTrigger = now;
+        }
         return super.dispatchGenericMotionEvent(e);
     }
 
@@ -8934,11 +9655,13 @@ public class LauncherActivity extends Activity {
 
     /** Game settings' last tab: the game's controls, cheats, theme, driver, reset, app and stored things. */
     static final int TAB_GAME = 4;
+    /** The new interface's tabs: the profile, the few settings that matter, all the others. */
+    static final int TAB_PROFILE = 5, TAB_SIMPLE = 6, TAB_EXPERT = 7;
     /** The tabs Game settings shows (TAB_GENERAL… TAB_GAME, those with rows for the game's console). */
     private int[] gameTabs = { TAB_GAME };
     /** The tab shown, an index in gameTabs; each tab's focus when it was left (-1: its first row). */
     private int gameTab;
-    private final int[] gameTabFocus = { -1, -1, -1, -1, -1 };
+    private final int[] gameTabFocus = { -1, -1, -1, -1, -1, -1, -1, -1 };
     private String[] gameTabNames = {};
     /** Recounts Game settings' tabs and footer after a change (null on other screens). */
     private Runnable gameCounts;
@@ -8985,7 +9708,10 @@ public class LauncherActivity extends Activity {
         // The option tabs that have rows for this console, then « This game ».
         int[] ids = new int[TABS + 1];
         int n = 0;
-        for (int t = 0; t < TABS; t++) {
+        if (Theme.newUi)
+            for (int t : new int[] { TAB_PROFILE, TAB_SIMPLE, TAB_EXPERT })
+                ids[n++] = t;
+        for (int t = 0; t < TABS && !Theme.newUi; t++) {
             for (RecompConfig.Option o : all) {
                 if (tabOf(o.section) == t) {
                     ids[n++] = t;
@@ -8997,13 +9723,36 @@ public class LauncherActivity extends Activity {
         gameTabs = java.util.Arrays.copyOf(ids, n);
         if (gameTab >= n)
             gameTab = 0;
+        if (manageTab)
+            gameTab = n - 1;
+        manageTab = false;
         int tabId = gameTabs[gameTab];
         gameCounts = () -> gameTabsBar(key, con, all);
         gameCounts.run();
 
         LinearLayout list = listTemplate();
         MenuRow first = null;
-        if (tabId != TAB_GAME) {
+        if (tabId == TAB_PROFILE || tabId == TAB_SIMPLE)
+            compareIn(list, key, con);
+        if (tabId == TAB_PROFILE) {
+            first = profileRows(list, key, con);
+        } else if (tabId == TAB_SIMPLE || tabId == TAB_EXPERT) {
+            RecompConfig.Section last = null;
+            for (RecompConfig.Option o : optionsOf(tabId, all)) {
+                if (tabId == TAB_EXPERT && o.section != last)
+                    listLabel(list, getString(TAB_LABELS[tabOf(o.section)]));
+                last = o.section;
+                MenuRow r = gameOptionRow(list, key, o);
+                if (tabId == TAB_SIMPLE)
+                    r.setDescription(getString(SIMPLE_TEXT[simpleAt(o)]));
+                if (first == null)
+                    first = r;
+                if (con == Console.XBOX && o.title == R.string.OPT_GPU && !vkdInherits())
+                    romVkDriverRow(list, key);   // its Vulkan renderer's, under the choice of the renderer
+            }
+            if (tabId == TAB_EXPERT && con == Console.N64 && !vkdInherits())
+                romVkDriverRow(list, key);
+        } else if (tabId != TAB_GAME) {
             RecompConfig.Section section = tabSection(tabId);
             List<RecompConfig.Option> tab = new ArrayList<>();
             for (RecompConfig.Option o : all) {
@@ -9053,7 +9802,8 @@ public class LauncherActivity extends Activity {
                 saveTransferRows(list, key);
             }
         }
-        defaultFocus = first;
+        if (first != null || defaultFocus == null)
+            defaultFocus = first;
         l1Action = () -> switchGameTab(-1);
         r1Action = () -> switchGameTab(1);
         yAction = () -> resetGameSettings(key, con);
@@ -9072,14 +9822,12 @@ public class LauncherActivity extends Activity {
             if (t == TAB_GAME) {
                 own = GameSettings.ownExtras(game, con);
             } else {
-                List<RecompConfig.Option> in = new ArrayList<>();
-                for (RecompConfig.Option o : all) {
-                    if (tabOf(o.section) == t)
-                        in.add(o);
-                }
-                own = GameSettings.ownCount(cfg, game, in);
+                own = GameSettings.ownCount(Theme.newUi ? GameProfile.base(cfg, game, con, lsfgBuilt()) : cfg, game,
+                                            optionsOf(t, all));
             }
-            String label = getString(t == TAB_GAME ? R.string.GS_GROUP_GAME : TAB_LABELS[t]);
+            String label = getString(t == TAB_GAME ? R.string.GS_GROUP_GAME : t == TAB_PROFILE ? R.string.GS_TAB_PROFILE
+                                     : t == TAB_SIMPLE ? R.string.GS_TAB_SIMPLE : t == TAB_EXPERT ? R.string.GS_TAB_EXPERT
+                                     : TAB_LABELS[t]);
             names[i] = own == 0 ? label : getString(R.string.GS_TAB_COUNT, label, own);
         }
         gameTabNames = names;
@@ -9088,6 +9836,186 @@ public class LauncherActivity extends Activity {
         int total = GameSettings.ownTotal(cfg, game, con, lsfgBuilt());
         setContext(total == 0 ? getString(R.string.GS_FOOTER_NONE) : getString(R.string.GS_FOOTER_OWN, total),
                    total == 0 ? 0 : Theme.ACCENT);
+    }
+
+    /** What a player changes without knowing how a game is drawn: the « Settings » tab of the new interface. */
+    private static final int[] SIMPLE = { R.string.OPT_GPU_SCALE, R.string.OPT_UPSCALE, R.string.OPT_ASPECT,
+                                          R.string.OPT_CSCALE, R.string.OPT_CSHADER, R.string.OPT_LANGUAGE,
+                                          R.string.OPT_RUMBLE, R.string.OPT_REWIND };
+    /** What they do, in a sentence or two (the picture is over it); in the order of SIMPLE. */
+    private static final int[] SIMPLE_TEXT = { R.string.SIMPLE_RESOLUTION, R.string.SIMPLE_RESOLUTION, R.string.SIMPLE_ASPECT,
+                                               R.string.SIMPLE_SHAPE, R.string.SIMPLE_SHADER, R.string.SIMPLE_LANGUAGE,
+                                               R.string.SIMPLE_RUMBLE, R.string.SIMPLE_REWIND };
+
+    private static int simpleAt(RecompConfig.Option o) {
+        for (int i = 0; i < SIMPLE.length; i++)
+            if (SIMPLE[i] == o.title)
+                return i;
+        return -1;
+    }
+
+    /** The options of a tab of Game settings, none for the profile's. */
+    private static List<RecompConfig.Option> optionsOf(int tab, List<RecompConfig.Option> all) {
+        List<RecompConfig.Option> in = new ArrayList<>();
+        boolean two = false;   // the Xbox's own resolution row wins over « Internal resolution »: that one is an expert's
+        for (RecompConfig.Option o : all)
+            two |= o.title == R.string.OPT_GPU_SCALE;
+        for (RecompConfig.Option o : all) {
+            boolean simple = simpleAt(o) >= 0 && !(two && o.title == R.string.OPT_UPSCALE);
+            if (tab == TAB_SIMPLE ? simple : tab == TAB_EXPERT ? !simple : tab < TABS && tabOf(o.section) == tab)
+                in.add(o);
+        }
+        if (tab == TAB_SIMPLE)
+            in.sort(java.util.Comparator.comparingInt(LauncherActivity::simpleAt));
+        return in;
+    }
+
+    /** Before / after (CompareView) on this screen's tab, null on the others. */
+    private CompareView compare;
+
+    CompareView compareForTest() {
+        return compare;
+    }
+
+    private void compareIn(LinearLayout list, String key, Console con) {
+        CompareView v = new CompareView(this);
+        compare = v;
+        ((Widgets.ListSplit)desc.getParent()).descUpright = 640;
+        File files = getFilesDir();
+        File saves = new File(GameTheme.saveDir(this), con == Console.XBOX ? "xbox-" + key.toUpperCase(Locale.ROOT) : key);
+        LibraryScreen.Entry e = currentEntryOf(key);
+        ArtCache.Loader art = e == null ? null : LibraryScreen.artLoader(files, e);
+        ArtCache.Loader l = px -> {
+            Bitmap b = CompareView.source(files, saves, key);
+            return b != null || art == null ? b : art.load(CompareView.SOURCE_W);
+        };
+        ArtCache.invalidate("compare-" + key);   // a save made since
+        Bitmap b = ArtCache.get("compare-" + key, l, CompareView.SOURCE_W, a -> {
+            if (compare == v && a != null)
+                v.setSource(a);
+        });
+        if (b != null)
+            v.setSource(b);
+        compareNow(key, con);
+    }
+
+    private LibraryScreen.Entry currentEntryOf(String key) {
+        for (LibraryScreen.Entry e : libEntries)
+            if (key.equals(e.tid))
+                return e;
+        return null;
+    }
+
+    /** « After »: the game as it plays now. */
+    private void compareNow(String key, Console con) {
+        if (compare == null)
+            return;
+        RecompConfig game = GameSettings.load(this, key);
+        GameProfile p = GameProfile.of(game);
+        boolean own = p == null || !GameProfile.kept(game, con, lsfgBuilt()).isEmpty();
+        compare.setAfter(getString(own ? R.string.CMP_YOURS : p.label),
+                         CompareView.Look.of(con, cfg, GameProfile.play(game, con, lsfgBuilt())));
+    }
+
+    /** The profile tab: as in Settings, the three profiles, then what the player set himself. */
+    private MenuRow profileRows(LinearLayout list, String key, Console con) {
+        boolean lsfg = lsfgBuilt();
+        List<MenuRow> rows = new ArrayList<>();
+        GameProfile[] ps = { GameProfile.ECO, GameProfile.BALANCED, GameProfile.BEST, null };
+        MenuRow[] yours = new MenuRow[1];
+        Runnable refresh = () -> {
+            RecompConfig game = GameSettings.load(this, key);
+            GameProfile now = GameProfile.of(game);
+            for (int i = 0; i < ps.length; i++) {
+                rows.get(i).setValue(ps[i] == now ? getString(R.string.PROFILE_CHOSEN) : "");
+                rows.get(i).setValueColor(Theme.ACCENT);
+            }
+            int kept = GameProfile.kept(game, con, lsfg).size();
+            yours[0].setDim(kept == 0);
+            yours[0].setValue(kept == 0 ? getString(R.string.PROFILE_YOURS_NONE) : String.valueOf(kept));
+        };
+        for (GameProfile p : ps) {
+            MenuRow r = listRow(list, getString(p == null ? R.string.PROFILE_NONE : p.label), "", () -> {
+                RecompConfig game = GameSettings.load(this, key);
+                GameProfile.choose(game, p);
+                if (!GameSettings.save(game)) {
+                    setNote(getString(R.string.SETTINGS_SAVE_FAILED, game.file().getName()), NOTE_ERROR);
+                    return;
+                }
+                Log.i(TAG, "launcher: " + key + " profile " + (p == null ? "none" : p.name()));
+                refresh.run();
+                if (gameCounts != null)
+                    gameCounts.run();
+                setNote(getString(gameRunning() && key.equals(launchedTid()) ? R.string.ROM_OPT_SAVED_RUNNING
+                                                                             : R.string.ROM_OPT_SAVED), NOTE_OK);
+                if (con == Console.N64)
+                    warmupSoon(key);
+            });
+            r.setSubtitle(getString(p == null ? R.string.PROFILE_NONE_SHORT : p.brief));
+            rows.add(r);
+            onFocus(r, () -> profileFocused(p, key, con));
+        }
+        yours[0] = listRow(list, getString(R.string.PROFILE_YOURS), "", () -> {
+            RecompConfig game = GameSettings.load(this, key);
+            List<RecompConfig.Option> kept = GameProfile.kept(game, con, lsfg);
+            if (kept.isEmpty())
+                return;
+            for (RecompConfig.Option o : kept) {
+                GameSettings.setPosition(game, o, 0);
+                if (o.title == R.string.OPT_GPU_SCALE)
+                    game.set(ConsoleVideo.ENV_UPSCALE, null);
+            }
+            GameSettings.save(game);
+            Log.i(TAG, "launcher: " + key + " follows its profile again: " + optionNames(kept));
+            refresh.run();
+            if (gameCounts != null)
+                gameCounts.run();
+            yoursFocused(key, con);
+            setNote(getString(R.string.PROFILE_YOURS_GONE), NOTE_OK);
+        });
+        onFocus(yours[0], () -> yoursFocused(key, con));
+        refresh.run();
+        GameProfile now = GameProfile.of(GameSettings.load(this, key));
+        return rows.get(now == null ? 3 : now.ordinal());
+    }
+
+    private void yoursFocused(String key, Console con) {
+        List<RecompConfig.Option> kept = GameProfile.kept(GameSettings.load(this, key), con, lsfgBuilt());
+        compareNow(key, con);
+        describe(kept.isEmpty() ? getString(R.string.PROFILE_YOURS_NONE_TEXT)
+                                : getString(R.string.PROFILE_YOURS_TEXT, optionNames(kept)));
+    }
+
+    private String optionNames(List<RecompConfig.Option> l) {
+        List<String> n = new ArrayList<>();
+        for (RecompConfig.Option o : l)
+            n.add(getString(o.title));
+        return TextUtils.join(", ", n);
+    }
+
+    /** What a profile gives in this game, before it is chosen: its values, what stays the player's, what it replaces. */
+    private void profileFocused(GameProfile p, String key, Console con) {
+        boolean lsfg = lsfgBuilt();
+        RecompConfig game = GameSettings.load(this, key);
+        if (compare != null)
+            compare.setAfter(getString(p == null ? R.string.PROFILE_NONE : p.label),
+                             CompareView.Look.of(con, cfg, GameProfile.play(p, game, con, lsfg)));
+        if (p == null) {
+            describe(getString(R.string.PROFILE_NONE_TEXT));
+            return;
+        }
+        List<RecompConfig.Option> kept = GameProfile.kept(p, game, con, lsfg);
+        List<String> v = new ArrayList<>();
+        for (GameProfile.Value x : p.values(con, lsfg))
+            if (!kept.contains(x.option) && !x.option.choices[x.choice].isDefault())
+                v.add(getString(R.string.PROFILE_VALUE, getString(x.option.title), getString(x.option.choices[x.choice].label)));
+        StringBuilder b = new StringBuilder();
+        if (!kept.isEmpty())
+            b.append(getString(R.string.PROFILE_KEEPS, optionNames(kept)));
+        List<RecompConfig.Option> over = GameProfile.replaced(p, cfg, game, con, lsfg);
+        if (!over.isEmpty())
+            b.append(b.length() == 0 ? "" : "\n").append(getString(R.string.PROFILE_REPLACES, optionNames(over)));
+        describe(getString(p.cost) + (v.isEmpty() ? "" : "\n\n") + TextUtils.join(" · ", v), b.toString(), Theme.ACCENT);
     }
 
     /** L1 / R1 (and a tap on a tab) in Game settings: the previous or next tab, wrapping; each keeps its focus. */
@@ -9145,7 +10073,13 @@ public class LauncherActivity extends Activity {
 
     /** One option of Game settings: « As in Settings (<value>) », then each choice; the badge when it differs. */
     private MenuRow gameOptionRow(LinearLayout list, String key, RecompConfig.Option o) {
-        String follow = getString(R.string.ROM_OPT_FOLLOW, choiceLabel(cfg, o));
+        Console con = Console.ofKey(key);
+        RecompConfig own = GameSettings.load(this, key).view();
+        GameSettings.setPosition(own, o, 0);   // what the row follows once it has no value of its own
+        // The new interface: an option the game's profile sets follows the profile.
+        boolean driven = Theme.newUi && GameProfile.drives(own, con, lsfgBuilt(), o);
+        RecompConfig cfg = driven ? GameProfile.base(this.cfg, own, con, lsfgBuilt()) : this.cfg;
+        String follow = getString(driven ? R.string.ROM_OPT_PROFILE : R.string.ROM_OPT_FOLLOW, choiceLabel(cfg, o));
         String[] labels = new String[o.choices.length + 1];
         labels[0] = follow;
         for (int i = 0; i < o.choices.length; i++)
@@ -9177,6 +10111,7 @@ public class LauncherActivity extends Activity {
                 return;
             }
             refresh.run();
+            compareNow(key, con);
             if (gameCounts != null)
                 gameCounts.run();
             feedback.play(UiFeedback.Cue.MOVE, r);
@@ -9485,7 +10420,11 @@ public class LauncherActivity extends Activity {
      * cloud drive such as Google Drive.
      */
     private void saveTransferRows(LinearLayout list, String key) {
+        int at = list.getChildCount();
         cloudRow(list);
+        if (wantSaves && list.getChildCount() > at)
+            defaultFocus = list.getChildAt(at);
+        wantSaves = false;
         Storage.Dirs dirs = storageDirs();
         int n = 0;
         if (key == null)
@@ -9857,7 +10796,7 @@ public class LauncherActivity extends Activity {
                     p = drive.poll(dc, System.currentTimeMillis());
                 } catch (IOException e) {
                     Log.w(TAG, "launcher: cloud: sign-in poll", e);
-                    failure = String.valueOf(e.getMessage());
+                    failure = Trouble.why(this, e);
                     break;
                 }
                 if (p.state == GoogleDrive.Poll.SLOW_DOWN)
@@ -10069,7 +11008,8 @@ public class LauncherActivity extends Activity {
 
     private void buildAbout() {
         screenTitle.setText(R.string.ABOUT);
-        LinearLayout h = rowLayout();
+        boolean upright = Theme.portrait;   // one under the other
+        LinearLayout h = upright ? column() : rowLayout();
         LinearLayout left = column();
         left.setGravity(Gravity.CENTER_VERTICAL);
         Widgets.BrandMark mark = new Widgets.BrandMark(this);
@@ -10086,7 +11026,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams tl = lp(MATCH, WRAP);
         tl.topMargin = Theme.S5;
         left.addView(t, tl);
-        h.addView(left, lp(0, MATCH, 1));
+        h.addView(left, upright ? lp(MATCH, WRAP) : lp(0, MATCH, 1));
 
         LinearLayout right = column();
         right.setGravity(Gravity.CENTER_VERTICAL);
@@ -10101,8 +11041,9 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams ll = lp(MATCH, WRAP);
         ll.topMargin = Theme.S5;
         right.addView(legal, ll);
-        LinearLayout.LayoutParams rl = lp(Theme.DESC_W + Theme.S6, MATCH);
-        rl.leftMargin = Theme.S6;
+        LinearLayout.LayoutParams rl = upright ? lp(MATCH, WRAP) : lp(Theme.DESC_W + Theme.S6, MATCH);
+        rl.leftMargin = upright ? 0 : Theme.S6;
+        rl.topMargin = upright ? Theme.S6 : 0;
         h.addView(right, rl);
         body.addView(h, new FrameLayout.LayoutParams(MATCH, MATCH));
         xAction = () -> go(Screen.LICENCES);
@@ -10667,7 +11608,7 @@ public class LauncherActivity extends Activity {
             PendingImage.want(workDir(tid), img);
         } catch (IOException e) {
             Log.w(TAG, "launcher: cannot write " + tid + "'s images.want", e);
-            setNote(getString(R.string.PREPARE_START_FAILED, String.valueOf(e.getMessage())), NOTE_ERROR);
+            setNote(getString(R.string.PREPARE_START_FAILED, Trouble.why(this, e)), NOTE_ERROR);
             return;
         }
         Log.i(TAG, "launcher: prepare " + img + " of " + tid);
@@ -11493,7 +12434,7 @@ public class LauncherActivity extends Activity {
                 work.run();
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "launcher: import failed", e);
-                fail(getString(R.string.IMPORT_FAILED, String.valueOf(e.getMessage())));
+                fail(getString(R.string.IMPORT_FAILED, Trouble.why(this, e)));
             } finally {
                 runOnUiThread(this::onWorkerDone);
             }
