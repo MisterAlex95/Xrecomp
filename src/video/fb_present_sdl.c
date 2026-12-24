@@ -259,6 +259,9 @@ static void perf_summary(void *ctx, int which, const struct host_perf_figures *f
 #undef D
     host_perf_kv_num(kv, "rss_mb", host_rss_mb());
     host_perf_kv_word(kv, "opt_off", host_opt_off_name());
+#if defined(XBOXRECOMP_HAVE_GPU)
+    host_perf_kv_word(kv, "renderer", nv2a_gpu_name());
+#endif
 }
 
 /* At a flip (the executor's thread). */

@@ -1650,7 +1650,11 @@ The original list (the interpreter was 41 % of the in-world executor):
 ## Vulkan (experimental)
 
 `RECOMP_GPU=vulkan` draws with `src/gpu/nv2a_vk.c` instead of OpenGL. OpenGL
-stays the default. The app does not offer Vulkan yet.
+stays the default. The app offers it as **Vulkan (experimental)** in Settings ›
+Graphics › Renderer, and Compare (the menu's Benchmark) plays the same scene
+with the other renderer: `nv2a_gpu.c` changes back ends at the end of a frame,
+and the one that rests writes its surfaces to guest memory and keeps its
+context or device.
 
 It is built where C++ is (`XBR_NV2A_VULKAN`, on for Android), because its
 shaders go through glslang, `third_party/glslang`. A build without it says so

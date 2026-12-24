@@ -140,9 +140,10 @@
     <string name="OPT_VSYNC">Synchro verticale</string>
     <string name="OPT_VSYNC_DETAIL">Activée : les images s\'affichent au rythme de l\'écran, sans déchirure. Désactivée : chaque image s\'affiche dès qu\'elle est prête ; un peu moins de délai, mais l\'image peut se déchirer. (RECOMP_PRESENT_VSYNC)</string>
     <string name="OPT_GPU">Rendu</string>
-    <string name="OPT_GPU_DETAIL">GPU : le jeu est dessiné avec OpenGL ES, bien plus vite qu\'en logiciel. Logiciel : dessiné par le processeur, plus lent, pour comparer ou quand un jeu affiche quelque chose de faux sur le GPU. Auto : GPU, sauf si le profil du jeu demande le logiciel. Si le GPU ne peut pas démarrer (pas d\'OpenGL ES 3.0), le jeu repasse en logiciel tout seul. (RECOMP_GPU)</string>
+    <string name="OPT_GPU_DETAIL">GPU : le jeu est dessiné avec OpenGL ES, bien plus vite qu\'en logiciel. Logiciel : dessiné par le processeur, plus lent, pour comparer ou quand un jeu affiche quelque chose de faux sur le GPU. Auto : GPU, sauf si le profil du jeu demande le logiciel. Si le GPU ne peut pas démarrer (pas d\'OpenGL ES 3.0), le jeu repasse en logiciel tout seul. Vulkan : un nouveau rendu encore en chantier, qui peut afficher des défauts ; si l\'appareil ne peut pas le faire tourner, le jeu revient à OpenGL ES tout seul. (RECOMP_GPU)</string>
     <string name="VAL_GPU_CPU">Logiciel</string>
     <string name="VAL_GPU_GL">GPU</string>
+    <string name="VAL_GPU_VULKAN">Vulkan (expérimental)</string>
     <string name="OPT_GPU_FPS_CAP">Limite d\'images</string>
     <string name="OPT_GPU_FPS_CAP_DETAIL">Avec le rendu GPU, les menus et l\'écran de pause peuvent tourner à 200 images par seconde ou plus, ce qui ne fait que vider la batterie et chauffer l\'appareil. La limite les tient à 60 (ou 30). Auto : le rythme du jeu lui-même (60, ou 30 quand il demande 30), ou un rythme plus bas mais régulier (30) quand l\'appareil ne suit pas ; un jeu dont la logique suit la cadence d\'affichage n\'est jamais ralenti. 30 ou 60 : une limite fixe, avec le rendu GPU seulement. Désactivée : aucune limite, pour les tests. (RECOMP_GPU_FPS_CAP ; Auto est RECOMP_PACING=auto)</string>
     <string name="OPT_GPU_SCALE">Résolution</string>

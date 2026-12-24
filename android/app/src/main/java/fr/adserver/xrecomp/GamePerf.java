@@ -354,6 +354,18 @@ final class GamePerf {
         return p;
     }
 
+    /**
+     * The game did not play the pass as asked: the other renderer could not start, or was lost (« opt_off » says what
+     * was really off). Its passes still to play go; the ones played stay.
+     */
+    static boolean dropUnplayed(List<String> plan, int pass, Summary s) {
+        String off = s.words.get("opt_off"), wanted = plan.get(pass);
+        if (off == null || off.equals(wanted) || "none".equals(wanted))
+            return false;
+        plan.subList(pass, plan.size()).removeIf(wanted::equals);
+        return true;
+    }
+
     /** The device's heat as the window ended. */
     static void heat(Summary s, float batteryC, int thermal) {
         if (!Float.isNaN(batteryC))
@@ -368,7 +380,8 @@ final class GamePerf {
     }
 
     /** One line per setting, its two passes: « Everything on: 41.2 / 41.5 fps · p99 33.1 / 33.0 ms ». */
-    static String compareText(List<String> plan, List<Summary> done, String allOn, String without) {
+    static String compareText(List<String> plan, List<Summary> done, String allOn, String without,
+                              String with) {
         StringBuilder b = new StringBuilder();
         for (String o : new java.util.LinkedHashSet<>(plan)) {
             StringBuilder fps = new StringBuilder(), p99 = new StringBuilder();
@@ -379,7 +392,10 @@ final class GamePerf {
                 fps.append(sep).append(String.format(Locale.ROOT, "%.1f", done.get(i).guestFps));
                 p99.append(sep).append(String.format(Locale.ROOT, "%.1f", done.get(i).frameP99));
             }
-            b.append(b.length() > 0 ? "\n" : "").append("none".equals(o) ? allOn : String.format(Locale.ROOT, without, o))
+            b.append(b.length() > 0 ? "\n" : "").append("none".equals(o) ? allOn : "vulkan".equals(o)
+                                                         ? String.format(Locale.ROOT, with, "Vulkan") : "opengl".equals(o)
+                                                         ? String.format(Locale.ROOT, with, "OpenGL ES")
+                                                         : String.format(Locale.ROOT, without, o))
              .append(": ").append(fps).append(" fps · p99 ").append(p99).append(" ms");
         }
         return b.toString();

@@ -6426,6 +6426,9 @@ static int gl_present(const Nv2aPresentSurface *now, int sync, Nv2aPresentSurfac
     return 1;
 }
 
+static void (*s_after_flip)(void);
+void nv2a_gl_set_after_flip(void (*f)(void)) { s_after_flip = f; }
+
 static void gl_flip(void)
 {
     if (s_init > 0)
@@ -6518,6 +6521,8 @@ static void gl_flip(void)
         memset(&s_sst, 0, sizeof s_sst);
     }
     gl_check_frame();
+    if (s_after_flip)
+        s_after_flip();             /* last: another back end may be the one registered now */
 }
 
 /* Save states (XBA-248, nv2a_backend.h's state hook), on the executor
@@ -6558,6 +6563,13 @@ static Nv2aBackend s_backend = {
     gl_zpass_read, gl_zpass_end, gl_zpass_resolve, gl_draw_program, gl_zpass_flush,
     gl_state
 };
+
+void nv2a_gl_rest(void)
+{
+    gl_state(NV2A_BACKEND_STATE_FLUSH);
+    gl_state(NV2A_BACKEND_STATE_DROP);
+    host_shader_progress_reset();
+}
 
 static void unregister_self(void)
 {

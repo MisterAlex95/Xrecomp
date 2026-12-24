@@ -33,5 +33,6 @@
     <string name="BENCH_COMPARE_STOPPED">Comparaison arrêtée : la sauvegarde d’état a changé</string>
     <string name="BENCH_ALL_ON">Tout actif</string>
     <string name="BENCH_WITHOUT">Sans %1$s</string>
+    <string name="BENCH_WITH">Avec %1$s</string>
     <string name="BENCH_STOP">Arrêter le benchmark</string>
 </resources>

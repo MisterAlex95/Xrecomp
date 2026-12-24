@@ -9,6 +9,9 @@
  * end is out of the way by then, the caller registers another one. */
 int nv2a_vk_install(void (*on_lost)(void));
 void nv2a_vk_uninstall(void);
+/* As nv2a_gl_rest: the device stays open for the next nv2a_vk_install, on the executor thread too then. */
+void nv2a_vk_rest(void);
+void nv2a_vk_set_after_flip(void (*f)(void));
 
 /* The window's drawable size, as nv2a_gl_set_display_size. */
 void nv2a_vk_set_display_size(uint32_t w, uint32_t h);

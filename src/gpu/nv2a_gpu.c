@@ -6,6 +6,7 @@
 #include "nv2a_gpu.h"
 #include "nv2a_gl.h"
 #include "nv2a_vk.h"
+#include "platform/host_measure.h"
 
 #ifndef XBR_NV2A_VULKAN                 /* a build without C++ */
 int nv2a_vk_install(void (*on_lost)(void))
@@ -14,18 +15,23 @@ int nv2a_vk_install(void (*on_lost)(void))
     fprintf(stderr, "  [GPUVK] this build has no Vulkan renderer\n");
     return 0;
 }
+void nv2a_vk_rest(void) {}
+void nv2a_vk_set_after_flip(void (*f)(void)) { (void)f; }
 void nv2a_vk_set_display_size(uint32_t w, uint32_t h) { (void)w; (void)h; }
 #endif
 
-static int s_vulkan;                    /* the Vulkan back end is the one registered */
+static int s_vulkan;                    /* the Vulkan back end is the one registered, else OpenGL's */
+static int s_chosen;                    /* the one RECOMP_GPU asks for is */
+static int s_gpu;                       /* one is */
 
 /* Later readers of RECOMP_GPU (the frame pacing, a title layer) see what draws. */
 static int use_gl(void)
 {
-    s_vulkan = 0;
+    s_vulkan = s_chosen = 0;
+    host_opt_offer_as(HOST_OPT_RENDERER, NULL);
     setenv("RECOMP_GPU", "1", 1);
     fprintf(stderr, "  [GPUVK] OpenGL draws instead\n");
-    return nv2a_gl_install_from_env();
+    return s_gpu = nv2a_gl_install_from_env();
 }
 
 static void on_lost(void)
@@ -33,18 +39,50 @@ static void on_lost(void)
     (void)use_gl();
 }
 
+/* Compare (host_measure.h): at the end of a frame, the renderer it wants for the next one. Both stay open once used;
+ * the surfaces go over through guest memory, depth does not (a new frame clears it, a loaded state has none). */
+static void after_flip(void)
+{
+    int want = s_chosen ^ !host_opt_on(HOST_OPT_RENDERER);
+
+    if (want == s_vulkan)
+        return;
+    if (want) {
+        nv2a_gl_rest();
+        if (nv2a_vk_install(on_lost))
+            s_vulkan = 1;
+        else
+            (void)use_gl();
+    } else {
+        nv2a_vk_rest();
+        s_vulkan = 0;
+        (void)nv2a_gl_install_from_env();
+    }
+    fprintf(stderr, "  [GPU] %s draws from this frame on\n", s_vulkan ? "Vulkan" : "OpenGL");
+}
+
 int nv2a_gpu_install_from_env(void)
 {
     const char *e = getenv("RECOMP_GPU");
 
-    s_vulkan = 0;
-    if (!e || strcmp(e, "vulkan") != 0)
-        return nv2a_gl_install_from_env();
-    if (!nv2a_vk_install(on_lost))
-        return use_gl();
-    s_vulkan = 1;
-    return 1;
+    nv2a_gl_set_after_flip(after_flip);
+    nv2a_vk_set_after_flip(after_flip);
+    s_vulkan = s_chosen = 0;
+    if (e && strcmp(e, "vulkan") == 0) {
+        if (!nv2a_vk_install(on_lost))
+            return use_gl();
+        s_vulkan = s_chosen = s_gpu = 1;
+    } else {
+        s_gpu = nv2a_gl_install_from_env();
+    }
+#ifdef XBR_NV2A_VULKAN
+    if (s_gpu)
+        host_opt_offer_as(HOST_OPT_RENDERER, s_chosen ? "opengl" : "vulkan");
+#endif
+    return s_gpu;
 }
+
+const char *nv2a_gpu_name(void) { return !s_gpu ? "software" : s_vulkan ? "vulkan" : "opengl"; }
 
 void nv2a_gpu_set_display_size(uint32_t w, uint32_t h)
 {
@@ -54,8 +92,8 @@ void nv2a_gpu_set_display_size(uint32_t w, uint32_t h)
 
 int nv2a_gpu_present_share(int (*wanted)(void), const char *refuse)
 {
-    /* Vulkan hands the window pixels; its GL context has nothing to share. */
-    return nv2a_gl_present_share(wanted, s_vulkan ? "Vulkan draws" : refuse);
+    /* Asked for with Vulkan too, which hands the window pixels: OpenGL may take over. */
+    return nv2a_gl_present_share(wanted, refuse);
 }
 
 void nv2a_gpu_present_window_lost(void)

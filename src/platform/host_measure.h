@@ -17,6 +17,7 @@ extern "C" {
 enum {
     HOST_OPT_GEOM,       /* "geom": the geometry caches (src/gpu/nv2a_gl.c) */
     HOST_OPT_WORDS,      /* "words": the pushbuffer's data taken by runs (src/kernel/nv2a_pb_scan.c) */
+    HOST_OPT_RENDERER,   /* "vulkan" or "opengl": "off", the other renderer draws (src/gpu/nv2a_gpu.c) */
     HOST_OPT_COUNT
 };
 
@@ -30,6 +31,8 @@ static inline int host_opt_on(int opt)
 void host_opt_set(int opt, int on);
 /* This runtime has the optimisation (the renderer that holds it, when it is chosen): it is in host_opt_name. */
 void host_opt_offer(int opt);
+/* The same under another name; NULL: not offered any more, and on. */
+void host_opt_offer_as(int opt, const char *name);
 /* The i-th optimisation the runtime offers, NULL past the last. */
 const char *host_opt_name(int i);
 /* Exactly this one is off from now ("none", "" or NULL: every one on). 0, or -1 for a name not offered (nothing

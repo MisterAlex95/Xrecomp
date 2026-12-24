@@ -64,3 +64,5 @@ vk_test(nv2a-vk-none TEST_CASE=none VK_DRIVER_FILES=/nonexistent.json VK_ICD_FIL
 vk_test(nv2a-vk-lost TEST_CASE=lost)
 # Shaders and pipelines kept on disk and made by the worker.
 vk_test(nv2a-vk-kept TEST_CASE=kept)
+# Compare's change of renderer between two frames.
+vk_test(nv2a-vk-switch TEST_CASE=switch)

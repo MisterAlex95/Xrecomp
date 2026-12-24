@@ -62,7 +62,26 @@ public class GamePerfTest {
         }
         assertEquals("On: 30.0 / 35.0 fps · p99 40.0 / 35.0 ms\nWithout a: 31.0 / 34.0 fps · p99 39.0 / 36.0 ms\n"
                      + "Without b: 32.0 / 33.0 fps · p99 38.0 / 37.0 ms",
-                     GamePerf.compareText(plan, done, "On", "Without %1$s"));
+                     GamePerf.compareText(plan, done, "On", "Without %1$s", "With %1$s"));
+        assertEquals("On: 30.0 fps · p99 40.0 ms\nWith Vulkan: 31.0 fps · p99 39.0 ms\nWith OpenGL ES: 32.0 fps · p99 38.0 ms",
+                     GamePerf.compareText(List.of("none", "vulkan", "opengl"), done.subList(0, 3), "On", "Without %1$s",
+                                          "With %1$s"));
+    }
+
+    @Test
+    public void aRendererThatDoesNotStartLosesItsPasses() {
+        GamePerf.Summary s = new GamePerf.Summary();
+        List<String> plan = GamePerf.comparePlan(List.of("geom", "vulkan"));
+        assertFalse("an older game says nothing", GamePerf.dropUnplayed(plan, 2, s));
+        s.words.put("opt_off", "vulkan");
+        assertFalse(GamePerf.dropUnplayed(plan, 2, s));
+        s.words.put("opt_off", "none");
+        assertFalse(GamePerf.dropUnplayed(plan, 0, s));
+        assertTrue("lost in its second pass: the first stays", GamePerf.dropUnplayed(plan, 3, s));
+        assertEquals(List.of("none", "geom", "vulkan", "geom", "none"), plan);
+        plan = GamePerf.comparePlan(List.of("geom", "vulkan"));
+        assertTrue(GamePerf.dropUnplayed(plan, 2, s));
+        assertEquals(List.of("none", "geom", "geom", "none"), plan);
     }
 
     @Before

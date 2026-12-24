@@ -21,6 +21,7 @@
 #include "nv2a_vk.h"
 #include "nv2a_hash.h"
 #include "nv2a_vk_pipe.h"
+#include "platform/host_measure.h"
 #include "d3d/d3d8_swizzle.h"
 
 #include <stdint.h>
@@ -1551,6 +1552,71 @@ static NvVkPipeStats kept_run(const char *what, int runs)
     return s;
 }
 
+/* The renderer changed between two frames, as Compare does, and what was drawn before is still there. */
+static int switched(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    static const char *const off[2][6] = { { "none", "none", "none", "none", "none", "none" },
+                                           { "none", "vulkan", "vulkan", "none", "vulkan", "none" } };
+    uint32_t i, k, n = 0;
+
+    setenv("RECOMP_GPU", "1", 1);
+    if (!nv2a_gpu_install_from_env())
+        return skip("no GL context");
+    clear(s, 0xF0, 0, 0);
+    if (!s_be)
+        return skip("no GL context");
+    CHECK(strcmp(nv2a_gpu_name(), "opengl") == 0 && host_opt_name(1) && strcmp(host_opt_name(1), "vulkan") == 0);
+    for (s_side = 0; s_side < 2; s_side++) {
+        s_seed = 77;
+        memset(s_mem, 0, MEM_BYTES);
+        s_be->state(NV2A_BACKEND_STATE_DROP);
+        s_rs.zeta_va = 0;
+        rnd_textures(R_NEAREST);
+        ground(s);
+        for (i = 0; i < 6; i++) {
+            CHECK(host_opt_only_off(off[s_side][i]) == 0);
+            s_be->flip();
+            CHECK(strcmp(nv2a_gpu_name(), strcmp(off[s_side][i], "none") == 0 ? "opengl" : "vulkan") == 0);
+            if (s_side && i == 1 && !vk.device)
+                return skip("no Vulkan device");
+            for (k = 0; k < 4; k++) {   /* no ground between: each frame on the last one's */
+                Nv2aPixelState p;
+                Nv2aVertexFull v[6];
+                rnd_state(&s_rs, R_BLEND);
+                rnd_pixel(&p, R_TEX | R_NEAREST);
+                rect(v, (float)rnd(100), (float)rnd(80), (float)(110 + rnd(50)), (float)(85 + rnd(35)), 0, 1.01f, 1.01f);
+                send(&s, &p, v, 6, 0, 1, 0);
+            }
+        }
+        keep("the last frame", &s);
+        for (i = 0; s_side && i < 160 * 120; i++)
+            for (k = 0; k < 32; k += 8)
+                if (abs((int)(s_pic[0][0].px[i] >> k & 0xFF) - (int)(s_pic[1][0].px[i] >> k & 0xFF)) > 8) {
+                    n++;
+                    break;
+                }
+    }
+    printf("switched between OpenGL and Vulkan: %u of 19200 pixels differ by more than 8\n", n);
+    CHECK(n <= 200);
+    CHECK(nv_vk_errors() <= 0);
+    /* The device goes while it draws for Compare: OpenGL again, and nothing more to compare with. */
+    CHECK(host_opt_only_off("vulkan") == 0);
+    s_be->flip();
+    CHECK(strcmp(nv2a_gpu_name(), "vulkan") == 0);
+    s_dead = 1;
+    s_be->flip();
+    CHECK(strcmp(nv2a_gpu_name(), "opengl") == 0 && !vk.device && strcmp(host_opt_off_name(), "none") == 0
+          && host_opt_only_off("vulkan") != 0);
+    clear(s, 0xF0, 0xFF778899u, 0);
+    s_side = 1;
+    s_npic[1] = 0;
+    keep("drawn by OpenGL", &s);
+    CHECK(s_pic[1][0].px[5] == 0xFF778899u);
+    printf("%s\n", s_fail ? "FAILED" : "ok");
+    return s_fail;
+}
+
 static int kept(void)
 {
     char dir[] = "/tmp/nv2a-vk-XXXXXX", rm[64];
@@ -1604,6 +1670,8 @@ int main(void)
 
     if (which && strcmp(which, "kept") == 0)
         return kept();
+    if (which && strcmp(which, "switch") == 0)
+        return switched();
     if (which) {
         int lost = strcmp(which, "lost") == 0;
         setenv("RECOMP_GPU", "vulkan", 1);

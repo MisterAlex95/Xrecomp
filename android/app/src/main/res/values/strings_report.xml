@@ -33,5 +33,6 @@
     <string name="BENCH_COMPARE_STOPPED">Comparison stopped: the save state changed</string>
     <string name="BENCH_ALL_ON">Everything on</string>
     <string name="BENCH_WITHOUT">Without %1$s</string>
+    <string name="BENCH_WITH">With %1$s</string>
     <string name="BENCH_STOP">Stop the benchmark</string>
 </resources>

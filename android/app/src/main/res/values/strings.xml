@@ -158,9 +158,10 @@
     <string name="OPT_VSYNC">Vertical sync</string>
     <string name="OPT_VSYNC_DETAIL">On: frames are shown in step with the display, without tearing. Off: frames are shown as soon as they are ready; a little less delay, but the picture can tear. (RECOMP_PRESENT_VSYNC)</string>
     <string name="OPT_GPU">Renderer</string>
-    <string name="OPT_GPU_DETAIL">GPU: the game is drawn with OpenGL ES, many times faster than software. Software: drawn by the CPU, slower, for comparing or when a game shows something wrong on the GPU. Auto: GPU, unless this game\'s profile asks for software. If the GPU cannot start (no OpenGL ES 3.0), the game falls back to software on its own. (RECOMP_GPU)</string>
+    <string name="OPT_GPU_DETAIL">GPU: the game is drawn with OpenGL ES, many times faster than software. Software: drawn by the CPU, slower, for comparing or when a game shows something wrong on the GPU. Auto: GPU, unless this game\'s profile asks for software. If the GPU cannot start (no OpenGL ES 3.0), the game falls back to software on its own. Vulkan: a new renderer still being worked on, which may show faults; if this device cannot run it, the game goes back to OpenGL ES on its own. (RECOMP_GPU)</string>
     <string name="VAL_GPU_CPU">Software</string>
     <string name="VAL_GPU_GL">GPU</string>
+    <string name="VAL_GPU_VULKAN">Vulkan (experimental)</string>
     <string name="OPT_GPU_FPS_CAP">Frame cap</string>
     <string name="OPT_GPU_FPS_CAP_DETAIL">With the GPU renderer, menus and pause screens can run at 200 frames per second or more, which only drains the battery and heats the device. The cap holds them to 60 (or 30). Auto: the game\'s own rate (60, or 30 when it asks for 30), or a steady lower rate (30) when the device cannot keep it up; a game whose logic follows the frame rate is never slowed down. 30 or 60: a fixed cap, with the GPU renderer only. Off removes it, for testing. (RECOMP_GPU_FPS_CAP; Auto is RECOMP_PACING=auto)</string>
     <string name="VAL_FPS_30" translatable="false">30</string>

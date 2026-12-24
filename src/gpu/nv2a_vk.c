@@ -23,6 +23,7 @@
 #include "nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_measure.h"
+#include "platform/host_shader_progress.h"
 #ifdef XBOXRECOMP_LSFG
 #include "framegen/framegen_policy.h"   /* frame generation forces sync present */
 #endif
@@ -1989,6 +1990,9 @@ static void targets_drop(void)
     s_pend.pending = 0;
 }
 
+static void (*s_after_flip)(void);
+void nv2a_vk_set_after_flip(void (*f)(void)) { s_after_flip = f; }
+
 static void vk_flip(void)
 {
     if (!nv_vk_dead())
@@ -2020,7 +2024,10 @@ static void vk_flip(void)
         nv2a_vk_uninstall();
         if (next)
             next();
+        return;
     }
+    if (s_after_flip)
+        s_after_flip();             /* last: another back end may be the one registered now */
 }
 
 /* Save states (nv2a_backend.h). */
@@ -2080,6 +2087,13 @@ int nv2a_vk_install(void (*on_lost)(void))
     char why[256] = "";
     const char *e;
 
+    if (vk.device && !nv_vk_dead()) {   /* it was resting */
+        s_on_lost = on_lost;
+        nv2a_backend_register_with_present(&s_backend, vk_present);
+        return 1;
+    }
+    if (vk.device)
+        nv2a_vk_uninstall();
     if (!nv_vk_open(why, sizeof why)) {
         fprintf(stderr, "  [GPUVK] Vulkan cannot be used: %s\n", why);
         return 0;
@@ -2168,6 +2182,13 @@ void nv2a_vk_uninstall(void)
     s_scratch = NULL;
     s_scratch_cap = 0;
     nv_vk_close();
+}
+
+void nv2a_vk_rest(void)
+{
+    vk_state(NV2A_BACKEND_STATE_FLUSH);
+    vk_state(NV2A_BACKEND_STATE_DROP);
+    host_shader_progress_reset();
 }
 
 void nv2a_vk_set_display_size(uint32_t w, uint32_t h)

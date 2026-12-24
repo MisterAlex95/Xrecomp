@@ -1779,6 +1779,10 @@ final class GameMenu {
         java.io.File f = GamePerf.benchFile(activity);
         GamePerf.Summary sum = GamePerf.read(f);
         if (benchSettling && sum != null && sum.bench && sum.seconds >= GamePerf.SETTLE_SECONDS) {
+            if (cmpPlan != null && GamePerf.dropUnplayed(cmpPlan, cmpDone.size(), sum)) {
+                nextPass();
+                return;
+            }
             benchSettling = false;   // the pass's window starts here
             f.delete();
             host.benchMark();
@@ -1827,9 +1831,18 @@ final class GameMenu {
             endCompare(s(R.string.BENCH_NO_FIGURES));
             return;
         }
+        if (GamePerf.dropUnplayed(cmpPlan, cmpDone.size(), sum)) {
+            nextPass();
+            return;
+        }
         cmpDone.add(sum);
         GamePerf.comparison(sum, cmpId, cmpDone.size());
         Log.i(LauncherActivity.TAG, "shell: menu: compare pass " + cmpDone.size() + ": " + GamePerf.resultLine(sum));
+        nextPass();
+    }
+
+    /** The next pass, or the result after the last. */
+    private void nextPass() {
         if (cmpDone.size() < cmpPlan.size()) {
             comparePass(benchGen);
             return;
@@ -1846,7 +1859,7 @@ final class GameMenu {
         pageV.setVisibility(View.VISIBLE);
         TextView result = Theme.text(activity, Theme.T_BODY, Theme.MEDIUM, Theme.TEXT,
                                      cmpPlan != null ? GamePerf.compareText(cmpPlan, cmpDone, s(R.string.BENCH_ALL_ON),
-                                                                            s(R.string.BENCH_WITHOUT))
+                                                                            s(R.string.BENCH_WITHOUT), s(R.string.BENCH_WITH))
                                      : benchResult == null ? "" : GamePerf.resultLine(benchResult));
         result.setPadding(Theme.ROW_INSET, Theme.S1, Theme.ROW_INSET, Theme.S2);
         list.addView(result, new LinearLayout.LayoutParams(-1, -2));
