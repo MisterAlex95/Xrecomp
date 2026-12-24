@@ -2648,6 +2648,10 @@ final class Widgets {
             return label;
         }
 
+        int colorForTest() {
+            return color;
+        }
+
         @Override
         protected void onMeasure(int w, int h) {
             Paint.FontMetrics fm = tp.getFontMetrics();

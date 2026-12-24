@@ -242,6 +242,95 @@ public class GamePageTest {
         shots("-bare");
     }
 
+    /** A white, black or very vivid picture: every word over it is read, in the library and on the page, upright too. */
+    @Test
+    public void legibleOnAnyPicture() throws Exception {
+        game(true);
+        saves();
+        StringBuilder bad = new StringBuilder();
+        int[] colours = { 0xFFFFFFFF, 0xFF000000, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF, 0xFFFF0000 };
+        for (GameStore.Look look : new GameStore.Look[] { GameStore.Look.DARK, GameStore.Look.LIGHT })
+            for (String q : new String[] { "fr-w1920dp-h1080dp-land-mdpi", "fr-w1080dp-h2400dp-port-mdpi" })
+                for (int c : colours) {
+                    TestSupport.device(q);
+                    GameStore.setLook(app, look);
+                    Bitmap art = Bitmap.createBitmap(256, 340, Bitmap.Config.ARGB_8888);
+                    art.eraseColor(c);
+                    try (FileOutputStream o = new FileOutputStream(TitleArt.cacheFile(app.getFilesDir(), TID))) {
+                        art.compress(Bitmap.CompressFormat.PNG, 100, o);
+                    }
+                    File theme = new File(TitleArt.cacheFile(app.getFilesDir(), TID).getPath().replace(".png", ".theme"));
+                    if (theme.isFile())
+                        assertTrue(theme.delete());
+                    String at = look + (q.contains("port") ? " upright " : " ") + GamePalette.hex(c);
+                    LauncherActivity a = launch();
+                    legible(a, at + " page", bad);
+                    key(a, KeyEvent.KEYCODE_BUTTON_B);
+                    idle(400);
+                    assertEquals(LauncherActivity.Screen.LIBRARY, a.screenForTest());
+                    legible(a, at + " library", bad);
+                    a.finish();
+                }
+        assertEquals("", bad.toString());
+    }
+
+    /** Every text's contrast with what is really drawn behind it: 4.5, 3 for the large title. */
+    private static void legible(LauncherActivity a, String at, StringBuilder bad) throws Exception {
+        View root = a.getWindow().getDecorView();
+        TestSupport.screenshot(root, "legible-" + at.replace(' ', '-').replace("#", ""));
+        List<android.widget.TextView> texts = new ArrayList<>();
+        for (android.widget.TextView t : all(root, android.widget.TextView.class))
+            if (t.isShown() && t.length() > 0 && t.getLayout() != null)
+                texts.add(t);
+        List<Widgets.StateLine> states = new ArrayList<>();
+        for (Widgets.StateLine s : all(root, Widgets.StateLine.class))
+            if (s.isShown() && s.getWidth() > 0)
+                states.add(s);
+        assertFalse(texts.isEmpty());
+        assertFalse(states.isEmpty());
+        List<View> hidden = new ArrayList<>(texts);
+        hidden.addAll(states);
+        List<Float> alphas = new ArrayList<>();
+        for (View v : hidden) {
+            alphas.add(v.getAlpha());
+            v.setAlpha(0);
+        }
+        Bitmap b = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
+        root.draw(new Canvas(b));
+        for (int i = 0; i < hidden.size(); i++) {
+            View v = hidden.get(i);
+            v.setAlpha(alphas.get(i));
+            int[] p = new int[2];
+            v.getLocationInWindow(p);
+            float left = p[0], width = v.getWidth(), top = p[1], height = v.getHeight(), need = 4.5f;
+            int ink;
+            String words;
+            if (v instanceof android.widget.TextView) {
+                android.widget.TextView t = (android.widget.TextView)v;
+                left += t.getCompoundPaddingLeft() + t.getLayout().getLineLeft(0);
+                width = t.getLayout().getLineWidth(0);
+                ink = t.getCurrentTextColor();
+                words = t.getText().toString();
+                need = t.getTextSize() >= Theme.T_TITLE ? 3 : 4.5f;
+            } else {
+                ink = ShelvesView.ink(((Widgets.StateLine)v).colorForTest());
+                words = ((Widgets.StateLine)v).label();
+            }
+            double worst = 99;
+            for (int y = 1; y < 8; y++)
+                for (int x = 0; x <= 40; x++) {
+                    int px = Math.round(left + width * x / 40), py = Math.round(top + height * y / 8);
+                    if (px < 0 || py < 0 || px >= b.getWidth() || py >= b.getHeight())
+                        continue;
+                    int back = b.getPixel(px, py);
+                    worst = Math.min(worst, GamePalette.contrast(GamePalette.over(ink, (ink >>> 24) / 255.0 * v.getAlpha(), back), back));
+                }
+            if (worst < need)
+                bad.append(at).append(" « ").append(words).append(" » ")
+                   .append(String.format(java.util.Locale.ROOT, "%.1f", worst)).append('\n');
+        }
+    }
+
     /** Before a Prepare: what it does, card by card, and one main action. */
     @Test
     public void toPrepare() throws Exception {
