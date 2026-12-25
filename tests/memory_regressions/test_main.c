@@ -87,12 +87,13 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va) { (void)xbox_va; return NUL
 extern recomp_func_t recomp_lookup_kernel(uint32_t xbox_va);
 extern uint32_t g_xbox_image_lo, g_xbox_image_hi;
 
-enum { S_ALLOC, S_FREE, S_QUERY, S_STATS, N_SLOTS };
+enum { S_ALLOC, S_FREE, S_QUERY, S_STATS, S_MASK, N_SLOTS };
 static const uint32_t ORD[N_SLOTS] = {
     184,   /* NtAllocateVirtualMemory */
     199,   /* NtFreeVirtualMemory */
     217,   /* NtQueryVirtualMemory */
     181,   /* MmQueryStatistics */
+    297,   /* RtlMapGenericMask */
 };
 
 static uint32_t scratch;                 /* guest VA of a 64 KB block */
@@ -804,6 +805,24 @@ int main(int argc, char **argv)
         snprintf(d, sizeof d, "status 0x%08X, base 0x%08X, size %u", st, base, size);
         check(st == 0 && size < want && base < 0x04000000u,
               "lazy-off: a 608 MB reserve is clamped to the heap", d);
+    }
+    /* 11. A bridge takes a buffer in the tiled aperture, the contiguous memory
+     *     seen at 0xF0000000 (Forza Motorsport reads its pictures from the
+     *     disc into it), and still refuses one past its end. RtlMapGenericMask
+     *     stands for every export that checks its buffers. */
+    if (!strcmp(mode, "default")) {
+        uint32_t args[2] = {XBOX_TILED_BASE + 0x100000u, OUT_VA};
+        uint32_t *map = G(OUT_VA), *through = G(XBOX_CONTIG_BASE + 0x100000u);
+
+        map[0] = 0x00120089u; map[1] = map[2] = map[3] = 0;
+        *through = 0x80000000u;
+        call(S_MASK, 2, args);
+        snprintf(d, sizeof d, "mask 0x%08X", *through);
+        check(*through == 0x00120089u, "a buffer in the tiled aperture is written", d);
+        *through = 0;
+        args[0] = XBOX_TILED_BASE + XBOX_CONTIG_SIZE - 2u;
+        call(S_MASK, 2, args);           /* refused: it would fault here */
+        check(1, "a buffer past the aperture's end is refused", NULL);
     }
 #if !defined(_WIN32)
     /* 10. A reservation at the address the title asks for, above RAM, with the

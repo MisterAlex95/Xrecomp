@@ -1369,6 +1369,9 @@ static void current_surface(Nv2aSurface *out)
     out->color_masked    = !(s_gpu.color_mask & 0x01010101u);
 }
 
+/* SET_TEXTURE_OFFSETs per stage (Nv2aTexture.sent); not part of a state. */
+static uint32_t s_tex_sent[4];
+
 /* A texture stage as nv2a_backend.h describes it. */
 static void texture_to_backend(const Texture *t, Nv2aTexture *o)
 {
@@ -1391,6 +1394,7 @@ static void texture_to_backend(const Texture *t, Nv2aTexture *o)
     o->border = t->border;
     o->border_color = (uint32_t)t->border_color;
     o->cube   = (uint32_t)t->cube;
+    o->sent   = s_tex_sent[t - s_gpu.texs];
 }
 
 /* Render state in the NV2A's own values, gathered from what the executor
@@ -7255,6 +7259,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
         /* A DMA-object offset like a surface's: physical, reached through
          * the contiguous window when it names contiguous memory. */
         t->offset = dma_resolve(param);
+        s_tex_sent[stage]++;
         break;
     case NV097_SET_TEXTURE_FORMAT:
         t->color = (param >> 8) & 0xFF;

@@ -223,6 +223,19 @@ def test_a_carry_test_after_a_locked_form_declares_cf(code):
     assert FunctionTranslator._function_needs_cf(insns)
 
 
+@pytest.mark.parametrize("code", [
+    b"\x0f\xc7\x0b\x75\xfb",              # cmpxchg8b [ebx] / jne: Forza's 64-bit exchange
+    b"\xf0\x0f\xc7\x0b\x75\xfa",          # the locked form
+    b"\xf0\x0f\xb1\x0b\x75\xfa",          # lock cmpxchg [ebx], ecx
+])
+def test_a_function_whose_only_setter_is_an_exchange_declares_its_snapshot(code):
+    """The lifted cmpxchg8b wrote _fa in a function that did not declare it."""
+    from tools.recomp.translator import FunctionTranslator
+    insns = list(Disassembler()._cfg_stream(code, 0, len(code), 0x1000))
+    assert "_fa = " in lift(code)[0]
+    assert FunctionTranslator._function_needs_snapshot(insns)
+
+
 def test_adc_stays_unhandled():
     out, _ = lift(b"\xf0\x11\x08")            # lock adc: reads CF, which a retry would see changed
     assert "RECOMP_UNIMPL" in out, out

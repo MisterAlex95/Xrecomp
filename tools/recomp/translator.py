@@ -2092,6 +2092,17 @@ class FunctionTranslator:
     })
 
     @staticmethod
+    def _function_needs_snapshot(instructions):
+        """Whether the lifted C uses _fa/_fb/_fas/_fbs."""
+        return any(insn.mnemonic.removeprefix("lock ") in (
+                       "cmp", "test", "bsf", "bsr", "cmpxchg", "cmpxchg8b", "inc", "dec",
+                       "imul", "mul", "sahf", "fcomi", "fcomip", "fcompi", "fucomi",
+                       "fucomip", "fucompi")
+                   or insn.mnemonic.removeprefix("lock ") in _RESULT_SNAPSHOT_SETTERS
+                   or "cmps" in insn.mnemonic or "scas" in insn.mnemonic
+                   for insn in instructions)
+
+    @staticmethod
     def _function_needs_cf(instructions):
         """True when something in the function reads CF."""
         from .lifter import (FLAG_SETTERS, CF_TRACKED, BT_FAMILY,
@@ -3669,12 +3680,9 @@ class FunctionTranslator:
         # sub_000EEA10 in Wreckless is exactly `bsf eax, ecx; ret`.
         # cmpxchg belongs here too: it snapshots the compare it performed,
         # because eax may be replaced before the branch reads the result.
-        if any(insn.mnemonic in ("cmp", "test", "bsf", "bsr", "cmpxchg",
-                                 "lock cmpxchg", "inc", "dec", "imul", "mul", "sahf", "fcomi",
-                                 "fcomip", "fcompi", "fucomi", "fucomip", "fucompi")
-               or insn.mnemonic.removeprefix("lock ") in _RESULT_SNAPSHOT_SETTERS
-               or "cmps" in insn.mnemonic or "scas" in insn.mnemonic
-               for insn in instructions):
+        # So does cmpxchg8b: Forza Motorsport's 64-bit interlocked exchange has
+        # no other flag setter, and did not compile.
+        if self._function_needs_snapshot(instructions):
             lines.append("    uint32_t _fa = 0, _fb = 0;")
             lines.append("    int32_t _fas = 0, _fbs = 0;")
             lines.append("    (void)_fa; (void)_fb; (void)_fas; (void)_fbs;")
