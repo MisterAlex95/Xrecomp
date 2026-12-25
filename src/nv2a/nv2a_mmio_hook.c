@@ -7,6 +7,7 @@
 
 #include "nv2a_mmio_hook.h"
 #include "nv2a_state.h"
+#include "../platform/host_trap.h"
 #include <stdio.h>
 
 /* NV2A MMIO base in Xbox VA space */
@@ -428,7 +429,7 @@ void nv2a_hook_init(ptrdiff_t xbox_mem_offset)
         DWORD old_protect;
         void *page = (void *)((uintptr_t)(NV2A_MMIO_BASE + NV2A_PVIDEO_MMIO) +
                               g_mem_offset);
-        if (!VirtualProtect(page, 0x1000, PAGE_NOACCESS, &old_protect))
+        if (!VirtualProtect(page, host_trap_bytes(0x1000), PAGE_NOACCESS, &old_protect))
             fprintf(stderr, "[NV2A] PVIDEO registers not trapped (error %lu); "
                     "the video overlay will not show\n", GetLastError());
     }

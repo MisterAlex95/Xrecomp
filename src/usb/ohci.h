@@ -85,7 +85,7 @@ int  xbox_OhciHoldControllerForTest(int hold);
 
 /* The controller thread's lateness, for a guest wait that timed out (kernel_sync.c, WP-4 of the KOTOR pad
  * report): 2 held (a save-state capture, xbox_OhciStateHold, or a test), 1 overdue (no pass for four ticks),
- * 0 on time, -1 no controller thread (USB off, the driver never started it). *late_ms (may be NULL): ms since its
+ * 0 on time, -1 no controller thread (USB off, or no TIB for it). *late_ms (may be NULL): ms since its
  * last pass. */
 int  xbox_OhciControllerLate(uint32_t *late_ms);
 
