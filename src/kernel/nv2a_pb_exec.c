@@ -60,8 +60,14 @@
 #if defined(_WIN32)
 #include <windows.h>
 #define NV_TLS __declspec(thread)
+#define NV_INLINE __forceinline
+#define NV_NOINLINE __declspec(noinline)
+#define NV_RESTRICT __restrict
 #else
 #define NV_TLS __thread
+#define NV_INLINE inline __attribute__((always_inline))
+#define NV_NOINLINE __attribute__((noinline))
+#define NV_RESTRICT __restrict
 #endif
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
@@ -1434,6 +1440,8 @@ static uint32_t tex_texel_bytes(uint32_t fmt);
 static uint32_t linear_twin(uint32_t fmt);
 static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
                         uint32_t *argb);
+static int decode_row(const Texture *t, uint32_t fmt, const uint8_t *NV_RESTRICT p, uint32_t n,
+                      uint32_t *NV_RESTRICT out);
 
 uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex)
 {
@@ -1486,6 +1494,24 @@ int nv2a_backend_texture_level(const Nv2aTexture *tex, uint32_t level, Nv2aTextu
     return 1;
 }
 
+/* A row's texels brought together: n texels of `bytes` each, from the swizzled image at p, at x offsets of mask mx. */
+static void unswizzle_row(uint8_t *NV_RESTRICT row, const uint8_t *NV_RESTRICT p, uint32_t n, uint32_t mx,
+                          uint32_t at, uint32_t bytes)
+{
+    uint32_t x, ox = 0;
+
+    if (bytes == 1)
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            row[x] = p[ox | at];
+    else if (bytes == 2)
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            memcpy(row + (size_t)x * 2, p + (size_t)(ox | at) * 2, 2);
+    else
+        for (x = 0; x < n; x++, ox = swizzle_step(ox, mx))
+            memcpy(row + (size_t)x * 4, p + (size_t)(ox | at) * 4, 4);
+}
+
+/* argb_out may be memory the GPU reads (nv2a_vk_tex.c), slow to read back on a phone: only written here. */
 int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
 {
     Texture saved = s_gpu.texs[0];
@@ -1509,30 +1535,28 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
     if (tex->depth > 1) {
         /* A volume: one 3D Morton order (xemu swizzle.c: x, y, z bits in
          * turn), swizzled formats only. */
-        const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
-        uint32_t z, fmt = linear_twin(tex->color);
-        ok = d3d8_format_is_swizzled(tex->color) && !d3d8_format_dxt_block_bytes(tex->color);
-        for (z = 0; z < tex->depth && ok; z++)
-            for (y = 0; y < tex->height && ok; y++)
-                for (x = 0; x < tex->width; x++)
-                    if (!decode_texel(&s_gpu.texs[0], fmt, mem + tex->offset,
-                                      xbox_swizzle_offset_3d(x, y, z, tex->width, tex->height,
-                                                             tex->depth),
-                                      &argb_out[((size_t)z * tex->height + y) * tex->width + x])) {
-                        ok = 0;
-                        break;
-                    }
+        const uint8_t *p = (const uint8_t *)xbox_GetMemoryOffset() + tex->offset;
+        const Nv2aTexFormat *f = nv2a_tex_format(tex->color);
+        uint32_t z, fmt = linear_twin(tex->color), mx, my, mz, oy, oz = 0, *out = argb_out;
+        uint8_t *row = (uint8_t *)malloc((size_t)tex->width * 4u);
+        ok = row && f && d3d8_format_is_swizzled(tex->color) && !d3d8_format_dxt_block_bytes(tex->color);
+        xbox_swizzle_masks_3d(tex->width, tex->height, tex->depth, &mx, &my, &mz);
+        for (z = 0; z < tex->depth && ok; z++, oz = swizzle_step(oz, mz))
+            for (y = 0, oy = 0; y < tex->height && ok; y++, oy = swizzle_step(oy, my), out += tex->width) {
+                unswizzle_row(row, p, tex->width, mx, oy | oz, f->bytes);
+                ok = decode_row(&s_gpu.texs[0], fmt, row, tex->width, out);
+            }
+        free(row);
         s_gpu.texs[0] = saved;
         return ok;
     }
     if (!d3d8_format_dxt_block_bytes(tex->color)) {
         /* What sample_texture(x, y) reads for every texel inside the image
          * (the clamp and the border test change nothing there), without
-         * its per-texel cost: the Morton offsets are walked with the
-         * masked increment (off = (off - mask) & mask, as
-         * xbox_unswizzle_rect) instead of rebuilding the masks and
-         * depositing both coordinates bit by bit for every texel, and the
-         * common 32-bit formats skip the format switch. A 512x512 swizzled
+         * its per-texel cost: swizzled texels are moved two by two in
+         * 4x4 squares (xbox_unswizzle_rows4) instead of rebuilding the
+         * masks and depositing both coordinates bit by bit for every texel,
+         * and the common 32-bit formats skip the format switch. A 512x512 swizzled
          * A8R8G8B8 level was 15-25 ms on arm64 through the sampler; the
          * GL back end decodes every upload here. */
         const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
@@ -1542,53 +1566,49 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
 
         if (d3d8_format_is_swizzled(fmt)) {
             const uint8_t *p = mem + tex->offset;
-            const uint32_t *p32 = (const uint32_t *)p;
-            uint32_t mx, my, oy = 0;
+            uint32_t bytes = nv2a_tex_format(fmt)->bytes, by4 = (uint32_t)xbox_swizzle_by4(w, h, bytes);
+            uint32_t mx, my, oy = 0, ox, r;
             fmt = linear_twin(fmt);
-            xbox_swizzle_masks(w, h, &mx, &my);
-            for (y = 0; y < h && ok; y++, oy = (oy - my) & my, out += w) {
-                uint32_t ox = 0;
-                if (fmt == 0x12) {                      /* A8R8G8B8 */
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        out[x] = p32[ox | oy];
-                } else if (fmt == 0x1E) {               /* X8R8G8B8 */
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        out[x] = p32[ox | oy] | 0xFF000000u;
-                } else {
-                    for (x = 0; x < w; x++, ox = (ox - mx) & mx)
-                        if (!decode_texel(t, fmt, p, ox | oy, &out[x])) {
-                            ok = 0;
-                            break;
-                        }
+            if (by4 && fmt == 0x12) {
+                xbox_unswizzle_rect(out, p, w, h, 4);
+            } else {
+                /* Four rows' texels brought together (one, in an image under 4 texels), then converted at once. */
+                uint32_t rows = by4 ? 4 : 1;
+                uint8_t *row = (uint8_t *)malloc((size_t)w * 4u * rows);
+                ok = row != NULL;
+                xbox_swizzle_masks(w, h, &mx, &my);
+                if (by4)
+                    my &= ~15u;
+                for (y = 0; y < h && ok; y += rows, oy = swizzle_step(oy, my)) {
+                    ox = 0;
+                    if (by4)
+                        xbox_unswizzle_rows4(row, (size_t)w * bytes, p, w, &ox, oy, mx, bytes);
+                    else
+                        unswizzle_row(row, p, w, mx, oy, bytes);
+                    for (r = 0; r < rows && ok; r++, out += w)
+                        ok = decode_row(t, fmt, row + (size_t)r * w * bytes, w, out);
                 }
+                free(row);
             }
         } else {
-            for (y = 0; y < h && ok; y++, out += w) {
-                const uint8_t *row = mem + tex->offset + (size_t)y * tex->pitch;
-                if (fmt == 0x12) {                      /* LIN_A8R8G8B8 */
-                    memcpy(out, row, (size_t)w * 4u);
-                } else if (fmt == 0x1E) {               /* LIN_X8R8G8B8 */
-                    const uint32_t *r32 = (const uint32_t *)row;
-                    for (x = 0; x < w; x++)
-                        out[x] = r32[x] | 0xFF000000u;
-                } else {
-                    for (x = 0; x < w; x++)
-                        if (!decode_texel(t, fmt, row, x, &out[x])) {
-                            ok = 0;
-                            break;
-                        }
-                }
-            }
+            for (y = 0; y < h && ok; y++, out += w)
+                ok = decode_row(t, fmt, mem + tex->offset + (size_t)y * tex->pitch, w, out);
         }
         s_gpu.texs[0] = saved;
         return ok;
     }
-    for (y = 0; y < tex->height && ok; y++)
-        for (x = 0; x < tex->width; x++)
-            if (!sample_texture(x, y, &argb_out[(size_t)y * tex->width + x])) {
-                ok = 0;
-                break;
+    {
+        /* DXT: each block once, straight into its rows. */
+        const uint8_t *blk = (const uint8_t *)xbox_GetMemoryOffset() + tex->offset;
+        uint32_t bb = d3d8_format_dxt_block_bytes(tex->color), px[16], bx, by, n;
+        for (by = 0; by < tex->height; by += 4)
+            for (bx = 0; bx < tex->width; bx += 4, blk += bb) {
+                n = tex->width - bx < 4 ? tex->width - bx : 4;
+                d3d8_dxt_decode_block(blk, tex->color, px);
+                for (y = 0; y < 4 && by + y < tex->height; y++)
+                    memcpy(argb_out + (size_t)(by + y) * tex->width + bx, px + 4 * y, n * 4u);
             }
+    }
     s_gpu.texs[0] = saved;
     return ok;
 }
@@ -2045,11 +2065,9 @@ static uint32_t yuv_argb(uint32_t y, uint32_t cb, uint32_t cr, uint32_t a)
 /* Texel u of the row (or swizzled image) at p, in linear format fmt (a
  * swizzled format's linear twin): the format switch of sample_tex, apart so
  * that a volume's 3D Morton index reads through it too. */
-static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
-                        uint32_t *argb)
+static NV_INLINE int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
+                                  uint32_t *argb)
 {
-    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
-
     switch (fmt) {
 
     /* 32-bit, alpha-red-green-blue in the dword. */
@@ -2066,7 +2084,7 @@ static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32
     case 0x0B:                                      /* SZ_I8_A8R8G8B8 */
         if (!t->palette)
             return 0;
-        *argb = ((const uint32_t *)(mem + t->palette))[p[u]];
+        *argb = ((const uint32_t *)((const uint8_t *)xbox_GetMemoryOffset() + t->palette))[p[u]];
         return 1;
 
     /* 32-bit, other channel orders. The name gives the byte order from the
@@ -2260,6 +2278,44 @@ static int decode_texel(const Texture *t, uint32_t fmt, const uint8_t *p, uint32
     default:
         return 0;
     }
+}
+
+/* Any other format, one texel a call: inlined, a loop would get a copy of itself for each. */
+static NV_NOINLINE int decode_texel_any(const Texture *t, uint32_t fmt, const uint8_t *p, uint32_t u,
+                                        uint32_t *argb)
+{
+    return decode_texel(t, fmt, p, u, argb);
+}
+
+/* n texels from the start of the row at p. The formats games use most have a
+ * loop of their own (the switch folds, the compiler vectorises it). */
+static int decode_row(const Texture *t, uint32_t fmt, const uint8_t *NV_RESTRICT p, uint32_t n,
+                      uint32_t *NV_RESTRICT out)
+{
+    uint32_t x;
+
+#define ROW(f) case f: for (x = 0; x < n; x++) (void)decode_texel(t, f, p, x, &out[x]); return 1
+    switch (fmt) {
+    case 0x12:
+        memcpy(out, p, (size_t)n * 4u);
+        return 1;
+    ROW(0x10); ROW(0x11); ROW(0x13); ROW(0x1B); ROW(0x1C); ROW(0x1D); ROW(0x1E); ROW(0x1F); ROW(0x20);
+    ROW(0x3F);
+    case 0x0B: {
+        const uint32_t *pal = (const uint32_t *)((const uint8_t *)xbox_GetMemoryOffset() + t->palette);
+        if (!t->palette)
+            return 0;
+        for (x = 0; x < n; x++)
+            out[x] = pal[p[x]];
+        return 1;
+    }
+    default:
+        for (x = 0; x < n; x++)
+            if (!decode_texel_any(t, fmt, p, x, &out[x]))
+                return 0;
+        return 1;
+    }
+#undef ROW
 }
 
 static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)
@@ -6345,18 +6401,18 @@ gathered:
 #define PV_TRI(x, y, z) do { s_pv.tris[t++] = s_pv.slot[x]; s_pv.tris[t++] = s_pv.slot[y]; \
                              s_pv.tris[t++] = s_pv.slot[z]; } while (0)
     switch (s_gpu.prim) {
-    case NV_PRIM_TRIANGLES:
-        for (i = 0; i + 2 < n; i += 3)
-            PV_TRI(i, i + 1, i + 2);
+    case NV_PRIM_TRIANGLES:                 /* already in order */
+        t = n / 3 * 3;
+        memcpy(s_pv.tris, s_pv.slot, t * sizeof *s_pv.tris);
         break;
-    case NV_PRIM_TRIANGLE_STRIP:
+    case NV_PRIM_TRIANGLE_STRIP: {
+        uint32_t odd = strip_alt_winding() ? 1 : 0;
         for (i = 0; i + 2 < n; i++) {
-            if ((i & 1) && strip_alt_winding())
-                PV_TRI(i + 1, i, i + 2);
-            else
-                PV_TRI(i, i + 1, i + 2);
+            uint32_t s = i & odd;           /* 1: this one's first two swapped */
+            PV_TRI(i + s, i + 1 - s, i + 2);
         }
         break;
+    }
     case NV_PRIM_TRIANGLE_FAN:
     case NV_PRIM_POLYGON:
         for (i = 1; i + 1 < n; i++)
@@ -7883,6 +7939,63 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
     return 1;
 }
 
+static int s_exec_verbose = -1;   /* RECOMP_PB_EXEC_VERBOSE */
+
+/* A run of n parameters of one method header on the 3D subchannel, taken at
+ * once: the index lists (ARRAY_ELEMENT16 / 32), the vertices written into the
+ * stream (INLINE_ARRAY) and the vertex program's constants, which are most of
+ * a frame's words. Each of them has no effect but its place in a buffer and
+ * the register file, so the run needs the dispatcher's checks once, not once
+ * a word. Returns n, or 0 for a run that is not one of those, or that a trace
+ * wants word by word: the caller then sends its words one at a time. */
+uint32_t nv2a_pb_exec_run(uint32_t method, int noninc, const uint32_t *p, uint32_t n)
+{
+    uint32_t i, k;
+
+    if (!s_exec_inited || s_exec_verbose != 0 || s_ftrace == 2 || !n)
+        return 0;
+    if (!noninc) {
+        if (method < 0x0B80u || method >= 0x0C00u || n > (0x0C00u - method) / 4u
+                || !nv2a_pb_exec_constant_word(method, p[0]))
+            return 0;
+        for (i = 1; i < n; i++) {
+            s_reg[(method + i * 4u) / 4u] = p[i];
+            nv2a_vsh_constant_word(p[i]);
+        }
+        return n;
+    }
+    switch (method) {
+    case NV097_ARRAY_ELEMENT16:
+        k = s_gpu.idx_count <= NV_MAX_INDICES ? (NV_MAX_INDICES - s_gpu.idx_count) / 2u : 0;
+        if (!s_gpu.prim)
+            k = 0;
+        else if (k > n)
+            k = n;
+        for (i = 0; i < k; i++) {
+            uint32_t w = p[i];
+            s_gpu.idx[s_gpu.idx_count + 2u * i] = w & 0xFFFFu;
+            s_gpu.idx[s_gpu.idx_count + 2u * i + 1u] = w >> 16;
+        }
+        s_gpu.idx_count += 2u * k;
+        break;
+    case 0x1808:                            /* ARRAY_ELEMENT32 */
+        for (i = 0; i < n && s_gpu.prim && s_gpu.idx_count < NV_MAX_INDICES; i++)
+            s_gpu.idx[s_gpu.idx_count++] = p[i];
+        break;
+    case NV097_INLINE_ARRAY:
+        k = s_gpu.prim ? NV_MAX_INLINE - s_gpu.inline_count : 0;
+        if (k > n)
+            k = n;
+        memcpy(s_gpu.inline_buf + s_gpu.inline_count, p, k * 4u);
+        s_gpu.inline_count += k;
+        break;
+    default:
+        return 0;
+    }
+    s_reg[method / 4u] = p[n - 1];
+    return n;
+}
+
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
     /* BACK_END_WRITE_SEMAPHORE_RELEASE. A target handed over already names the
@@ -7940,10 +8053,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      * pitch or clip is indistinguishable from a method never arriving unless
      * the values are visible. Cached: this runs for every method, and an
      * uncached getenv here was a quarter of the executor's time. */
-    static int verbose = -1;
-    if (verbose < 0)
-        verbose = getenv("RECOMP_PB_EXEC_VERBOSE") != NULL;
-    if (verbose) {
+    if (s_exec_verbose < 0)
+        s_exec_verbose = getenv("RECOMP_PB_EXEC_VERBOSE") != NULL;
+    if (s_exec_verbose) {
         static int shown[8];
         int slot = -1;
         switch (method) {
@@ -8430,7 +8542,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         frame_lock_at_flip();
 #endif
 
-        if (verbose) {
+        if (s_exec_verbose) {
             static unsigned n;
             if (n++ < 8) {
                 fprintf(stderr, "  [GPU] flip %u: read=%u write=%u\n",

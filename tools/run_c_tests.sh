@@ -19,6 +19,9 @@
 # XBR_JUNIT_DIR=dir also writes ctest's JUnit file per project, dir/<project>.xml (ctest 3.21+), which
 # tools/ci/check_expected.py reads (the arm64 job, XBA-53).
 #
+# XBR_PROJECTS="a b" runs these projects only (an unknown name is an error), and a skipped test then fails the run:
+# the arm64 CI job names what it must see running.
+#
 # Runs on macOS's bash 3.2: an empty array is expanded as ${a[@]+"${a[@]}"}, since "${a[@]}" of an empty
 # array is an unbound variable there under set -u. Tests that open an SDL audio device stay silent unless
 # SDL_AUDIODRIVER says otherwise.
@@ -46,6 +49,10 @@ if [ -n "${XBR_SHARD:-}" ]; then
     case "$SHARD_K$SHARD_N" in *[!0-9]*|'') echo "XBR_SHARD: K/N, not $XBR_SHARD" >&2; exit 2 ;; esac
     [ "$SHARD_K" -ge 1 ] && [ "$SHARD_K" -le "$SHARD_N" ] || { echo "XBR_SHARD: 1 <= K <= N, not $XBR_SHARD" >&2; exit 2; }
 fi
+ONLY=" ${XBR_PROJECTS:-} "
+for name in ${XBR_PROJECTS:-}; do
+    [ -f "$ROOT/tests/$name/CMakeLists.txt" ] || { echo "XBR_PROJECTS: no project tests/$name" >&2; exit 2; }
+done
 export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-dummy}
 # ccache when it is there (XBR_NO_CCACHE=1: never): most projects build the whole runtime again
 # (add_subdirectory(../.. runtime)) with the same flags, so after the first one its objects are cache hits. Their
@@ -82,6 +89,7 @@ for dir in "$ROOT"/tests/*/ ${CONSOLE_TESTS[@]+"${CONSOLE_TESTS[@]}"}; do
     name=$(basename "$dir")
     case "$dir" in "$ROOT"/consoles/*) name=console_$(basename "$(dirname "$dir")") ;; esac
     [ -f "$dir/CMakeLists.txt" ] || continue
+    [ -z "${XBR_PROJECTS:-}" ] || [[ "$ONLY" == *" $name "* ]] || continue
     index=$((index + 1))
     [ $(( index % SHARD_N )) -eq $(( SHARD_K - 1 )) ] || continue
     bdir="$OUT/$name"
@@ -107,10 +115,13 @@ for dir in "$ROOT"/tests/*/ ${CONSOLE_TESTS[@]+"${CONSOLE_TESTS[@]}"}; do
         skip=$(grep -cE 'Test +#[0-9]+: .*\*\*\*(Skipped|Not Run)' "$log")
         failed=$(grep -cE 'Test +#[0-9]+: .*(\*\*\*Failed|\*\*\*Timeout|\*\*\*Exception|SEGFAULT|Child aborted)' "$log")
         [ "$failed" -eq 0 ] || fail=1
+        if [ -n "${XBR_PROJECTS:-}" ] && { [ "$skip" -gt 0 ] || [ "$pass" -eq 0 ]; }; then
+            echo "XBR-FAIL $name: named in XBR_PROJECTS, but $pass passed and $skip skipped"; fail=1
+        fi
     fi
     echo "| $name | $conf | $build | $pass | $skip | $failed |" >> "$REPORT"
     printf '%-32s configure=%-4s build=%-4s pass=%-3s skip=%-3s fail=%s\n' "$name" "$conf" "$build" "$pass" "$skip" "$failed"
-    # Failure details on lines starting "XBR-FAIL <project>: ", which .github/workflows/linux.yml turns into annotations:
+    # Failure details on lines starting "XBR-FAIL <project>: ", which .github/workflows/tests.yml turns into annotations:
     # GitHub serves annotations without a login, job logs only with one.
     if [ "$conf" = FAIL ] || [ "$build" = FAIL ] || { [ "$failed" != - ] && [ "$failed" -gt 0 ]; }; then
         { grep -E 'Test +#[0-9]+: .*(\*\*\*Failed|\*\*\*Timeout|\*\*\*Exception|SEGFAULT|Child aborted)' "$log" \

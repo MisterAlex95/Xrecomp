@@ -1,10 +1,10 @@
 # Windows (experimental)
 
-The Windows x86-64 download (XBA-89): `xrecomp-v<version>-windows-x86_64.zip` on each release, built and
-smoke-tested on GitHub's Windows runner by `.github/workflows/desktop.yml`. **Xbox games only**, through upstream's
+The Windows x86-64 toolkit (XBA-89). The releases up to 0.19.11 have it as `xrecomp-v<version>-windows-x86_64.zip`; none
+is built or checked any more since 0.19.12 (Android only), the code stays. **Xbox games only**, through upstream's
 Windows back ends (Win32, D3D11, XInput, XAudio2). Experimental: no one in this fork has played a game on Windows yet.
 
-## What is in the zip
+## What is in the zip (up to 0.19.11)
 
 - The toolkit (this repository's tree at the commit, `tools/ci/package_toolkit.sh`).
 - `runtime/windows-x86_64/`: the runtime libraries prebuilt with MSVC (`tools/prepare/runtime.py`), so a prepare
@@ -68,18 +68,10 @@ included: these targets are only defined when a console is asked for). Not done:
 for the console runtimes (winpthreads), frame generation; the players were cross-built and started under wine on
 Linux only, never on a Windows PC.
 
-## What CI checks, and what it does not
+## What is checked
 
-The `windows` job of `.github/workflows/desktop.yml`, on GitHub's `windows-2025` runner:
-
-1. builds `runtime/windows-x86_64` with MSVC (`-DCMAKE_C_COMPILER=cl`, Ninja); when cl fails it warns and builds it
-   with clang-cl instead;
-2. from the zip, prepares the synthetic retail XBE (`tools/conformance/mkxbe.py --retail`) with the compile driver,
-   a failing `cmake` first on PATH, and starts the executable from its build folder until it prints « XBE loaded »;
-3. runs `xrecomp.cmd` (`prepare --no-build`, `list`) and checks that a GBA ROM is refused;
-4. prepares the same title with `--cc cl` (informative: its failure does not fail the job).
-
-The job's failure leaves the Windows zip out of the release; the macOS and Linux files are attached regardless.
+Nothing in CI since 0.19.12. Up to 0.19.11 GitHub's `windows-2025` runner built the runtime with MSVC, prepared the
+synthetic retail XBE from the zip and started it until « XBE loaded » (`.github/workflows/desktop.yml` in the history).
 No retail game has been prepared or played on Windows by this fork.
 
 ## Checking the Windows route from Linux

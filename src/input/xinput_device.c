@@ -209,6 +209,7 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
 #include <pthread.h>
 #include <stdio.h>
 #include "input_overlay.h"   /* touch buttons on a second screen (Android) */
+#include "rumble_note.h"
 #include "input_map.h"       /* RECOMP_PAD_MAP: the player's remapping */
 #include "input_ports.h"     /* which controller is which port (XBA-123) */
 
@@ -605,11 +606,20 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
     return ERROR_SUCCESS;
 }
 
+static uint64_t s_rumble_note;
+
+unsigned xbox_InputRumbleNow(void)
+{
+    return rumble_note_get(&s_rumble_note);
+}
+
 DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
 {
     if (dwPort >= XBOX_MAX_CONTROLLERS || !pVibration)
         return ERROR_DEVICE_NOT_CONNECTED;
 
+    if (dwPort == 0)   /* whether or not its pad has motors */
+        rumble_note_set(&s_rumble_note, pVibration->wLeftMotorSpeed, pVibration->wRightMotorSpeed, 1000);
     ensure_init();
     update_controllers();
     SDL_LockJoysticks();

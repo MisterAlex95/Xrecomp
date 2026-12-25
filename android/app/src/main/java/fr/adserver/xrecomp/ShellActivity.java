@@ -40,6 +40,9 @@ import java.util.concurrent.TimeUnit;
 public class ShellActivity extends SDLActivity {
     private CompanionScreen companion;
     private CompanionPanel panel;
+    /** The new interface's pages of the bottom screen, panel being the first one (docs « The gallery »). */
+    private Gallery gallery;
+    private final PadWatch padWatch = new PadWatch();
     private GameMenu menu;
     /** The overlay pad both the companion panel and the on-screen pad drive (XBA-42). */
     private final OverlayMixer mixer = new OverlayMixer(new NativeOverlay(this));
@@ -47,6 +50,8 @@ public class ShellActivity extends SDLActivity {
     /** A console game without a valid pack: its interpreter runs it (SlowNote says so when far below speed). */
     private boolean unprepared;
     /** « shell: fps N » every 10 s while started, panel or not (Device check: fps with the panel on and off). */
+    /** Over the game, what the bottom screen's Detached parts hides; null until then. */
+    private CoverView coverView;
     private final android.os.Handler fpsLog = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable fpsTick = new Runnable() {
         @Override
@@ -125,6 +130,8 @@ public class ShellActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         if (mBrokenLibraries)
             return;   // SDLActivity shows its error dialog and finishes
+        if (mSurface != null)   // back from the menu with a pad, Android would frame the whole picture in green
+            mSurface.setDefaultFocusHighlightEnabled(false);
         playBegin();
         startCrumbs(console, rom != null);
         SystemBars.hide(this);   // full screen: no status bar, no gesture pill (XBA-99)
@@ -141,8 +148,11 @@ public class ShellActivity extends SDLActivity {
         touch.attach();   // under the menu
         menu.attach();
         companion = new CompanionScreen(this, "shell", ctx -> {
-            panel = new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
-            return panel;
+            if (!GameStore.newUi(this))
+                return panel = new CompanionPanel(ctx, new NativeSink(), ShellActivity::stats);
+            gallery = new Gallery(ctx, new NativeSink(), ShellActivity::stats, new PanelGame());
+            panel = gallery.tools;
+            return gallery;
         }, new KeyForwarder());
     }
 
@@ -286,22 +296,26 @@ public class ShellActivity extends SDLActivity {
     }
 
     /**
-     * The custom Vulkan driver for the N64 Vulkan RDP ({@link VkDrivers}): for an N64 game whose driver (its own choice
+     * The custom Vulkan driver for the Vulkan renderers of the N64 (its RDP) and the Xbox ({@link VkDrivers}): for a
+     * game of either whose driver (its own choice
      * in its Options, else Settings' choice, else the system driver: VkDrivers.resolve) is a still installed one,
      * RECOMP_VK_DRIVER_DIR / _LIB / _ID and RECOMP_VK_HOOK_DIR; otherwise all four unset, also
      * clearing what a previous game of this process had. RECOMP_VK_DRIVER=system in recomp.cfg still wins natively.
+     * An Xbox game gets them whatever its renderer, which reads them only when it is Vulkan (« Compare » changes the
+     * renderer without a new start of the app); its shader cache is its own (RECOMP_GPU_SHADER_CACHE).
      * For every N64 game RECOMP_VK_CACHE_DIR too (VkDrivers.cacheEnv, under getCacheDir()): the compiled shaders of
      * the last start, so the next one does not compile them again.
      * A game's own app uses its own files/vk_drivers (the driver it took from XRecomp).
      */
     private void applyVkDriver(boolean romLaunch) {
-        String tid = romLaunch ? GameStore.launchedTitleId(this) : null;
-        boolean n64 = tid != null && Console.ofKey(tid) == Console.N64;
-        if (n64 && gameApp())   // XRecomp's choice as it is now (VkDriverShare); unchanged: nothing written
+        String tid = romLaunch ? GameStore.launchedTitleId(this) : GameLanguage.runningTitleId(this);
+        boolean n64 = romLaunch && tid != null && Console.ofKey(tid) == Console.N64;
+        boolean uses = tid != null && VkDrivers.usedBy(Console.ofKey(tid));
+        if (uses && gameApp())   // XRecomp's choice as it is now (VkDriverShare); unchanged: nothing written
             VkDriverShare.sync(this);
         VkDrivers drivers = VkDrivers.of(this);
-        VkDrivers.Driver d = n64 ? drivers.resolve(tid) : null;
-        String own = n64 ? drivers.gameChoice(tid) : null;
+        VkDrivers.Driver d = uses ? drivers.resolve(tid) : null;
+        String own = uses ? drivers.gameChoice(tid) : null;
         List<String[]> env = new ArrayList<>(VkDrivers.runEnv(d, getApplicationInfo().nativeLibraryDir));
         env.add(VkDrivers.cacheEnv(d, n64 ? getCacheDir() : null));
         for (String[] kv : env) {
@@ -314,7 +328,7 @@ public class ShellActivity extends SDLActivity {
                 Log.w(LauncherActivity.TAG, "shell: cannot set " + kv[0], e);
             }
         }
-        if (n64)
+        if (uses)
             Log.i(LauncherActivity.TAG, "shell: vulkan driver " + (d == null ? "system"
                                         : d.name + " (" + d.id + ")"
                                           + (drivers.failedLastStart(d.id) ? ", failed at the last start" : ""))
@@ -338,6 +352,8 @@ public class ShellActivity extends SDLActivity {
         RecompConfig cfg = ext == null ? null : RecompConfig.load(ext);
         RecompConfig game = GameSettings.load(this, tid);
         boolean lsfg = getResources().getBoolean(R.bool.xba_lsfg);
+        if (GameStore.newUi(this))
+            game = GameProfile.play(game, c, lsfg);
         GameSettings.Env env = GameSettings.runEnv(c, cfg, game, Locale.getDefault(), lsfg);
         startEnv = env;
         for (String[] kv : env.vars) {
@@ -512,8 +528,10 @@ public class ShellActivity extends SDLActivity {
             companion.stop();   // the panel's onDetachedFromWindow releases its buttons
         if (touch != null)
             touch.stop();       // hidden, fingers released
+        padWatch.clear();       // the releases go elsewhere
         overlayOff();           // and again here, whatever happened to the panel
         panel = null;
+        gallery = null;
         super.onStop();
         if (menu != null)
             menu.onStop();      // after SDL's pause: a Back to launcher hands the hold to the background
@@ -577,6 +595,7 @@ public class ShellActivity extends SDLActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (touch != null && touch.editor != null)   // the touch layout editor (XBA-207) takes every key
             return touch.editor.key(e) || super.dispatchKeyEvent(e);
+        padWatch.key(e);
         if (touch != null)
             touch.onKey(e);   // a controller used hides the Auto on-screen pad
         if (menu != null && menu.dispatchKey(e))
@@ -586,6 +605,7 @@ public class ShellActivity extends SDLActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        padWatch.motion(e);
         if (touch != null)
             touch.onMotion(e);
         if (menu != null && menu.dispatchMotion(e))
@@ -657,7 +677,10 @@ public class ShellActivity extends SDLActivity {
                 touch.view.releaseAll();   // the on-screen pad: nothing held, still shown
             if (panel == null)
                 return;   // no panel: its part of the overlay is off already (onStop, onDetachedFromWindow)
-            panel.releaseAll();
+            if (gallery != null)
+                gallery.releaseAll();
+            else
+                panel.releaseAll();
             mixer.panel(0, 0);   // still on (a stand-in pad), nothing held
         }
 
@@ -967,6 +990,25 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public List<String> optNames() {
+            try {
+                String s = MenuNative.nativeOptNames();
+                return s == null || s.isEmpty() ? List.of() : List.of(s.split(" "));
+            } catch (UnsatisfiedLinkError e) {
+                return List.of();
+            }
+        }
+
+        @Override
+        public boolean optOff(String name) {
+            try {
+                return MenuNative.nativeOptOff(name);
+            } catch (UnsatisfiedLinkError e) {
+                return false;
+            }
+        }
+
+        @Override
         public boolean benchTake(java.io.File f) {
             try {
                 return MenuNative.nativeBenchTake(f.getPath());
@@ -1084,6 +1126,214 @@ public class ShellActivity extends SDLActivity {
         }
     }
 
+    /** What the new interface's panel asks of the game: the in-game menu's own functions. */
+    private final class PanelGame implements GamePanel.Game {
+        private final MenuHost host = new MenuHost();
+
+        @Override
+        public boolean states() {
+            return menu.statesOffered();
+        }
+
+        @Override
+        public boolean fastForwards() {
+            return menu.fastForwardOffered();
+        }
+
+        @Override
+        public boolean fastForward() {
+            return host.fastForward();
+        }
+
+        @Override
+        public void toggleFastForward() {
+            menu.panelFastForward();
+        }
+
+        @Override
+        public long slotTime(int slot) {
+            return host.stateTime(slot);
+        }
+
+        @Override
+        public android.graphics.Bitmap slotPicture(int slot) {
+            return GameMenu.thumbBitmap(host.stateThumb(slot));
+        }
+
+        @Override
+        public void slot(int slot, boolean save) {
+            menu.panelSlot(slot, save);
+        }
+
+        @Override
+        public int volume() {
+            return menu.volume();
+        }
+
+        @Override
+        public void volume(int v) {
+            menu.setVolume(v);
+        }
+
+        @Override
+        public int volumeBeforeMute() {
+            return menu.volumeBeforeMute();
+        }
+
+        @Override
+        public boolean menuOpen() {
+            return menu.isOpen();
+        }
+
+        @Override
+        public String[] filters() {
+            return FilterPictures.of(menu.titleId() == null ? Console.XBOX : Console.ofKey(menu.titleId()));
+        }
+
+        @Override
+        public String filter() {
+            String f = menu.panelFilter();   // one it cannot be drawn with (set for all consoles) is none
+            return java.util.Arrays.asList(filters()).contains(f) ? f : FilterPictures.NONE;
+        }
+
+        @Override
+        public void filter(String name) {
+            menu.panelFilter(name);
+        }
+
+        @Override
+        public <T> void frame(java.util.function.Function<android.graphics.Bitmap, T> work, java.util.function.Consumer<T> done) {
+            Thread t = new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                File bmp = new File(getCacheDir(), "panel-frame.bmp");
+                android.graphics.Bitmap b = null;
+                try {
+                    if (CompanionNative.nativeScreenshot(bmp.getPath()))
+                        b = android.graphics.BitmapFactory.decodeFile(bmp.getPath());
+                } catch (UnsatisfiedLinkError e) {
+                    Log.w(LauncherActivity.TAG, "shell: panel: no native frame", e);
+                }
+                bmp.delete();
+                T made = b == null ? null : work.apply(b);
+                fpsLog.post(() -> done.accept(made));
+            }, "panel-frame");
+            t.start();
+        }
+
+        @Override
+        public PadWatch pad() {
+            return padWatch;
+        }
+
+        @Override
+        public float rumble() {
+            try {
+                return CompanionNative.nativeRumble() / 65535f;
+            } catch (UnsatisfiedLinkError e) {
+                return 0;
+            }
+        }
+
+        @Override
+        public TouchPad.Layout layout() {
+            String key = menu.titleId();
+            return TouchPad.layoutFor(key == null ? Console.XBOX : Console.ofKey(key), ps1Analog());
+        }
+
+        @Override
+        public void touch(TouchPad.State s) {
+            mixer.surface(s);
+        }
+
+        @Override
+        public void pause() {
+            menu.toggle("panel");
+        }
+
+        @Override
+        public android.graphics.Bitmap picture() {
+            long last = 0;
+            int at = 0;
+            for (int i = 0; i <= GamePanel.SLOTS; i++) {
+                long t = host.stateTime(i);
+                if (t > last) {
+                    last = t;
+                    at = i;
+                }
+            }
+            android.graphics.Bitmap b = last > 0 ? GameMenu.thumbBitmap(host.stateThumb(at)) : null;
+            String key = menu.titleId();
+            return b != null || key == null ? b : CoverArt.load(getFilesDir(), key, 640);
+        }
+
+        @Override
+        public String title() {
+            return menu.gameTitle();
+        }
+
+        @Override
+        public int hue() {
+            String key = menu.titleId();
+            return Poster.hue(key == null ? menu.gameTitle() : key);
+        }
+
+        @Override
+        public long playedMs() {
+            return menu.sessionMs();
+        }
+
+        @Override
+        public String key() {
+            return menu.titleId();
+        }
+
+        @Override
+        public float shape() {
+            android.view.SurfaceView s = mSurface;
+            android.graphics.Rect f = s == null ? new android.graphics.Rect() : s.getHolder().getSurfaceFrame();
+            return f.isEmpty() ? 0 : f.width() / (float)f.height();
+        }
+
+        @Override
+        public int tall() {
+            return mSurface == null ? 0 : mSurface.getHolder().getSurfaceFrame().height();
+        }
+
+        @Override
+        public void cover(java.util.List<CoverView.Cover> covers) {
+            android.view.ViewParent p = mSurface == null ? null : mSurface.getParent();
+            if (!(p instanceof android.view.ViewGroup) || covers.isEmpty()) {
+                if (coverView != null && coverView.getParent() != null)
+                    ((android.view.ViewGroup)coverView.getParent()).removeView(coverView);
+                return;
+            }
+            if (coverView == null)
+                coverView = new CoverView(ShellActivity.this);
+            if (coverView.getParent() == null) {
+                android.view.ViewGroup g = (android.view.ViewGroup)p;
+                g.addView(coverView, g.indexOfChild(mSurface) + 1, new android.view.ViewGroup.LayoutParams(-1, -1));
+            }
+            coverView.show(covers);
+        }
+
+        @Override
+        public void copy(android.graphics.RectF part, android.graphics.Bitmap into, java.util.function.Consumer<Boolean> done) {
+            android.view.SurfaceView s = mSurface;
+            android.graphics.Rect f = s == null ? new android.graphics.Rect() : s.getHolder().getSurfaceFrame();
+            android.graphics.Rect r = new android.graphics.Rect(Math.round(part.left * f.width()), Math.round(part.top * f.height()),
+                                                                Math.round(part.right * f.width()), Math.round(part.bottom * f.height()));
+            if (r.isEmpty() || !s.getHolder().getSurface().isValid()) {
+                fpsLog.post(() -> done.accept(false));
+                return;
+            }
+            try {
+                android.view.PixelCopy.request(s, r, into, ok -> done.accept(ok == android.view.PixelCopy.SUCCESS), fpsLog);
+            } catch (IllegalArgumentException e) {   // the surface went away in between
+                fpsLog.post(() -> done.accept(false));
+            }
+        }
+    }
+
     private final class NativeSink implements CompanionPanel.Sink {
         @Override
         public void overlay(int buttons, int analogMask) {
@@ -1179,7 +1429,7 @@ public class ShellActivity extends SDLActivity {
             runOnUiThread(() -> {
                 String msg = getString(saved ? R.string.PANEL_SHOT_SAVED : R.string.PANEL_SHOT_NONE, name);
                 if (panel != null)
-                    panel.flash(msg);
+                    flashPanel(msg);
                 if (menu != null)
                     menu.flash(msg, saved);
             });
@@ -1209,9 +1459,16 @@ public class ShellActivity extends SDLActivity {
         }, "share-log").start();
     }
 
+    private void flashPanel(String msg) {
+        if (gallery != null)
+            gallery.flash(msg);
+        else
+            panel.flash(msg);
+    }
+
     private void flashBoth(String msg) {
         if (panel != null)
-            panel.flash(msg);
+            flashPanel(msg);
         if (menu != null)
             menu.flash(msg, false);
     }

@@ -52,12 +52,15 @@
  * whose binaries are gone (a driver update) compiles them ahead from it
  * during its first flips, the shader badge counting "Shaders 1/5" .. done,
  * so the draws that need them find them linked.
+ * Geometry caches (case 13): see geometry_caches.
  * Also: RECOMP_GPU unset selects the platform's default (gpu_selected).
  * RECOMP_GPU_CPU_WRITES=0 (another ctest entry) checks that the same cases
  * fail without the merge, so the test tells the two apart. */
 #include "../../src/gpu/nv2a_gl.c"
 #include <unistd.h>
 
+#define GEOM_BYTES (1u << 20)
+#define GEOM (MEM_BYTES - GEOM_BYTES)      /* case 13: vertices */
 #define MEM_BYTES (16u << 20)
 #define FB32   0x00100000u          /* 64x32 A8R8G8B8, pitch 256 */
 #define FB16   0x00200000u          /* 640x480 R5G6B5 (frame class: scaled) */
@@ -216,6 +219,128 @@ static void rm_files(const char *dir)
             remove(f);
         }
     closedir(d);
+}
+
+/* One raw batch of object n: `nv` vertices of 16 bytes at their own address,
+ * an index list that is its own when `own_list`. */
+static int raw_object(uint32_t n, uint32_t nv, int own_list)
+{
+    static Nv2aRawAttr raw[16];
+    Nv2aProgramBatch pb;
+    uint16_t idx[6] = { 0, 1, 2, 2, 1, 0 };
+
+    memset(&pb, 0, sizeof pb);
+    raw[0].offset = GEOM + n * 64u;
+    raw[0].type = 2;                        /* float3 */
+    raw[0].size = 3;
+    raw[0].stride = 16;
+    if (own_list) {
+        idx[3] = (uint16_t)(n & 0xFF);
+        idx[4] = (uint16_t)(n >> 8);
+    }
+    pb.raw = raw;
+    pb.streams = 1;
+    pb.vertex_count = nv;
+    pb.indices = idx;
+    pb.index_count = 6;
+    return raw_bind(&pb);
+}
+
+/* Every cached vertex array names live buffers, the ones its key says, and
+ * every cached vertex buffer holds the guest's bytes. Returns the entries
+ * that do not. */
+static uint32_t geom_bad(void)
+{
+    uint32_t i, bad = 0;
+
+    for (i = 0; i < NV_GL_MAX_VAO; i++) {
+        const GlVao *c = &s_vao_cache[i];
+        GLint b = 0, e = 0;
+        if (!c->vao)
+            continue;
+        glBindVertexArray(c->vao);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &b);
+        glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &e);
+        bad += (GLuint)b != c->key.buf[0] || !glIsBuffer(c->key.buf[0])
+             || (GLuint)e != c->ebo || !glIsBuffer(c->ebo);
+    }
+    glBindVertexArray(0);
+    for (i = 0; i < NV_GL_MAX_VB; i++) {
+        const GlVb *c = &s_vb[i];
+        const void *m;
+        if (!c->len)
+            continue;
+        glBindBuffer(GL_COPY_READ_BUFFER, c->buf);
+        m = glMapBufferRange(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)c->len, GL_MAP_READ_BIT);
+        bad += !m || memcmp(m, s_mem + c->va, c->len) != 0;
+        if (m)
+            glUnmapBuffer(GL_COPY_READ_BUFFER);
+    }
+    sh_forget();
+    return bad;
+}
+
+/* 13. Geometry caches. 1000 objects drawn every frame: their vertex arrays
+ * are made once. Then 600 new objects a frame, each with its own index list,
+ * next to one drawn every frame: the old entries are retired, nothing is
+ * dropped whole, the live object is uploaded once, and no array is left with
+ * a deleted buffer. RECOMP_GPU_GEOM_CACHE=0 (HOST_OPT_GEOM off) does neither. */
+static void geometry_caches(void)
+{
+    uint32_t i, f, bad = 0, made[2], gen, evictions, live;
+
+    for (i = 0; i < GEOM_BYTES; i += 4) {
+        uint32_t v = i * 2654435761u;
+        memcpy(s_mem + GEOM + i, &v, 4);
+    }
+    for (f = 0; f < 2; f++) {
+        vb_drop_all();
+        ib_drop_all();
+        host_opt_set(HOST_OPT_GEOM, f == 0);
+        for (i = 0; i < 1000; i++)
+            bad += !raw_object(i, 4, 0);
+        flip();
+        made[f] = s_st.vao_new;
+        for (i = 0; i < 1000; i++)
+            bad += !raw_object(i, 4, 0);
+        made[f] = s_st.vao_new - made[f];
+        flip();
+    }
+    host_opt_set(HOST_OPT_GEOM, 1);
+    printf("13. 1000 objects again the next frame: %u vertex arrays made, %u with the old caches\n",
+           made[0], made[1]);
+    CHECK(bad == 0 && made[0] == 0 && made[1] >= 1000);
+
+    vb_drop_all();
+    ib_drop_all();
+    gen = s_vb_gen;
+    evictions = s_geom_evictions;
+    bad += !raw_object(0, 3, 0);
+    live = s_vb[vb_slot(GEOM, 2 * 16 + 12, 16)].uploaded;
+    for (f = 0; f < 30; f++) {
+        bad += !raw_object(0, 3, 0);
+        for (i = 0; i < 600; i++)
+            bad += !raw_object(1 + (f * 600u + i) % 16000u, 4, 1);
+        bad += !raw_object(0, 3, 0);
+        flip();
+    }
+    i = vb_slot(GEOM, 2 * 16 + 12, 16);
+    while (s_vb[i].len && s_vb[i].va != GEOM)
+        i = (i + 1) & (NV_GL_MAX_VB - 1);
+    printf("    18000 passing objects: %u retirements, %u full drops, live object %s, ",
+           s_geom_evictions - evictions, s_vb_gen - gen,
+           s_vb[i].len && s_vb[i].uploaded == live ? "uploaded once" : "uploaded again");
+    CHECK(bad == 0 && s_geom_evictions > evictions && s_vb_gen == gen);
+    CHECK(s_vb[i].len && live && s_vb[i].uploaded == live);
+    bad = geom_bad();
+    printf("%u bad entries of %u arrays, %u buffers, %u lists\n", bad, s_nvao, s_nvb, s_nib);
+    CHECK(bad == 0);
+    /* A live set too big for a table still falls back to the drop. */
+    for (i = 0; i < NV_GL_MAX_VB; i++)
+        bad += !raw_object(i, 4, 0);
+    CHECK(bad == 0 && s_vb_gen > gen);
+    CHECK(geom_bad() == 0);
+    flip();
 }
 
 int main(void)
@@ -710,6 +835,8 @@ int main(void)
         rmdir(dir);
         CHECK(ensure_init());
     }
+
+    geometry_caches();
 
     CHECK(glGetError() == GL_NO_ERROR);
     if (!s_fail)

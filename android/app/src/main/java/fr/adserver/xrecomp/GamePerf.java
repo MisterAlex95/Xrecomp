@@ -15,9 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -336,6 +338,68 @@ final class GamePerf {
 
     /** How long the Benchmark plays, in the summary's seconds (pauses left out). */
     static final double BENCH_SECONDS = 60;
+
+    /** Compare: played after each load before a pass counts (caches and shaders after a load, the clocks). */
+    static final double SETTLE_SECONDS = 10;
+
+    /** Compare's passes: every optimisation on, each one off, and the same backwards; empty without any. */
+    static List<String> comparePlan(List<String> opts) {
+        List<String> p = new ArrayList<>();
+        if (opts.isEmpty())
+            return p;
+        p.add("none");
+        p.addAll(opts);
+        for (int i = p.size() - 1; i >= 0; i--)
+            p.add(p.get(i));
+        return p;
+    }
+
+    /**
+     * The game did not play the pass as asked: the other renderer could not start, or was lost (« opt_off » says what
+     * was really off). Its passes still to play go; the ones played stay.
+     */
+    static boolean dropUnplayed(List<String> plan, int pass, Summary s) {
+        String off = s.words.get("opt_off"), wanted = plan.get(pass);
+        if (off == null || off.equals(wanted) || "none".equals(wanted))
+            return false;
+        plan.subList(pass, plan.size()).removeIf(wanted::equals);
+        return true;
+    }
+
+    /** The device's heat as the window ended. */
+    static void heat(Summary s, float batteryC, int thermal) {
+        if (!Float.isNaN(batteryC))
+            s.nums.put("battery_c", (double)batteryC);
+        s.nums.put("thermal", (double)thermal);
+    }
+
+    /** One pass of a comparison: its id (random, the same for its passes) and its place. */
+    static void comparison(Summary s, String id, int pass) {
+        s.words.put("compare", id);
+        s.words.put("pass", String.valueOf(pass));
+    }
+
+    /** One line per setting, its two passes: « Everything on: 41.2 / 41.5 fps · p99 33.1 / 33.0 ms ». */
+    static String compareText(List<String> plan, List<Summary> done, String allOn, String without,
+                              String with) {
+        StringBuilder b = new StringBuilder();
+        for (String o : new java.util.LinkedHashSet<>(plan)) {
+            StringBuilder fps = new StringBuilder(), p99 = new StringBuilder();
+            for (int i = 0; i < done.size(); i++) {
+                if (!o.equals(plan.get(i)))
+                    continue;
+                String sep = fps.length() > 0 ? " / " : "";
+                fps.append(sep).append(String.format(Locale.ROOT, "%.1f", done.get(i).guestFps));
+                p99.append(sep).append(String.format(Locale.ROOT, "%.1f", done.get(i).frameP99));
+            }
+            b.append(b.length() > 0 ? "\n" : "").append("none".equals(o) ? allOn : "vulkan".equals(o)
+                                                         ? String.format(Locale.ROOT, with, "Vulkan") : "opengl".equals(o)
+                                                         ? String.format(Locale.ROOT, with, "OpenGL ES")
+                                                         : String.format(Locale.ROOT, without, o))
+             .append(": ").append(fps).append(" fps · p99 ").append(p99).append(" ms");
+        }
+        return b.toString();
+    }
 
     /** The Benchmark's summary file (the game's process). */
     static File benchFile(Context c) {

@@ -77,6 +77,9 @@ int host_pad_read(int port, HostPadState *out);
 /* Rumble, 0..65535 per motor, for ms. Returns 1 when the pad has it. */
 int host_pad_rumble(int port, uint16_t low, uint16_t high, uint32_t ms);
 
+/* How strong port 0 rumbles now as the console asked, 0..65535, with a pad that has motors or not. Any thread. */
+unsigned host_pad_rumble_now(void);
+
 /* 0 when $RECOMP_RUMBLE starts with '0' (the player turned rumble off: a
  * console runtime then never drives host_pad_rumble, as the Xbox's OHCI
  * ignores the pads' rumble reports), else 1. Read at each call. */

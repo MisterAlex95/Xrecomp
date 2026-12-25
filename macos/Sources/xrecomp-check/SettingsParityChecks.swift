@@ -111,7 +111,8 @@ func registerSettingsParityChecks() {
         expectEq(byId["480p"]?.keys, ["RECOMP_480P"])
         expectEq(byId["rumble"]?.choices.map(\.values), [[nil], ["0"]])
         // present_shader_parse's names; LCD grid left out (it draws nothing on the Xbox picture).
-        expectEq(byId["shader"]?.choices.compactMap { $0.values[0] }, ["sharp", "scanlines", "crt", "fxaa", "cas"])
+        expectEq(byId["shader"]?.choices.compactMap { $0.values[0] }, ["sharp", "scanlines", "crt", "fxaa", "cas",
+                                                                        "film", "neon", "pocket"])
         expectEq(byId["shader-curvature"]?.onlyWhen?.value, "crt")
         expectEq(Set(OptionTable.all.map(\.id)).count, OptionTable.all.count, "ids unique")
         let keys = OptionTable.all.flatMap(\.keys)

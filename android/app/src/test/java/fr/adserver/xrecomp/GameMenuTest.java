@@ -143,6 +143,11 @@ public class GameMenuTest {
         int benchMarks;
         String benchJson;
         @Override public void benchMark() { benchMarks++; }
+        /** Compare: the optimisations the game has, the ones turned off in order, a load code per load (else loadCode). */
+        List<String> opts = List.of();
+        final List<String> off = new ArrayList<>();
+        @Override public List<String> optNames() { return opts; }
+        @Override public boolean optOff(String name) { off.add(name); return true; }
         @Override public boolean benchTake(File f) {
             if (benchJson == null)
                 return true;
@@ -196,6 +201,8 @@ public class GameMenuTest {
 
     @Before
     public void setUp() {
+        // the old interface's drawer; the new one's band: GameMenuBandTest
+        GameStore.setNewUi(RuntimeEnvironment.getApplication(), false);
         build();
     }
 
@@ -890,6 +897,12 @@ public class GameMenuTest {
         assertNull(menu.row(GameMenu.Item.SCALE));
         assertNull(menu.row(GameMenu.Item.FILTER));
         assertNotNull(menu.row(GameMenu.Item.UPSCALE));
+        Widgets.MenuRow vk = menu.row(GameMenu.Item.VK_DRIVER);   // its Vulkan renderer's driver, next start
+        assertNotNull(vk);
+        assertFalse(menu.restartPending());
+        vk.performClick();
+        assertEquals(VkDrivers.SYSTEM, VkDrivers.of(activity).gameChoice("4D5300D1"));
+        assertTrue(menu.restartPending());
     }
 
     @Test
@@ -1574,6 +1587,152 @@ public class GameMenuTest {
         }
     }
 
+    private static String xboxBench(double seconds, double fps, String off) {
+        return GamePerfTest.X360.replace("\"bench\":0", "\"bench\":1").replace("312.5", String.valueOf(seconds))
+            .replace("\"guest_fps\":28.800", "\"guest_fps\":" + fps)
+            .replace("\"gpu_thread\":\"on\"", "\"opt_off\":\"" + off + "\"");
+    }
+
+    /** One pass: 10 s played before it counts, then its 60 s. */
+    private void playPass(double fps, String off) {
+        int marks = host.benchMarks;
+        host.benchJson = xboxBench(5.0, fps, off);
+        idle(3000);
+        assertEquals("still settling", marks, host.benchMarks);
+        host.benchJson = xboxBench(10.5, fps, off);
+        idle(2000);
+        assertEquals("the window starts after the settling", marks + 1, host.benchMarks);
+        host.benchJson = xboxBench(60.1, fps, off);
+        idle(2000);
+    }
+
+    /**
+     * Compare: from the same state each time, everything on, without the optimisation, and the same backwards; the
+     * result shows both passes of each, Send posts every pass with its comparison, its place and what was off, and
+     * everything is on again at the end.
+     */
+    @Test
+    public void compareTheOptimisationsFromOneState() {
+        List<String> posted = new ArrayList<>();
+        CrashReport.transport = (url, h, body) -> {
+            posted.add(new String(body, java.nio.charset.StandardCharsets.UTF_8));
+            return 200;
+        };
+        try {
+            menu.reportWork = Runnable::run;
+            host.states = true;
+            host.times[2] = 1_700_000_000_000L;
+            menu.onStart();
+            menu.open("Back");
+            menu.row(GameMenu.Item.BENCH).performClick();
+            idle(20);
+            assertNull("no optimisation to turn off: no row", menu.row(GameMenu.Item.BENCH_COMPARE));
+            press(KeyEvent.KEYCODE_BUTTON_B);
+            host.opts = List.of("geom");
+            menu.row(GameMenu.Item.BENCH).performClick();
+            idle(20);
+            assertEquals(activity.getString(R.string.BENCH_COMPARE_SUB, 4, 5),
+                         menu.row(GameMenu.Item.BENCH_COMPARE).subtitle);
+            menu.row(GameMenu.Item.BENCH_COMPARE).performClick();
+            idle(20);
+            assertFalse(menu.isOpen());
+            assertFalse("the game runs", host.held());
+            playPass(40.0, "none");
+            playPass(35.0, "geom");
+            playPass(35.5, "geom");
+            assertTrue(menu.benchRunningForTest());
+            playPass(40.5, "none");
+            assertFalse(menu.benchRunningForTest());
+            assertEquals(List.of(2, 2, 2, 2), host.loaded);
+            assertEquals(List.of("none", "geom", "geom", "none", "none"), host.off);
+            assertEquals(GameMenu.Page.BENCH_RESULT, menu.page());
+            assertTrue(posted.isEmpty());
+            menu.row(GameMenu.Item.BENCH_SEND).performClick();
+            idle(20);
+            assertEquals(4, posted.size());
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            String[] off = { "none", "geom", "geom", "none" };
+            for (int i = 0; i < 4; i++) {
+                String t = posted.get(i);
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"compare\":\"([0-9a-f]{8})\"").matcher(t);
+                assertTrue(t, m.find());
+                ids.add(m.group(1));
+                assertTrue(t.contains("\"pass\":\"" + (i + 1) + "\""));
+                assertTrue(t.contains("\"opt_off\":\"" + off[i] + "\""));
+            }
+            assertEquals("one comparison", 1, ids.size());
+        } finally {
+            CrashReport.transport = CrashReport.HTTP;
+        }
+    }
+
+    /** The other renderer does not start (the game says nothing is off): its passes go, the rest is measured. */
+    @Test
+    public void compareGoesOnWithoutARendererThatDoesNotStart() {
+        host.states = true;
+        host.times[2] = 1_700_000_000_000L;
+        menu.onStart();
+        menu.open("Back");
+        host.opts = List.of("geom", "vulkan");
+        menu.row(GameMenu.Item.BENCH).performClick();
+        idle(20);
+        menu.row(GameMenu.Item.BENCH_COMPARE).performClick();
+        idle(20);
+        playPass(40.0, "none");
+        playPass(35.0, "geom");
+        host.benchJson = xboxBench(10.5, 40.0, "none");   // asked for « vulkan »
+        idle(2000);
+        playPass(35.5, "geom");
+        assertTrue(menu.benchRunningForTest());
+        playPass(40.5, "none");
+        assertFalse(menu.benchRunningForTest());
+        assertEquals(List.of("none", "geom", "vulkan", "geom", "none", "none"), host.off);
+        assertEquals(GameMenu.Page.BENCH_RESULT, menu.page());
+    }
+
+    /** Compare waits while the menu is open, tries a refused load again, and stops when asked or when the state changes. */
+    @Test
+    public void compareWaitsRetriesAndStops() {
+        host.states = true;
+        host.times[1] = 1_700_000_000_000L;
+        host.opts = List.of("geom");
+        host.loadCode = GameMenu.STATE_REFUSED;
+        menu.onStart();
+        menu.open("Back");
+        menu.row(GameMenu.Item.BENCH).performClick();
+        idle(20);
+        menu.row(GameMenu.Item.BENCH_COMPARE).performClick();
+        idle(1500);
+        assertTrue(host.loaded.size() >= 2);
+        assertEquals(0, host.benchMarks);
+        host.loadCode = GameMenu.STATE_OK;
+        idle(1500);
+        assertEquals(1, host.benchMarks);
+        // Stop, from the menu.
+        menu.open("Back");
+        menu.row(GameMenu.Item.BENCH).performClick();
+        idle(20);
+        assertNull(menu.row(GameMenu.Item.BENCH_START));
+        menu.row(GameMenu.Item.BENCH_STOP).performClick();
+        idle(20);
+        assertFalse(menu.benchRunningForTest());
+        assertEquals("none", host.off.get(host.off.size() - 1));
+        // Again: the state is saved over during a pass, the next one does not start.
+        host.off.clear();
+        menu.open("Back");
+        menu.row(GameMenu.Item.BENCH).performClick();
+        idle(20);
+        menu.row(GameMenu.Item.BENCH_COMPARE).performClick();
+        idle(20);
+        int loads = host.loaded.size();
+        host.times[1]++;
+        playPass(40.0, "none");
+        assertFalse(menu.benchRunningForTest());
+        assertEquals(loads, host.loaded.size());
+        assertEquals("none", host.off.get(host.off.size() - 1));
+        assertEquals(activity.getString(R.string.BENCH_COMPARE_STOPPED), menu.flashText());
+    }
+
     @Test
     public void benchmarkWithoutAStateRestartsFromBoot() {
         menu.open("Back");
@@ -1773,6 +1932,9 @@ public class GameMenuTest {
         assertEquals("linear", lastPicture().filter);
         Widgets.MenuRow sh = menu.row(GameMenu.Item.SHADER);
         sh.performClick();      // None, its own
+        sh.performClick();      // Old film
+        sh.performClick();      // Neon
+        sh.performClick();      // Pocket console
         sh.performClick();      // Sharp
         assertEquals("sharp", lastPicture().shader);
         assertEquals(-1, lastPicture().strength);
@@ -1832,6 +1994,9 @@ public class GameMenuTest {
         menu.row(GameMenu.Item.SETTINGS).performClick();
         Widgets.MenuRow sh = menu.row(GameMenu.Item.SHADER);
         sh.performClick();   // None
+        sh.performClick();   // Old film
+        sh.performClick();   // Neon
+        sh.performClick();   // Pocket console
         sh.performClick();   // Sharp
         sh.performClick();   // Scanlines
         assertEquals("scanlines", lastPicture().shader);
@@ -1977,6 +2142,9 @@ public class GameMenuTest {
         assertEquals(activity.getString(R.string.ROM_OPT_FOLLOW, activity.getString(R.string.VAL_CSHADER_NONE)),
                      sh.value);
         sh.performClick();   // None, its own
+        sh.performClick();   // Old film
+        sh.performClick();   // Neon
+        sh.performClick();   // Pocket console
         sh.performClick();   // Sharp
         sh.performClick();   // Scanlines
         sh.performClick();   // CRT

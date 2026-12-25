@@ -16,10 +16,8 @@ it from anywhere: `ln -s "$PWD/xrecomp" ~/.local/bin/xrecomp`.
 
 ## Install
 
-Linux x86-64 or arm64 (macOS works too; its app is in [launcher.md](../macos/launcher.md)). Download
-`xrecomp-v<version>-linux-x86_64.tar.gz` (or `-linux-arm64.tar.gz`) from the
-[latest release](https://github.com/MisterAlex95/Xrecomp/releases/latest), or use a git checkout, then in its
-`XRecomp` folder:
+Linux x86-64 or arm64 (macOS works too; its app is in [launcher.md](../macos/launcher.md)). From a git checkout (the
+releases have no desktop download since 0.19.12; older ones keep theirs):
 
 ```bash
 bash tools/linux/install_deps.sh            # apt / pacman / dnf  (macOS: bash tools/macos/setup.sh)
@@ -33,12 +31,11 @@ python3 -m pip install capstone pefile numpy
 Games are read where they are; work folders, settings and saves go to `~/.local/share/xrecomp` ([Storage](#storage)).
 `python3 -m tools.prepare` stays underneath (`--check`, `--help`).
 
-Each release archive carries the runtime prebuilt for its architecture (`runtime/linux-x86_64/` or
-`runtime/linux-arm64/`, built on Ubuntu 24.04): prepare then compiles and links the title with clang (or the system's
-`cc`) alone, no CMake or Ninja. A `toolchain/bin/clang` next to the toolkit is used first when there is one, else
-`--cc` / `$XBA_CC`, else the system's. The GBA / PS1 / N64 players `./xrecomp play` starts are in the same folder
-(`bin/`). A git checkout builds with CMake as before; `python3 -m tools.prepare.runtime` makes the prebuilt runtime
-and the players once where CMake is, and `--builder driver|cmake` picks the route.
+A checkout builds each title with CMake. `python3 -m tools.prepare.runtime` makes the prebuilt runtime
+(`runtime/<host>/`) and the GBA / PS1 / N64 players `./xrecomp play` starts (its `bin/`) once, where CMake is: prepare
+then compiles and links a title with clang (or the system's `cc`) alone, no CMake or Ninja. A `toolchain/bin/clang`
+next to the toolkit is used first when there is one, else `--cc` / `$XBA_CC`, else the system's; `--builder
+driver|cmake` picks the route. The release archives up to 0.19.11 carry that runtime, built on Ubuntu 24.04.
 
 ## Commands
 

@@ -6,12 +6,16 @@
 # Same packages as tools/linux/install_deps.sh (Debian branch), plus the Python side of CONTRIBUTING.md.
 # libegl-mesa0 / libgles2 / libgl1-mesa-dri: a headless GLES 3 context on Mesa's llvmpipe for the GameCube GX tests
 # (XBA-262, consoles/gc/tests/run_gx.sh; loaded at run time, nothing links them).
+# libvulkan1 / mesa-vulkan-drivers / vulkan-validationlayers: Mesa's lavapipe, a Vulkan device on the CPU, and the
+# checks of the Vulkan back end's test (tests/nv2a_vk_backend; loaded at run time too). XBR_NEED_VULKAN: that test fails
+# instead of skipping when they do not work.
 # The test stage runs ctest and pytest at build time: a red test fails the build.
 FROM debian:trixie-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates cmake build-essential clang pkg-config ninja-build \
         libsdl2-dev libgl1-mesa-dev libepoxy-dev libssl-dev \
         libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri \
+        libvulkan1 mesa-vulkan-drivers vulkan-validationlayers \
         libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
         python3 python3-venv ccache \
     && rm -rf /var/lib/apt/lists/*
@@ -27,7 +31,7 @@ COPY . .
 # Headless: SDL picks its dummy drivers, the tests that need a real display or audio device skip (exit 77).
 ARG JOBS=4
 ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} \
-    XBA_E2E=1
+    XBA_E2E=1 XBR_NEED_VULKAN=1
 # XBA_E2E=1: tools/compat/test_e2e.py builds a synthetic title against this tree and boots it through the compat
 # runner (a few seconds): the profile layers, the template and the runtime linked together, run headless.
 # Builds and temp files go to /work (and some tests write to /tmp directly), both emptied at the end of the same RUN:
@@ -38,7 +42,7 @@ ENV SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy JOBS=${JOBS} \
 # 1. the toolkit itself, and the two tests the root build lists
 # 2. every self-contained C test project under tests/ (report in /reports/c-tests.md)
 # 3. the Python side (lifter unit tests, and the console pipelines' under consoles/, XBA-146), on pytest-xdist workers
-# PART splits that for parallel CI jobs (.github/workflows/linux.yml): all (default, everything, as Gitea runs it),
+# PART splits that for parallel CI jobs (.github/workflows/tests.yml): all (default, everything, as Gitea runs it),
 # python (1 and 3), or c-K/N (the K-th of N slices of 2, tools/run_c_tests.sh XBR_SHARD).
 # ccache (tools/run_c_tests.sh): the projects that rebuild the runtime share its objects within a run, and the cache
 # mount keeps them between runs on the same host (BuildKit, capped at CCACHE_MAXSIZE; a fresh GitHub runner starts

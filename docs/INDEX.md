@@ -1,13 +1,15 @@
 # Documentation Index
 
-Every document in the toolkit, in one place. The README's
-[Documentation](../README.md#documentation) section lists where to start; this
+Every document in the toolkit, in one place.
+[Development](DEVELOPMENT.md) says where to start; this
 page lists everything, and then the same pages again by the problem in front of
 you — because a title under bring-up rarely announces which subsystem it is
 stuck in.
 
 ## Start Here
 
+- [Development](DEVELOPMENT.md) — How XRecomp works, the repository map, how to build and test, where to help
+- [Demo title](../tools/demo_title/README.md) — Our own small Xbox program, to try the app without a game
 - [Getting Started](GETTING_STARTED.md) — End-to-end walkthrough from XBE to a running title
 - [Decompilation Guide](DECOMP.md) — Using the toolkit as a function splitter instead: one byte-exact `.s` per function, with signatures and the call graph
 - [Runtime Implementation Guide](runtime/README.md) — The four pillars every title needs: memory layout, kernel, graphics, input
@@ -66,6 +68,7 @@ One per stage, in the order you run them.
 - [D3D8LTCG Device Context](technical/d3d8ltcg-device-context.md) — Device field map, PB ring management, stub calling conventions
 - [Pushbuffer Executor](technical/pushbuffer-executor.md) — Executing a statically linked XDK D3D title's pushbuffer: DMA-engine walk, answering the title, fixed-function transform and lighting, anti-aliased surfaces, render back ends
 - [GPU Back End](technical/gpu-backend.md) — The pushbuffer drawn with GL 3.3 / GLES 3.0: vertex programs and fixed function as shaders, render targets on the GPU, present, internal resolution, aspect modes, frame cap and pacing, the default on Android, device checks
+- [Vulkan layer](technical/vulkan-layer.md) — `src/vk/`, what any console's Vulkan renderer stands on: device, memory, shaders and pipelines made in the background and kept on disk
 - [Frame Generation](technical/framegen.md) — LSFG frame generation: Vulkan compute bridge, shader cache from the user's Lossless.dll (DXBC translation), pacing of generated and real frames, cap and present-mode rules, fallback, licences and legal rules
 
 ### Preparing and checking a title
@@ -95,6 +98,7 @@ One per stage, in the order you run them.
 ## Android Port
 
 - [Android Port](android/README.md) — What the fork adds: NDK build, GLES, the app shell, one pack per title
+- [Devices](android/devices.md) — What each console needs (RAM, chip, GPU, disk) and Android handhelds, tested or estimated
 - [Android Toolchain](android/toolchain.md) — The NDK build, the embedded Prepare toolchain, CI gating and the signed APK
 - [Linux arm64 Baseline](android/baseline-arm64.md) — The toolkit on arm64 Linux first: what passes, what is expected to fail
 - [Android App Shell](android/app-shell.md) — Launcher, library, Controls, settings, in-game menu, dual screen, library check; each feature's device check

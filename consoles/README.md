@@ -162,7 +162,7 @@ the CLI, Prepare end to end). Design notes: [gba/tools/README.md](gba/tools/READ
 
 The ROM tests skip (exit 77) when their ROMs are not built, which is the case in the linux CI job (no Docker inside
 it, so no corpus). The homebrew corpus runs in the **homebrew job** instead (XBA-180), after the corpus build, through
-`tools/consoles/run_gba_packs.sh` in the linux job's deps image: ctest `gba_hb_*` and `gba_rc_hb_*`, then, with the
+`tools/consoles/run_gba_packs.sh` in the tests job's deps image: ctest `gba_hb_*` and `gba_rc_hb_*`, then, with the
 inputs from `tools/consoles/gba_test_inputs.sh` (XBA-193: the Cult-of-GBA BIOS built from source and jsmolka/gba-tests,
 both MIT, never committed or uploaded, cached in the host's Docker as the data image `xba-gba-inputs:<hash of the
 pins>`), `gba_hb_lle_*`, `gba_jsmolka_*` and their `gba_rc_*`, and since XBA-201 the mGBA suite's `gba_mgba*` /
@@ -170,7 +170,7 @@ pins>`), `gba_hb_lle_*`, `gba_jsmolka_*` and their `gba_rc_*`, and since XBA-201
 `python3 -m tools.prepare <prog>.gba` (a desktop pack), `gba_run --pack libtitle.so --lockstep --result` until the
 verdict, and a screenshot 30 frames later (`--ppm`, kept as PNG in the run's artefact `gba-corpus-screens`). A program
 fails on a failing result block, a lockstep difference, or a screenshot whose sha256 is not the one in
-`consoles/gba/tests/corpus_screens.sha256`. The GitHub mirror runs the same (`.github/workflows/linux.yml`,
+`consoles/gba/tests/corpus_screens.sha256`. The GitHub mirror runs the same (`.github/workflows/tests.yml`,
 gba-corpus). Locally, and to record new screenshots after an intended change (check the PNGs first):
 
 ```sh
@@ -237,7 +237,7 @@ The linux CI job has neither the BIOS, the corpus nor ps1-tests, so those tests 
 runs them (XBA-200): `tools/consoles/ps1_test_inputs.sh` keeps OpenBIOS and the ps1-tests release in the host's
 Docker as the data image `xba-ps1-inputs:<hash of the pins>` (about a second cached; cold, the BIOS build pulls
 PCSX-Redux's build image unless `xba-ps1-oracle` is there, and removes it again), then `tools/consoles/run_ps1_tests.sh`
-builds `consoles/ps1/tests` in the linux job's deps image and runs its whole ctest (177 tests: `ps1_hb_*`, `ps1_rc_*`,
+builds `consoles/ps1/tests` in the tests job's deps image and runs its whole ctest (177 tests: `ps1_hb_*`, `ps1_rc_*`,
 `ps1_jcz_*` with the GPU VRAM dumps, `ps1_hle_*`, states, rewind, cheats, `ps1_lockref_*` and the unit tests; about
 80 s). One that skips fails the job; `PS1_CI_EXCLUDE` (a ctest `-E` regex) can leave slow tests to local runs. The job
 also runs on a PR that touches `consoles/ps1/`; GitHub's `ps1-corpus` job does the same. The same locally:
@@ -485,7 +485,7 @@ build/n64/n64_runtime/n64_run build/n64-systemtest/n64-systemtest.z64 --tty --fr
 ```
 
 The linux CI job has no corpus, so its N64 ROM tests skip (77). The **homebrew job** runs them after the corpus build
-(`tools/consoles/run_n64_homebrew.sh`, the linux job's deps image, about 100 s cached; GitHub's `n64-corpus` the
+(`tools/consoles/run_n64_homebrew.sh`, the tests job's deps image, about 100 s cached; GitHub's `n64-corpus` the
 same): ctest `n64_runtime`, `n64_pack`, `n64_hb_*`, `n64_rc_hb_*`, `n64_(rc_)state_*`, `n64_rewind_hb_*` and
 `n64_cheats_hb_*` (29 tests; one that skips fails the job). The job also runs on a PR that touches `consoles/n64/`.
 Locally: `tools/consoles/build_homebrew.sh n64 build/homebrew && tools/consoles/run_n64_homebrew.sh build/homebrew`.

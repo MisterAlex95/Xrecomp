@@ -47,6 +47,7 @@ final class GameCard extends View {
     GameCard(Context c) {
         super(c);
         setFocusable(true);
+        setDefaultFocusHighlightEnabled(false);   // its ring is drawn here
         setClickable(true);
         lineP.setStyle(Paint.Style.STROKE);
         lineP.setStrokeWidth(2);
@@ -253,7 +254,7 @@ final class GameCard extends View {
         cloud.addRoundRect(new RectF(cx - 2.1f * u, cy + 0.1f * u, cx + 2.2f * u, cy + 1.2f * u), 0.55f * u, 0.55f * u,
                            Path.Direction.CW);
         fillP.setShader(null);
-        fillP.setColor(Theme.alpha(Theme.TEXT_BRIGHT, 0.9f));
+        fillP.setColor(Theme.alpha(Theme.ON_ART, 0.9f));
         c.drawPath(cloud, fillP);
         // The down arrow, in the art's own dark colour so it reads as cut out of the cloud.
         Path arrow = new Path();
@@ -304,7 +305,7 @@ final class GameCard extends View {
                 drawCloud(c, artR, side);
             } else {
             String s = initials.isEmpty() ? "?" : initials;
-            monoP.setColor(Theme.alpha(Theme.TEXT_BRIGHT, 0.94f));
+            monoP.setColor(Theme.alpha(Theme.ON_ART, 0.94f));
             monoP.setTextSize(side * 0.38f);
             float tw = monoP.measureText(s);
             if (tw > side * 0.8f)
@@ -328,7 +329,7 @@ final class GameCard extends View {
             fillP.setShader(null);
             fillP.setColor(0xB0000000);
             c.drawRoundRect(b, bh / 2, bh / 2, fillP);
-            badgeP.setColor(Theme.alpha(Theme.TEXT_BRIGHT, dim ? 0.6f : 0.94f));
+            badgeP.setColor(Theme.alpha(Theme.ON_ART, dim ? 0.6f : 0.94f));
             c.drawText(badge, b.left + Theme.S2, b.centerY() - (bm.ascent + bm.descent) / 2, badgeP);
         }
         if (!resume.isEmpty()) {
@@ -341,9 +342,9 @@ final class GameCard extends View {
             fillP.setShader(null);
             fillP.setColor(0xB0000000);
             c.drawRoundRect(b, bh / 2, bh / 2, fillP);
-            fillP.setColor(Theme.alpha(Theme.OK, dim ? 0.6f : 1f));
+            fillP.setColor(Theme.alpha(GamePalette.STOCK[GamePalette.OK], dim ? 0.6f : 1f));
             c.drawCircle(b.left + Theme.S2 + dot, b.centerY(), dot, fillP);
-            badgeP.setColor(Theme.alpha(Theme.TEXT_BRIGHT, dim ? 0.6f : 0.94f));
+            badgeP.setColor(Theme.alpha(Theme.ON_ART, dim ? 0.6f : 0.94f));
             c.drawText(resume, b.left + Theme.S2 + Theme.S1 + 2 * dot, b.centerY() - (bm.ascent + bm.descent) / 2,
                        badgeP);
         }
@@ -353,7 +354,7 @@ final class GameCard extends View {
             fillP.setShader(null);
             fillP.setColor(0xB0000000);
             c.drawCircle(cx, cy, r, fillP);
-            fillP.setColor(Theme.alpha(Theme.ACCENT, dim ? 0.6f : 1f));
+            fillP.setColor(Theme.alpha(GamePalette.STOCK[GamePalette.ACCENT], dim ? 0.6f : 1f));
             c.drawPath(Widgets.star(cx, cy + 1, r * 0.68f), fillP);
         }
         c.restore();

@@ -20,7 +20,7 @@ import android.graphics.RectF;
  * player finds them. They go to the pad through {@link Sink#overlay} (input_overlay.h); every pointer counts on its
  * own, and everything is released on ACTION_CANCEL, on detach (dismiss, onStop) and by {@link #releaseAll()}.
  */
-final class CompanionPanel extends PanelView {
+class CompanionPanel extends BoardPanel {
     /** Where the panel's buttons go: the native overlay in the game, a fake in the tests. */
     interface Sink {
         /** The overlay buttons now: wButtons bits, analog mask (bit i = bAnalogButtons[i] at 255). */
@@ -43,7 +43,7 @@ final class CompanionPanel extends PanelView {
     static final int BACK = 1, START = 2, WHITE = 3, BLACK = 4, LAUNCHER = 10, SCREENSHOT = 11, PERF = 12,
                      SHARE_LOG = 13, QUIT = 14, MENU = 15;
 
-    static final long DIM_MS = 10_000, FLASH_MS = 3000;
+    static final long GAME_DIM_MS = 10_000, FLASH_MS = 3000;
 
     private final Sink sink;
     private final Stats stats;
@@ -54,7 +54,12 @@ final class CompanionPanel extends PanelView {
     private long flashUntil;
 
     CompanionPanel(Context c, Sink sink, Stats stats) {
-        super(c, DIM_MS);
+        this(c, sink, stats, true);
+    }
+
+    /** centre: the old interface's six tools between the pad's columns (GamePanel has its own). */
+    CompanionPanel(Context c, Sink sink, Stats stats, boolean centre) {
+        super(c, GAME_DIM_MS);
         this.sink = sink;
         this.stats = stats;
         // Edge columns (next to the thumbs).
@@ -74,6 +79,8 @@ final class CompanionPanel extends PanelView {
                        c.getString(R.string.PANEL_HINT_L1));
         b.padAnalog = 1 << XB_BLACK;
         buttons.add(b);
+        if (!centre)
+            return;
         // Centre.
         buttons.add(new Button(LAUNCHER, Kind.TAP, 290, 150, 496, 400, PanelIcons.Icon.HOME,
                                c.getString(R.string.PANEL_LAUNCHER), null));
@@ -118,7 +125,8 @@ final class CompanionPanel extends PanelView {
     }
 
     boolean perfOn() {
-        return button(PERF).on;
+        Button b = button(PERF);
+        return b != null && b.on;
     }
 
     /** A short message in the status strip (« Screenshot saved »), for FLASH_MS. */
@@ -165,7 +173,7 @@ final class CompanionPanel extends PanelView {
             if (!flash.isEmpty()) {
                 drawStatus(c, 44, y, Theme.ACCENT, flash, Theme.TEXT);
             } else {
-                drawStatus(c, 44, y, Theme.ACCENT, fpsText, Theme.TEXT);
+                drawStatus(c, 44, y, Theme.ACCENT, speedText(fpsText, draws), Theme.TEXT);
             }
             if (!batteryText.isEmpty()) {
                 String s = ctx.getString(R.string.PANEL_BATTERY, batteryText);
@@ -174,7 +182,7 @@ final class CompanionPanel extends PanelView {
                 float w = text.measureText(s) + 30;
                 drawStatus(c, W / 2 - w / 2 + 40, y, 0, s, Theme.TEXT_DIM);
             }
-            String th = ctx.getString(thermalLabel(thermal));
+            String th = heatText(ctx.getString(thermalLabel(thermal)), temp);
             text.setTextSize(30);
             text.setTypeface(Theme.MEDIUM);
             float tw = text.measureText(th) + 30;
@@ -187,9 +195,29 @@ final class CompanionPanel extends PanelView {
             if (b.kind == Kind.PAD)
                 drawPad(c, b, dimmed);
             else
-                drawButton(c, b, dimmed);
+                drawTool(c, b, dimmed);
         }
-        if (!dimmed && perfOn()) {
+        if (!dimmed)
+            drawFigures(c);
+    }
+
+    protected void drawTool(Canvas c, Button b, boolean dimmed) {
+        drawButton(c, b, dimmed);
+    }
+
+    /** The status strip's two ends: the speed, the heat. */
+    protected String speedText(String fps, int draws) {
+        return fps;
+    }
+
+    protected String heatText(String heat, float temp) {
+        return heat;
+    }
+
+    /** The performance figures, when Perf is on. */
+    protected void drawFigures(Canvas c) {
+        Context ctx = getContext();
+        if (perfOn()) {
             text.setTypeface(Theme.REGULAR);
             text.setTextSize(30);
             text.setTextAlign(Paint.Align.CENTER);
@@ -203,7 +231,7 @@ final class CompanionPanel extends PanelView {
     }
 
     /** A pad button: the Xbox glyph (a white or black disc, a small oval for Back and Start), its name, its key. */
-    private void drawPad(Canvas c, Button b, boolean dimmed) {
+    protected void drawPad(Canvas c, Button b, boolean dimmed) {
         RectF r = b.r;
         float cx = r.centerX(), gy = r.centerY() - 78;
         if (dimmed) {

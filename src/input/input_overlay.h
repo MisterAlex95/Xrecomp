@@ -33,6 +33,10 @@ int xbox_InputOverlayGet(int port, XBOX_GAMEPAD *out, DWORD *seq);
 void xbox_InputOverlayMerge(DWORD port, XBOX_INPUT_STATE *state);
 int xbox_InputOverlayStandIn(DWORD port, XBOX_INPUT_STATE *state);
 
+/* How strong port 0 rumbles now as the title asked, 0..65535, with a pad that has motors or not
+ * (xinput_device.c). Any thread. */
+unsigned xbox_InputRumbleNow(void);
+
 #ifdef __cplusplus
 }
 #endif

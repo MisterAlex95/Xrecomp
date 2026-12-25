@@ -35,6 +35,17 @@ with the plain shell, use `fr.adserver.xrecomp.dev` in their `adb` paths and `ru
 | Assets | `selftest.xbe`: the synthetic XBE of `tools/conformance` (ours, no game content), copied in at build time for the [self-test](#self-test-in-the-app-process). |
 | Signing | Debug key generated once per toolchain image, so updates install in place while the image is cached. The release key will be a build secret, never in the repo. |
 
+
+## Xbox only
+
+The launcher shows the original Xbox only for now (Alex, 2026-12-24). `XboxOnly.DEFAULT = false` brings every console back.
+- Hidden: the other consoles' games (library, network sources, first start), their saved files in Storage, the settings
+  and touch layouts only they read, the N64 shader warm-up. Texts that name them have an
+  Xbox wording (`strings_xbox_only.xml`, `XboxOnly.text`).
+- Kept: their runtimes in the APK, their games in the index, their saves, packs and records; Saves › Export and the cloud
+  sync still take them. A console game's own app keeps working.
+- Tests run with every console (`xba.consoles=all`, build.gradle); `XboxOnlyTest` runs as the app ships.
+
 ## Check list on the device (Alex)
 
 1. `adb install -r xboxrecomp-shell.apk`, then `adb logcat -c && adb logcat -s xboxrecomp SDL AndroidRuntime DEBUG`.
@@ -762,6 +773,8 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 |---|---|---|
 | General › Start in the game | Off (default), On | none: a launcher preference (`game` SharedPreferences, `auto_start`) |
 | General › Sounds | On (default), Off | none: `ui_sound` |
+| General › Appearance (new interface only) | Dark (default), Light, Same as Android | none: `look` |
+| General › New interface | On (default), Off | none: `new_ui` ([The new interface](#the-new-interface)) |
 | General › Vibration | On (default), Off | none: `ui_haptics` |
 | General › Bottom screen (only with a second display) | Panel (default), Black, Off | none: [Dual screen](#dual-screen-ayn-thor), `GameStore.bottomScreen` |
 | General › Updates (not in a game's own app) | the last check as the value; A opens the Updates screen | none: [Updates](#updates), `app_update` SharedPreferences |
@@ -775,7 +788,7 @@ exist in the runtime and mean something to a player are offered. Graphics and Au
 | Graphics › Scale (all consoles; GBA, PS1, N64 only) | Keep shape (default), Whole pixels, Stretch | `RECOMP_SCALE=integer` / `stretch`; Keep shape writes nothing (the runtimes' `aspect`). A game can have its own ([Settings per console](#settings-per-console)) |
 | Graphics › Picture filter (all consoles; GBA, PS1, N64 only) | Console default (default: GBA sharp, PS1 and N64 smooth), Sharp, Smooth | `RECOMP_FILTER=nearest` / `linear`; Console default writes nothing. A game can have its own |
 | Graphics › Internal resolution (all consoles; PS1, N64 and Xbox) | Native (default), 2x, 4x, 8x (N64 Vulkan) | `RECOMP_UPSCALE=2` / `4` / `8`; Native writes nothing (the runtimes' 1x). XBA-184 / XBA-185 / XBA-237: the console draws N times its resolution; a PS1 or Xbox game stops at 4x, 8x is the N64 Vulkan renderer's. An Xbox game: the GPU renderer, and its own Resolution row (`RECOMP_GPU_SCALE`) wins when set. A PS1, N64 or Xbox game can have its own |
-| Graphics › Picture shader (all consoles) | None (default), Sharp bilinear, Scanlines, CRT, LCD grid, Edge smoothing (FXAA), Sharpen (CAS) | `RECOMP_SHADER=sharp` / `scanlines` / `crt` / `lcd` / `fxaa` / `cas`; None writes nothing. A picture larger than the screen (N64 / PS1 at 4x) is averaged whatever the choice (`RECOMP_PRESENT_DOWNSCALE=0` in recomp.cfg: off; no row). XBA-195: drawn by the console window at the screen's resolution, after the internal resolution and frame generation ([HOST_LAYER.md](../../src/platform/HOST_LAYER.md#picture-shaders-xba-195)); XBA-203: an Xbox game too (its presenter, after its resolution and frame generation; LCD grid draws none there). A game can have its own |
+| Graphics › Picture shader (all consoles) | None (default), Old film, Neon, Pocket console, Sharp bilinear, Scanlines, CRT, LCD grid, Edge smoothing (FXAA), Sharpen (CAS) | `RECOMP_SHADER=film` / `neon` / `pocket` / `sharp` / `scanlines` / `crt` / `lcd` / `fxaa` / `cas`; None writes nothing. A picture larger than the screen (N64 / PS1 at 4x) is averaged whatever the choice (`RECOMP_PRESENT_DOWNSCALE=0` in recomp.cfg: off; no row). XBA-195: drawn by the console window at the screen's resolution, after the internal resolution and frame generation ([HOST_LAYER.md](../../src/platform/HOST_LAYER.md#picture-shaders-xba-195)); XBA-203: an Xbox game too (its presenter, after its resolution and frame generation; LCD grid draws none there). A game can have its own |
 | Graphics › Shader strength (all consoles) | Shader default (default: scanlines and LCD 50 %, CRT 60 %), 25 %, 50 %, 75 %, 100 % | `RECOMP_SHADER_STRENGTH=25` / `50` / `75` / `100`. A game can have its own |
 | Graphics › CRT curvature (all consoles) | Off (default), Slight, Strong | `RECOMP_SHADER_CURVATURE=30` / `70`; only the CRT shader reads it. A game can have its own |
 | Graphics › LCD ghosting (all consoles; GBA, PS1, N64 only) | Off (default), Slight, Strong | `RECOMP_SHADER_GHOSTING=30` / `60`; only the LCD grid shader reads it. A game can have its own |
@@ -1459,20 +1472,21 @@ Device check: [framegen.md](../technical/framegen.md) and the Device checklist o
 
 ### Vulkan drivers
 
-The N64 Vulkan RDP can run on a Mesa Turnip driver instead of the system one (only the N64 Vulkan renderer, for
-now). **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
+The N64 Vulkan RDP and the Xbox's Vulkan renderer (`RECOMP_GPU=vulkan`, through `src/vk/host_vk_dev.c`) can run on a
+Mesa Turnip driver instead of the system one; OpenGL ES always uses the system's. **No driver is part of the app**: the player picks one from a list of public GitHub releases (or imports a
 zip), and it is downloaded into the app's own storage. `VkDriverIndex` makes the list and the download, `VkDrivers`
 keeps the drivers and the choice, `VkDriverStore` joins them (the `VkDriverIndex.Store` adapter, the readable
 texts), `LauncherActivity` draws the screen, `VkDriverShare` / `VkDriverProvider` hand the choice to a game's own
 app.
 
-**Settings › Graphics › Vulkan driver** (the last row of « All consoles »). The value is the default driver, the one
+**Settings › Graphics › Vulkan driver** (the last row of « All consoles »; under Renderer while the
+app shows the Xbox only). The value is the default driver, the one
 every game uses unless it has its own: **System** (the default), or its name and version (« Turnip … (Mesa 26.3.0) »);
-the description says it applies to the N64 Vulkan renderer for now, that a game can override it in its Options, and
-that a driver that does not work falls back to the device's driver, then the software renderer; when the default
+the description says which renderers use it, that a game can override it in its Options, and that a driver that does
+not work falls back to the device's driver, then the other renderer (Xbox: OpenGL ES; N64: software); when the default
 driver's last start went wrong, the description says how (below). A opens the Drivers screen.
 
-**A game's own driver** (per game, N64 games only for now): its Home › Options › **Vulkan driver** and the in-game
+**A game's own driver** (per game, N64 and Xbox games; an Xbox game has the row under Renderer): its Home › Options › **Vulkan driver** and the in-game
 menu › Settings › **Vulkan driver** cycle through « As in Settings (<the default's name>) » (the
 default), **System** (the device's driver whatever Settings says), and each installed driver. Saved at once in
 `files/settings/vk_driver_<KEY>` (the library key upper case, as `n64_pak_<KEY>`: a driver id, `system`, or
@@ -1502,7 +1516,7 @@ made while a game runs applies at its next start (the note says so). When the sc
 older than 24 h (or missing), the list is asked once by itself; nothing else is fetched.
 
 Last start (the native runtime's `vk_drivers/trying`, `vk_drivers/<id>.status` and `vk_drivers/last_start`,
-[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp)). Per driver: the runtime
+[environment variables](../runtime/environment-variables.md#custom-vulkan-driver-n64-rdp-xbox-vulkan-renderer)). Per driver: the runtime
 writes each start's status both to `last_start` (`<id> <status>`, the last start with any driver) and to
 `<id>.status` (that driver's own); the app reads `<id>.status` first, else `last_start` when its line names the driver
 (a file from an older runtime). With per-game choices two games can use two drivers, and `last_start` alone would
@@ -1886,6 +1900,52 @@ Use the Thor's gamepad for everything unless a step says touch.
 20. Send screenshots of Welcome, Choose your game, Read the game in place?, the import ring, Home, Settings, Manage
     and About, and the logcat lines (`launcher:`, `import:`, `recomp.cfg:`, `storage: game=...`). Say if the A /
     B buttons are swapped on the Thor (its « Xbox » / « Nintendo » layout setting changes the key codes the app sees).
+
+## The new interface
+
+Settings › General › **New interface** (`GameStore.newUi`, `new_ui` in the `game` preferences), on by default, after an
+update too: only a player who turned it off keeps the old interface (nothing else writes the key). It changes how the launcher looks and is arranged, never the player's
+data: games, `recomp.cfg`, saves and packs are the same files with it on or off. The setting acts at once.
+
+With it on:
+- **Appearance**: Dark (default), Light, or the same as Android (`GameStore.look`, `look`). `GamePalette.light` turns
+  any dark token set, stock or a game's own, into a legible light one (4.5:1 at least, `NewUiTest.lightIsLegible`).
+  The game process (in-game menu, second screen in a game) stays dark.
+- **Sizes for a finger**: `Theme.fit` raises rows, buttons and the footer so that they measure 48 dp on the real
+  screen (`TOUCH_DP`), whatever the stage's scale; text is never under 28 design pixels.
+- **Upright**: the launcher follows the device (`LauncherActivity.orientation`), on a stage 1080 wide
+  (`Theme.portrait`): tabs under the title, the description under the list. Games stay landscape.
+- **Errors in plain words** (`Trouble`): a failed Prepare says what happened and what to do; its code and the tool's
+  own message unfold under « Technical detail ». A note gives a readable reason (no room, no Internet, access refused,
+  missing file); the exact words are kept in Settings › Advanced › « Last problem ».
+- **Descriptions** no longer name `RECOMP_*` variables, but on the Advanced tab, on a line of their own.
+- **Library in rows** (`ShelvesView`, `LibraryShelves`): « Continue », then a row per state, per console or by name
+  (L1 / R1). A long row is crossed letter by letter (L2 / R2, held to go on, or the letters under the finger); Y
+  searches; Options › View has the grid, with a filter by state. One view draws what is on screen only. A game without
+  a picture gets a poster drawn from its name (`Poster`). Each card says its state in words, with a mark and a colour;
+  a white frame goes round the selected card, its name and its state. While a game is prepared, its percentage is in the
+  top right corner.
+- **A game's page** (`LauncherActivity.pageHero`, `pageSections`): its picture behind its name and its buttons, its
+  saved games with their pictures (`SlotFile` reads the header and the picture of `files/save/<key>/*.st`, nothing
+  else; the in-game menu loads them), then a tile for its settings, controls, saves, cheats, files and journal. A game
+  not prepared yet has the four stages of its preparation in place of its saved games. Y opens the game's settings.
+- **Game settings**: Settings, Expert (all the options), This game. Settings is one screen (`Widgets.Mosaic`): the
+  before / after picture, the three profiles beside it, then a tile for each of the few options that matter (A goes to
+  its next value) and one to Expert. The resolution is in Expert; « As in Settings » and « Your own settings » are in
+  This game. What the focused tile does is said at the right of the footer. The three profiles
+  (`GameProfile`: Battery saver, Balanced, Best picture) are one key of the game's file, `XRECOMP_PROFILE`, read by
+  `ShellActivity` and the in-game menu: their values go between the game's own and Settings', and are never written.
+  What the player set for the game always wins and is named; so is a value of Settings that the profile replaces in this
+  game. No profile caps the frame rate: a fixed 30 slows down a game whose logic follows its frames. With the new
+  interface off, a profile is ignored.
+- **Before / after** (`CompareView`): the console's own resolution on the left, the choice on the right, on a picture of
+  the game (a kept frame, a saved game's, its cover) or on an example that says it is one. A simulation, not a render.
+- **In-game menu** (`GameMenu.band`): a band at the bottom, the game in sight above it. Its actions are side by side
+  (left / right, A): Resume, Save, Load, Fast forward, Picture, Sound, More, Quit. Picture and Sound open the settings
+  at their row; More has all the drawer's other pages. The saved games are in sight under the actions, with their
+  pictures. Settings and the other pages are lists, whose values left / right step as before.
+- **Second screen on the library** (`RowsPanel`): the selected game and its action, the plan of the rows (a tap goes to
+  one), the game being prepared. The other screens, and the panel in a game, are unchanged.
 
 ## Game library
 
@@ -2723,6 +2783,26 @@ found » stays on Home only (most played games have some). Without the toolchain
 Variants: images with the same title ID are one game; the active one is the record's source, else the most recently
 modified.
 
+### Real state of a game
+
+With the new interface on ([below](#the-new-interface)), a card says how the game really plays, not only whether it is
+prepared. `PlayState` is computed from the chip and from `PlayEvidence`: the last line of the game in the library
+check's report (`check/compat-results.jsonl`) and how its last sessions went (`files/play_evidence.json`, written when
+a session closes, whatever the interface).
+
+| State | When |
+|---|---|
+| Ready | prepared, and the check graded it `responsive` or `sustained`, or one session lasted 10 minutes or more |
+| Ready · not tried yet | prepared, nothing known: no check, no session of 90 s |
+| Preparing | preparing, queued, importing or downloading |
+| To prepare | not prepared, not imported, on the network, or its preparation failed (the card then says so) |
+| Only starts | the check graded it `boots` or `renders` |
+| Does not work | graded lower, or its last two starts crashed within 90 s |
+| Files not found | the folder or image is gone, or cannot be read |
+
+Evidence older than the pack (`built_at`) is dropped: a new preparation is another build. A title the check could not
+start (« not booted ») has no grade.
+
 ### Home of a library game
 
 Home shows the **selected** game (`Library.Games.selected`): its folder, state, title ID, title, play time. B goes
@@ -3376,12 +3456,18 @@ seconds are: the slow parts of the run.
 | `stage_<name>_ms` | millisecond | each stage of the runtime's perf line, and its rest (`stage_other_ms`, `stage_guest_ms`) |
 | `run_seconds` | second | time played (holds left out) |
 | Xbox 360: `gpu_ms`, `gpu_cpu_ms`, `gpu_wait_ms`, `resolve_ms`, `resolve_read_ms`, `resolve_write_ms`, `guest_cpu_ms`, `turns`, `gpu_time_ms` | ms (turns: none) | per guest frame: the perf line's gpu field (its thread CPU time and the rest, waiting), resolves, perf2's guest CPU and scheduler turns, the GPU timer when the driver has one |
+| Xbox: `guest_cpu_ms`, `exec_cpu_ms`, `apu_cpu_ms`, `other_cpu_ms` | millisecond | per frame: the CPU time (work, no waiting) of the title's threads together, of the thread that runs the GPU commands, of the sound, and of the rest of the process (the driver's threads, the window, the app). `guest_ms` is a wall time and mixes work and waiting: compare these |
+| Xbox: `draws`, `arrays_made`, `sent_kb`, `hashed_kb` | none | per frame: draw calls, vertex arrays created, bytes sent to the GL driver (textures, vertices, indices) and bytes hashed to find what changed, in KB |
+| Xbox, Vulkan: `gpu_time_ms` | millisecond | per frame: the time the GPU worked (Vulkan timestamps, idle time left out). Near the frame's time: the GPU is what limits. Not there with OpenGL |
+| Xbox: `rss_mb` | none | the process's memory in RAM at the window's end, in MB (the GPU's own allocations are not all in it) |
+| Benchmark: `battery_c`, `thermal` | none | the battery's temperature (°C) and Android's thermal status (0 none … 6) as the window ended |
 | N64: `rsp_ms`, `rsp_share_pct` | ms, percent | the RSP's time per N64 frame and its share of the wall time, over the run (not in a Benchmark) |
 
 Tags: `console`, `game_key` (the library key, as the crash reports), `device`, `android`, `abi`, `toolkit` (the
 pack's toolkit digest, 12 characters), `runtime` (the perf line's prefix), `benchmark` (`0` / `1`), `end` (`exited` /
 `abnormal`; a run), `state` (the Benchmark's state: a hash, or `boot`), `samples`, and the Xbox 360's `gpu_thread`
-(`on` / `off`) and `resolve_mode` (`eager` / `lazy`). Release and environment as the other reports. No title, path,
+(`on` / `off`) and `resolve_mode` (`eager` / `lazy`), the Xbox's `opt_off` (`none`, or the optimisation Compare turned
+off) and, for a comparison's pass, `compare` (8 random hex digits, the same for its passes) and `pass` (1, 2, …). Release and environment as the other reports. No title, path,
 file name, pid or install id.
 
 **Benchmark.** The page says what it does and where it starts from. **Start**:
@@ -3397,6 +3483,33 @@ game's next frame (`MenuNative.nativeBenchMark`); each second the menu asks the 
 15 min on the wall clock). Then the menu opens on the result: « 59.8 fps (5 %: 57.0) · p99 17.1 ms » (shown fps
 median, 5th percentile, frame time p99), what Send gives, **Send the result**, Back. Input is not blocked: the
 player is asked to leave the controls alone (the library check's pad script is not used here).
+
+**Compare the optimisations** (the Benchmark page; only for a game whose runtime offers some, the Xbox today, and with a
+save state). It answers « does this optimisation help on this device? » in one APK, on one scene. The newest state is
+loaded before each pass with everything on (`none`) or one optimisation off, there and back: `none, geom, words, words, geom,
+none` with these two, so each setting is measured twice and a device that warms up weighs on both alike. A pass plays
+10 s that do not count (caches and shaders after the load), then the Benchmark's 60 s. The result shows both passes of
+each setting; **Send the result** posts every pass as its own `game` transaction (`compare`, `pass`, `opt_off`). Two
+passes of the same setting that differ as much as the two settings do mean no conclusion.
+- The defaults do not change: everything is on before, after, and when the comparison stops.
+- It waits while the menu is open or the app is away; a refused load is tried again, 10 times, a second apart; it stops
+  when the state is saved over, or from the menu (Benchmark › Stop the benchmark).
+- The optimisations: `src/platform/host_measure.h` (`HOST_OPT_*`). `geom`: the Xbox renderer's geometry caches
+  ([gpu-backend.md](../technical/gpu-backend.md), `RECOMP_GPU_GEOM_CACHE=0`). `words`: the pushbuffer's data words taken by runs
+  ([pushbuffer-executor.md](../technical/pushbuffer-executor.md#data-words-by-runs), `RECOMP_PB_RUNS=0`). `vulkan`, or `opengl`
+  when the player chose Vulkan: not an optimisation but the other renderer ([gpu-backend.md](../technical/gpu-backend.md#vulkan-experimental)),
+  shown « With Vulkan »; when it cannot start or is lost, its passes are left out and the comparison goes on. A new one adds its bit, its name, a
+  `host_opt_offer`, and reads `host_opt_on` where it acts; it must be safe to switch at any moment.
+
+Check on the device (Alex), Compare:
+1. An Xbox game, in a busy scene: menu › save a state, then menu › **Benchmark** › **Compare the optimisations**
+   (« 8 passes, about 10 min »). Leave the controls. Each pass starts with « Comparison: pass 1 of 8 … » and the same
+   scene.
+2. At the end the menu shows « Everything on: … » « Without geom: … », « Without words: … » and « With Vulkan: … », two figures each
+   (no « With Vulkan » line: this device could not run it, say so with the log). **Send the result**.
+3. Start it again, open the menu, Benchmark › **Stop the benchmark**: the game goes on, no pass follows.
+4. Game settings › Graphics › **Renderer** › **Vulkan (experimental)**, start the game: the picture is the same as with GPU.
+   Note anything wrong with a screenshot, then set the renderer back to Auto.
 
 Check on the device (Alex):
 1. Settings › Advanced › Privacy › Send reports automatically **on**, Wi-Fi. Play a game 2 minutes, menu › Quit.
@@ -3542,6 +3655,59 @@ a **companion panel** goes on the other one. On a single-screen device nothing o
 - Burn-in (AMOLED): pure black background; after 10 s without a touch the panel dims to faint outlines (the
   Preparing panel: after 30 s, to the percentage alone); the whole layout moves by a few pixels each minute. The touch
   that wakes a dimmed panel presses pad buttons but fires no action.
+
+### The panels of the new interface
+
+With the new interface (`GameStore.newUi`), every screen has its panel, in the new style and in the dark or light look
+(`BoardPanel`: tiles, texts, the preparing strip; a dimmed panel is always black). The old interface keeps its panels.
+
+| Top screen | Bottom screen |
+|---|---|
+| Library in rows, search | `RowsPanel`: the rows to jump to, the selected game |
+| Library as a grid, game page | `PagePanel`: the art, the state, Play and the game's own actions (the page's tiles) |
+| Preparing | `PreparingPanel`: the step, the progress, « Keep browsing » (the top screen goes back to the library) |
+| Any other screen while a game is prepared | its own panel with a strip: the step and the progress |
+| Prepare or launch failed | `PagePanel`: the reason, Retry, Share log, Back |
+| Settings of the app or of a game | `ExplainPanel`: the setting's name, value (− / +), explanation, before / after picture |
+| In game, menu open or not | `GamePanel`: save, load, fast forward, screenshot, sound, menu, launcher, performance, log, quit |
+
+- One composition for all: the game's picture over the width (`BoardPanel.backdrop`), one main action as a wide pill,
+  the rest as round buttons, large figures. A row of the library shows its first game's picture.
+- `GamePanel` extends `CompanionPanel`: the console's own touch buttons stay under the same thumbs and the dimming is
+  unchanged; the middle shows the last saved picture (else the cover), the time played, Save as the main action (Menu for
+  a game without save states). Save and Load open a page of slots; writing over a filled slot and loading one need a hold, as does Quit. A function the
+  game does not have says so instead of doing nothing.
+- Nothing is only on the bottom screen: each action is also on the top one. The window is not focusable, so the pad
+  stays on the top screen; an action taken below closes an open sheet first (`LauncherActivity.fromPanel`).
+- Tests: `SecondScreenTest` (captures `second-*.png`).
+
+### The gallery
+
+In a game, with the new interface, the page of tools comes first, then the panels the player chose: three at most, in
+his order (Settings › General › Bottom screen panels; `PanelChoice`, file `bottom_panels`). A swipe along the top edge
+of the bottom screen goes to the next one; small dots there say which, for 3 s after a touch. The rest of the screen
+belongs to the page: a finger on a pad button never changes it. The stand-in pad stays plugged from one page to the
+next (`Gallery`).
+
+- One panel, one class (`PanelModule`), the same input for all: `GamePanel.Game` (the picture and a small copy of it, the
+  title, the time played, paused or not, the saved games). Nothing in it knows which game or console runs.
+- One view is in the tree at a time: a panel out of sight is dropped, and copies, timers and drawings stop with it. The
+  same when the game is paused or the panel dimmed.
+- One budget (`PanelBudget`, one sample a second): the game below 93 % of its usual speed for 5 s gives the simple panel,
+  then none; if the speed does not come back, the panel was not the cause and it returns. A warm device or the battery
+  saver give the simple one, a hot device none until it has been cooler for 30 s. logcat: `shell: bottom screen panel …`.
+
+| Panel | What it does | Simple |
+|---|---|---|
+| Ambience (`AmbiencePanel`) | Soft lights in the colours of the picture's bottom edge (a 16 x 4 copy, `PixelCopy`, 4 a second), the time, the battery and what is left of it when the device says so | The colours of the game's last picture, no copy |
+| Disc (`DiscPanel`) | The game's picture on a disc that turns (20 drawings a second), the time played, the ring for the present hour; a touch pauses the game and opens its menu above, another goes on | The disc stands still |
+| Controller (`PadPanel`, `PadWatch`) | The pad, what is pressed lights up; drawn on a change only, 30 times a second at most. The buttons are the pad's own, read as the events pass, never taken | 10 a second |
+| Filters (`FiltersPanel`, `FilterPictures`) | The middle of the game's last frame through each picture filter, four at a time (a swipe shows the others); a touch puts one on at once, for this game, like the menu's row. A still picture, made on a worker, again every 20 s. Only the filters the game can be drawn with: an Xbox game has no LCD grid | One picture when it opens |
+| Detached parts (`PartsPanel`, `PanelZones`) | Up to four parts of the game's picture, each circled with a finger on a copy of it, large and live; the first is the largest, and one dragged onto another changes places with it. The part of the picture itself stays visible, or is blurred or covered on the top screen while the panel shows (`CoverView`, a view over the game's surface and under the menu: the game's own picture is not changed). Kept per game and per shape of the picture's surface (`files/settings/zones_<TITLEID>`), as fractions, so any resolution will do | `PixelCopy` of those parts only, never more pixels than the picture has there and at most 480 000 in all, 30 a second (15 in the simple one), drawn once when all are there; none before a part is chosen or while the game is paused |
+| Touch surface (`SurfacePanel`, `Aim`) | A pad to look around with a finger: how fast it slides is how far the right stick is pushed, at a speed from 1 to 10 (`files/settings/surface_speed`); four buttons the player chooses for each game (`surface_<TITLEID>`), the console's own names. Added to the real pad through `OverlayMixer`; a finger that stops or lifts, the menu and another panel let everything go. On a console without a second stick, the buttons only | Nothing without a finger; 60 steps a second while one slides |
+| Souvenirs (`SouvenirsPanel`, `Album`) | Pictures of the game, laid out like prints with the time they were taken: one every five minutes while this panel is up, not a black screen nor the last one again. Touched, one comes large and can be deleted; the table touched, taking them can be turned off (`files/settings/souvenirs`: `off`) or all of the game's deleted. On this device only (`files/souvenirs/<TITLEID>/<ms>.jpg`, out of any backup): at most 40 and 10 MB a game, 200 MB in all, the oldest ones go | One frame every five minutes (every 30 s while there is nothing worth keeping), made small off the UI thread; four pictures in memory |
+| Companion (`PetPanel`) | A small creature: it jumps when the game shakes the pad (`CompanionNative.nativeRumble`, the last rumble asked for, `src/input/rumble_note.h`), looks where the left stick goes, sleeps while the game is paused, says when the device is hot or its battery under 15 %. A touch on it opens the page of tools | Ten looks a second at the rumble and the stick, drawn again only when something changes, 30 a second for a jump of 0.4 s; the simple one never jumps |
+| Reflection (`ReflectionPanel`; test builds only, `PanelChoice.trial`) | The middle of the game's picture upside down, as in dark water that moves a little; a finger makes rings that push it aside | One copy of 207 x 180 (`PixelCopy`) and one drawing, 20 a second, bent on the graphics chip along a grid of 12 x 72; the simple one 10 a second, on still water without rings; nothing while the game is paused |
 
 ### The setting « Bottom screen »
 

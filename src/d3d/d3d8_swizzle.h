@@ -131,20 +131,82 @@ static inline uint32_t swizzle_offset(uint32_t x, uint32_t y,
 }
 
 
-/**
- * Unswizzle a texture from Xbox swizzled (Z-order/Morton) layout
- * to linear row-major layout suitable for D3D11.
+/* One step along a coordinate already deposited into its mask, from Fabian Giesen's masked increment (as xemu). */
+static inline uint32_t swizzle_step(uint32_t off, uint32_t mask)
+{
+    return (off - mask) & mask;
+}
+
+/* In an image at least 4 texels wide and high, 16 texels in a row are a 4x4 square, two by two:
+ *     0  1  4  5
+ *     2  3  6  7
+ *     8  9 12 13
+ *    10 11 14 15
+ * so a square is eight copies of two texels, where texel by texel it is sixteen offsets and sixteen copies.
  *
- * Uses the masked-increment trick from xemu (Fabian Giesen):
- *   off_x = (off_x - mask_x) & mask_x
- * This increments through only the bits belonging to X's mask,
- * avoiding per-pixel swizzle_offset() recomputation.
+ * Four rows of n texels (a multiple of 4), between the swizzled image at `swz` and `lin`, whose rows are `pitch` bytes
+ * apart. *ox: the deposited x of the first texel, moved past the last; oy: the deposited y of the first row, a multiple
+ * of 4. mask_x: xbox_swizzle_masks'. bpp: 1, 2 or 4. */
+#define XBOX_SWIZZLE_ROWS4(BYTES, COPY)                                                                      \
+    for (x = 0; x < n; x += 4) {                                                                             \
+        size_t s = (size_t)(*ox | oy) * (BYTES) / 2;                                                         \
+        size_t d = (size_t)x * (BYTES) / 2;                                                                  \
+        COPY(s, d, BYTES);                COPY(s + 2 * (BYTES), d + (BYTES), BYTES);                         \
+        COPY(s + (BYTES), d + pitch, BYTES);      COPY(s + 3 * (BYTES), d + pitch + (BYTES), BYTES);         \
+        COPY(s + 4 * (BYTES), d + 2 * pitch, BYTES); COPY(s + 6 * (BYTES), d + 2 * pitch + (BYTES), BYTES);  \
+        COPY(s + 5 * (BYTES), d + 3 * pitch, BYTES); COPY(s + 7 * (BYTES), d + 3 * pitch + (BYTES), BYTES);  \
+        *ox = swizzle_step(*ox, mask_x & ~15u);                                                              \
+    }
+#define XBOX_SWIZZLE_OUT(s, d, n) memcpy(lin + (d), swz + (s), (n))
+#define XBOX_SWIZZLE_IN(s, d, n) memcpy(swz + (s), lin + (d), (n))
+
+static inline void xbox_unswizzle_rows4(uint8_t *__restrict lin, size_t pitch, const uint8_t *__restrict swz,
+                                        uint32_t n, uint32_t *ox, uint32_t oy, uint32_t mask_x, uint32_t bpp)
+{
+    uint32_t x;
+
+    /* BYTES: two texels' */
+    if (bpp == 4) {
+        XBOX_SWIZZLE_ROWS4(8, XBOX_SWIZZLE_OUT)
+    } else if (bpp == 2) {
+        XBOX_SWIZZLE_ROWS4(4, XBOX_SWIZZLE_OUT)
+    } else {
+        XBOX_SWIZZLE_ROWS4(2, XBOX_SWIZZLE_OUT)
+    }
+}
+
+static inline void xbox_swizzle_rows4(uint8_t *__restrict swz, const uint8_t *__restrict lin, size_t pitch,
+                                      uint32_t n, uint32_t *ox, uint32_t oy, uint32_t mask_x, uint32_t bpp)
+{
+    uint32_t x;
+
+    if (bpp == 4) {
+        XBOX_SWIZZLE_ROWS4(8, XBOX_SWIZZLE_IN)
+    } else if (bpp == 2) {
+        XBOX_SWIZZLE_ROWS4(4, XBOX_SWIZZLE_IN)
+    } else {
+        XBOX_SWIZZLE_ROWS4(2, XBOX_SWIZZLE_IN)
+    }
+}
+#undef XBOX_SWIZZLE_ROWS4
+#undef XBOX_SWIZZLE_OUT
+#undef XBOX_SWIZZLE_IN
+
+/* Can an image of this size be walked by xbox_*swizzle_rows4? */
+static inline int xbox_swizzle_by4(uint32_t width, uint32_t height, uint32_t bpp)
+{
+    return width >= 4 && height >= 4 && !((width | height) & 3) && (bpp == 1 || bpp == 2 || bpp == 4);
+}
+
+/**
+ * Unswizzle a texture from Xbox swizzled (Z-order/Morton) layout to linear
+ * row-major layout.
  *
  * @param dst       Destination buffer (linear layout).
  * @param src       Source buffer (swizzled layout).
  * @param width     Texture width in pixels (must be power of 2).
  * @param height    Texture height in pixels (must be power of 2).
- * @param bpp       Bytes per pixel (1, 2, or 4).
+ * @param bpp       Bytes per pixel.
  */
 static inline void xbox_unswizzle_rect(void *dst, const void *src,
                                         uint32_t width, uint32_t height,
@@ -152,36 +214,19 @@ static inline void xbox_unswizzle_rect(void *dst, const void *src,
 {
     const uint8_t *s = (const uint8_t *)src;
     uint8_t *d = (uint8_t *)dst;
-    uint32_t mask_x, mask_y;
+    uint32_t mask_x, mask_y, x, y, ox, oy = 0;
 
     xbox_swizzle_masks(width, height, &mask_x, &mask_y);
-
-    uint32_t off_y = 0;
-    for (uint32_t y = 0; y < height; y++) {
-        uint32_t off_x = 0;
-        uint8_t *dst_row = d + y * width * bpp;
-        for (uint32_t x = 0; x < width; x++) {
-            uint32_t swiz_off = (off_y + off_x) * bpp;
-
-            switch (bpp) {
-            case 1:
-                dst_row[x] = s[swiz_off];
-                break;
-            case 2:
-                ((uint16_t *)dst_row)[x] = *(const uint16_t *)(s + swiz_off);
-                break;
-            case 4:
-                ((uint32_t *)dst_row)[x] = *(const uint32_t *)(s + swiz_off);
-                break;
-            default:
-                memcpy(dst_row + x * bpp, s + swiz_off, bpp);
-                break;
-            }
-
-            off_x = (off_x - mask_x) & mask_x;  /* masked increment */
+    if (xbox_swizzle_by4(width, height, bpp)) {
+        for (y = 0; y < height; y += 4, oy = swizzle_step(oy, mask_y & ~15u)) {
+            ox = 0;
+            xbox_unswizzle_rows4(d + (size_t)y * width * bpp, (size_t)width * bpp, s, width, &ox, oy, mask_x, bpp);
         }
-        off_y = (off_y - mask_y) & mask_y;  /* masked increment */
+        return;
     }
+    for (y = 0; y < height; y++, oy = swizzle_step(oy, mask_y))
+        for (x = 0, ox = 0; x < width; x++, ox = swizzle_step(ox, mask_x))
+            memcpy(d + ((size_t)y * width + x) * bpp, s + (size_t)(ox | oy) * bpp, bpp);
 }
 
 /**
@@ -194,36 +239,19 @@ static inline void xbox_swizzle_rect(void *dst, const void *src,
 {
     const uint8_t *s = (const uint8_t *)src;
     uint8_t *d = (uint8_t *)dst;
-    uint32_t mask_x, mask_y;
+    uint32_t mask_x, mask_y, x, y, ox, oy = 0;
 
     xbox_swizzle_masks(width, height, &mask_x, &mask_y);
-
-    uint32_t off_y = 0;
-    for (uint32_t y = 0; y < height; y++) {
-        uint32_t off_x = 0;
-        const uint8_t *src_row = s + y * width * bpp;
-        for (uint32_t x = 0; x < width; x++) {
-            uint32_t swiz_off = (off_y + off_x) * bpp;
-
-            switch (bpp) {
-            case 1:
-                d[swiz_off] = src_row[x];
-                break;
-            case 2:
-                *(uint16_t *)(d + swiz_off) = ((const uint16_t *)src_row)[x];
-                break;
-            case 4:
-                *(uint32_t *)(d + swiz_off) = ((const uint32_t *)src_row)[x];
-                break;
-            default:
-                memcpy(d + swiz_off, src_row + x * bpp, bpp);
-                break;
-            }
-
-            off_x = (off_x - mask_x) & mask_x;
+    if (xbox_swizzle_by4(width, height, bpp)) {
+        for (y = 0; y < height; y += 4, oy = swizzle_step(oy, mask_y & ~15u)) {
+            ox = 0;
+            xbox_swizzle_rows4(d, s + (size_t)y * width * bpp, (size_t)width * bpp, width, &ox, oy, mask_x, bpp);
         }
-        off_y = (off_y - mask_y) & mask_y;
+        return;
     }
+    for (y = 0; y < height; y++, oy = swizzle_step(oy, mask_y))
+        for (x = 0, ox = 0; x < width; x++, ox = swizzle_step(ox, mask_x))
+            memcpy(d + (size_t)(ox | oy) * bpp, s + ((size_t)y * width + x) * bpp, bpp);
 }
 
 /**
@@ -246,6 +274,15 @@ static inline uint32_t xbox_swizzle_offset_3d(uint32_t x, uint32_t y, uint32_t z
     return pos;
 }
 
+/* The bits of a volume's offset each coordinate takes: xbox_swizzle_offset_3d(x, y, z) is the three deposits. */
+static inline void xbox_swizzle_masks_3d(uint32_t width, uint32_t height, uint32_t depth,
+                                         uint32_t *mask_x, uint32_t *mask_y, uint32_t *mask_z)
+{
+    *mask_x = xbox_swizzle_offset_3d(~0u, 0, 0, width, height, depth);
+    *mask_y = xbox_swizzle_offset_3d(0, ~0u, 0, width, height, depth);
+    *mask_z = xbox_swizzle_offset_3d(0, 0, ~0u, width, height, depth);
+}
+
 /**
  * Unswizzle a volume texture (swizzled Z-order layout) into linear,
  * z-slice-major order: dst is (z*slices + linear_2d(y,x)).
@@ -256,13 +293,14 @@ static inline void xbox_unswizzle_box(void *dst, const void *src,
 {
     const uint8_t *s = (const uint8_t *)src;
     uint8_t *d = (uint8_t *)dst;
-    uint32_t x, y, z;
+    uint32_t x, y, z, mx, my, mz, ox, oy, oz = 0;
     size_t face_size = (size_t)width * height * bpp;
 
-    for (z = 0; z < depth; z++) {
-        for (y = 0; y < height; y++) {
-            for (x = 0; x < width; x++) {
-                uint32_t swiz = xbox_swizzle_offset_3d(x, y, z, width, height, depth);
+    xbox_swizzle_masks_3d(width, height, depth, &mx, &my, &mz);
+    for (z = 0; z < depth; z++, oz = swizzle_step(oz, mz)) {
+        for (y = 0, oy = 0; y < height; y++, oy = swizzle_step(oy, my)) {
+            for (x = 0, ox = 0; x < width; x++, ox = swizzle_step(ox, mx)) {
+                uint32_t swiz = ox | oy | oz;
                 memcpy(d + (size_t)z * face_size + ((size_t)y * width + x) * bpp,
                        s + (size_t)swiz * bpp, bpp);
             }
@@ -280,13 +318,14 @@ static inline void xbox_swizzle_box(void *dst, const void *src,
 {
     const uint8_t *s = (const uint8_t *)src;
     uint8_t *d = (uint8_t *)dst;
-    uint32_t x, y, z;
+    uint32_t x, y, z, mx, my, mz, ox, oy, oz = 0;
     size_t face_size = (size_t)width * height * bpp;
 
-    for (z = 0; z < depth; z++) {
-        for (y = 0; y < height; y++) {
-            for (x = 0; x < width; x++) {
-                uint32_t swiz = xbox_swizzle_offset_3d(x, y, z, width, height, depth);
+    xbox_swizzle_masks_3d(width, height, depth, &mx, &my, &mz);
+    for (z = 0; z < depth; z++, oz = swizzle_step(oz, mz)) {
+        for (y = 0, oy = 0; y < height; y++, oy = swizzle_step(oy, my)) {
+            for (x = 0, ox = 0; x < width; x++, ox = swizzle_step(ox, mx)) {
+                uint32_t swiz = ox | oy | oz;
                 memcpy(d + (size_t)swiz * bpp,
                        s + (size_t)z * face_size + ((size_t)y * width + x) * bpp, bpp);
             }
@@ -299,6 +338,10 @@ static inline void xbox_swizzle_box(void *dst, const void *src,
  * decoded block and the texels beside it have to agree what a 5-bit red is. */
 static inline uint32_t d3d8_expand_channel(uint32_t v, uint32_t bits)
 {
+    /* The widths textures have, without the division: the same values (tests/nv2a_swizzle), in 16 bits. */
+    if (bits == 4) return v * 17u;
+    if (bits == 5) return v * 1053u >> 7;
+    if (bits == 6) return (v * 259u + 3u) >> 6;
     return v * 255u / ((1u << bits) - 1u);
 }
 

@@ -16,6 +16,7 @@
  *   sharp       a black / white edge in a 300x225 frame (4.27x) blends over fewer columns than the linear plain copy
  *   linear      that plain copy
  *   lcd         no LCD grid for an Xbox: drawn as none, none active
+ *   film, neon, pocket   the colour presets: the grey and the red as their matrices make them
  *   fxaa, cas   the edge smoothing and sharpening presets: active, the flat grey as it is, the red block red (the
  *               swap of SDL's opengles2 textures through their neighbour taps)
  *   override    RECOMP_XBOX_SHADER=scanlines wins over RECOMP_SHADER=crt
@@ -28,6 +29,8 @@
  *               Under opengles2 the desktop GL back end cannot share: the frame comes as pixels, the same picture
  *   gpuoverlay  the perf overlay (RECOMP_OVERLAY=1) drawn over a zero-copy frame
  *   gpuscan     scanlines drawn from a zero-copy frame
+ *   gpuvkneon   the neon preset over that image
+ *   gpuvk       the grey frame as an image of Vulkan's (src/vk/host_vk_share.h), when C++ and a device are there
  *   gpuoff      RECOMP_GPU_ZERO_COPY=0: no sharing, the frame comes as pixels, the same picture
  *   keys        XBA-278, the window's own keys: F12 writes the frame shown (grey) to RECOMP_SCREENSHOT_DIR, F11 and
  *               Alt+Enter toggle fullscreen
@@ -43,11 +46,16 @@
 #include "platform/host_shader_progress.h"
 
 #include <SDL.h>
+#include <math.h>
 #if defined(__linux__)
 #include <epoxy/gl.h>    /* gpu, gpuoverlay: a stand-in for the GL back end (Linux, libepoxy as src/gpu) */
 #define ZC_CASES 1
 #else
 #define ZC_CASES 0
+#endif
+
+#if ZC_VULKAN
+#include "vk/host_vk_share.h"
 #endif
 
 #include <dirent.h>
@@ -165,6 +173,24 @@ static int shot(const uint32_t *px, int w, int h, uint32_t format, Ppm *out)
         return 0;
     }
     return 1;
+}
+
+/* The colour presets: their matrices in linear light, worked out beside the shader: what the grey and the red become. */
+static void check_colours(const Ppm *p, int preset)
+{
+    static const int want[3][2][3] = { { { 128, 128, 128 }, { 127, 127, 127 } },
+                                       { { 179, 144, 194 }, { 255, 0, 188 } },
+                                       { { 124, 170, 107 }, { 137, 173, 105 } } };
+    int k = preset - HOST_SHADER_FILM, bad = 0;
+
+    CHECK(xbox_FramebufferWindowShaderActive() == preset);
+    for (int c = 0; c < 3; c++) {
+        for (int y = 200; y < WH; y += 3)
+            for (int x = 200; x < WW; x += 3)
+                bad += abs(at(p, x, y, c) - want[k][0][c]) > 2;
+        CHECK(fabs(mean(p, 16, 16, 112, 112, c) - want[k][1][c]) <= 2);
+    }
+    CHECK(bad == 0);
 }
 
 /* Grey everywhere outside the red block (none, lcd, fail), and the block red. */
@@ -289,7 +315,45 @@ static const void *zc_pixels(const XboxFbGpuFrame *f, uint32_t *pitch, uint32_t 
 
 static void zc_drop(void *fence) { glDeleteSync((GLsync)fence); }
 
-static const XboxFbGpuFrame k_zc_frame = { FW, FH, zc_render, zc_pixels, zc_drop };
+static const XboxFbGpuFrame k_zc_frame = { .w = FW, .h = FH, .render = zc_render, .pixels = zc_pixels,
+                                           .drop = zc_drop };
+static const XboxFbGpuFrame *s_zc_frame = &k_zc_frame;
+
+#if ZC_VULKAN
+/* gpuvk: the producer is Vulkan's (src/vk), the grey frame in an image of its own. */
+static HostVkImg s_vk_src;
+static int vk_put(const XboxFbGpuFrame *f, int slot)
+{
+    int ok = host_vk_share_put(slot, &s_vk_src, f->w, f->h, f->w, f->h);
+    s_zc_renders += ok;
+    return ok;
+}
+static const XboxFbGpuFrame k_vk_frame = { .w = FW, .h = FH, .pixels = zc_pixels, .put = vk_put,
+                                           .texture = host_vk_share_texture, .drawn = host_vk_share_drawn };
+
+/* 1, or 0 without a Vulkan device. */
+static int vk_producer(void)
+{
+    VkBufferImageCopy at = { 0, 0, 0, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { FW, FH, 1 } };
+    char why[256] = "";
+    VkBuffer buf;
+    void *p;
+
+    if (!host_vk_open("test", why, sizeof why)) {
+        printf("  %s: no Vulkan: %s\n", s_case, why);
+        return 0;
+    }
+    CHECK(host_vk_img_make(&s_vk_src, FW, FH, VK_FORMAT_R8G8B8A8_UNORM,
+                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
+    p = host_vk_staging((size_t)FW * FH * 4, &buf, &at.bufferOffset);
+    CHECK(p != NULL);
+    memcpy(p, s_zc_rgbx, (size_t)FW * FH * 4);
+    host_vk_img_to(&s_vk_src, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vk.CmdCopyBufferToImage(host_vk_cmd(), buf, s_vk_src.img, s_vk_src.layout, 1, &at);
+    s_zc_frame = &k_vk_frame;
+    return 1;
+}
+#endif
 
 /* Presents the zero-copy frame until the window has drawn it and written the capture. */
 static int zc_shot(Ppm *out)
@@ -300,7 +364,7 @@ static int zc_shot(Ppm *out)
     unlink(path);
     xbox_FramebufferWindowCapture(path);
     for (int i = 0; i < 200; i++) {
-        xbox_FramebufferWindowPresentHost(&k_zc_frame, FW, FH, 0, XBOX_FB_HOST_GPU);
+        xbox_FramebufferWindowPresentHost(s_zc_frame, FW, FH, 0, XBOX_FB_HOST_GPU);
         sleep_ms(25);
         if (access(path, R_OK) == 0)
             break;
@@ -339,10 +403,22 @@ static int gpu_case(void)
     GLuint src;
 
     s_zc_rgbx = grey_frame(1);
+#if ZC_VULKAN
+    if (!strncmp(s_case, "gpuvk", 5)) {
+        const char *why = NULL;
+        if (!vk_producer())
+            return 0;
+        want_shared = host_vk_share_ok(&why);
+        printf("  %s: %s\n", s_case, want_shared ? "the window draws Vulkan's images" : why);
+        /* The one device here is Mesa's, for both. */
+        CHECK(want_shared || strncmp(vk.props.deviceName, "llvmpipe", 8));
+    } else
+#endif
     if (!nv2a_gl_context_create()) {
         fprintf(stderr, "  FAIL %s: no GL context for the producer\n", s_case);
         return 1;
     }
+    if (s_zc_frame == &k_zc_frame) {
     shared = nv2a_gl_context_shared();
     glGenTextures(1, &src);
     glBindTexture(GL_TEXTURE_2D, src);
@@ -353,7 +429,19 @@ static int gpu_case(void)
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src, 0);
     printf("  %s: producer context %s the window's\n", s_case, shared ? "shares" : "does not share");
     CHECK(shared == want_shared);
+    }
 
+    if (!strcmp(s_case, "gpuvkneon")) {
+        if (zc_shot(&b))
+            check_colours(&b, HOST_SHADER_NEON);
+        else
+            s_fail = 1;
+        CHECK(want_shared ? s_zc_renders > 0 : s_zc_pixels > 0);
+        free(b.rgb);
+        free(bgrx);
+        free(s_zc_rgbx);
+        return s_fail;
+    }
     if (!strcmp(s_case, "gpuscan")) {
         /* The picture shader's pass over a zero-copy frame. */
         if (zc_shot(&b))
@@ -556,6 +644,8 @@ static int guest_main(void)
                     bad += abs(at(&p, x, y, c) - 128) > 2;
         CHECK(bad == 0);
         CHECK(mean(&p, 16, 16, 112, 112, 0) > 240 && mean(&p, 16, 16, 112, 112, 2) < 15);
+    } else if (!strcmp(s_case, "film") || !strcmp(s_case, "neon") || !strcmp(s_case, "pocket")) {
+        check_colours(&p, s_case[0] == 'f' ? HOST_SHADER_FILM : s_case[0] == 'n' ? HOST_SHADER_NEON : HOST_SHADER_POCKET);
     } else if (!strcmp(s_case, "crt")) {
         CHECK(xbox_FramebufferWindowShaderActive() == HOST_SHADER_CRT);
         /* gl_FragCoord.x 0, 1, 2 of every 3: red, green, blue. */
@@ -585,6 +675,9 @@ static const Case k_cases[] = {
     { "lcd", "lcd", NULL, NULL, NULL },
     { "fxaa", "fxaa", NULL, NULL, NULL },
     { "cas", "cas", NULL, NULL, NULL },
+    { "film", "film", NULL, NULL, NULL },
+    { "neon", "neon", NULL, NULL, NULL },
+    { "pocket", "pocket", NULL, NULL, NULL },
     { "override", "crt", "scanlines", NULL, NULL },
     { "fail", "crt", NULL, "RECOMP_SHADER_TEST_FAIL", "crt" },
     { "live", NULL, NULL, NULL, NULL },
@@ -594,6 +687,10 @@ static const Case k_cases[] = {
     { "gpuoverlay", NULL, NULL, "RECOMP_OVERLAY", "1" },
     { "gpuscan", "scanlines", NULL, NULL, NULL },
     { "gpuoff", NULL, NULL, "RECOMP_GPU_ZERO_COPY", "0" },
+#if ZC_VULKAN
+    { "gpuvk", NULL, NULL, NULL, NULL },
+    { "gpuvkneon", "neon", NULL, NULL, NULL },
+#endif
 #endif
 };
 
@@ -631,7 +728,9 @@ static int case_child(const void *arg)
     unsetenv("RECOMP_HEADLESS");
     unsetenv("RECOMP_LSFG");
     unsetenv("RECOMP_OVERLAY");
-    if (!strncmp(c->name, "gpu", 3))
+    if (!strncmp(c->name, "gpuvk", 5))
+        setenv("RECOMP_GPU", "vulkan", 1);
+    else if (!strncmp(c->name, "gpu", 3))
         setenv("RECOMP_GPU", "1", 1);   /* the window shares its context with the GL back end's */
     else
         setenv("RECOMP_GPU", "0", 1);

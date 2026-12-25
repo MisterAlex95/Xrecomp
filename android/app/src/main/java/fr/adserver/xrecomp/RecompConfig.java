@@ -145,6 +145,9 @@ final class RecompConfig {
         // XBA-195: the GBA, PS1 and N64 picture shader, its strength, the CRT's curvature and the LCD's ghosting.
         new Option(Section.GRAPHICS, R.string.OPT_CSHADER, R.string.OPT_CSHADER_DETAIL, keys(ConsoleVideo.ENV_SHADER),
                    new Choice(R.string.VAL_CSHADER_NONE, (String)null),
+                   new Choice(R.string.VAL_CSHADER_FILM, ConsoleVideo.SHADER_FILM),
+                   new Choice(R.string.VAL_CSHADER_NEON, ConsoleVideo.SHADER_NEON),
+                   new Choice(R.string.VAL_CSHADER_POCKET, ConsoleVideo.SHADER_POCKET),
                    new Choice(R.string.VAL_CSHADER_SHARP, ConsoleVideo.SHADER_SHARP),
                    new Choice(R.string.VAL_CSHADER_SCANLINES, ConsoleVideo.SHADER_SCANLINES),
                    new Choice(R.string.VAL_CSHADER_CRT, ConsoleVideo.SHADER_CRT),
@@ -167,7 +170,7 @@ final class RecompConfig {
         new Option(Section.GRAPHICS, R.string.OPT_GPU, R.string.OPT_GPU_DETAIL,
                    keys("RECOMP_GPU"),
                    new Choice(R.string.VAL_AUTO, (String)null), new Choice(R.string.VAL_GPU_CPU, "0"),
-                   new Choice(R.string.VAL_GPU_GL, "1")),
+                   new Choice(R.string.VAL_GPU_GL, "1"), new Choice(R.string.VAL_GPU_VULKAN, "vulkan")),
         new Option(Section.GRAPHICS, R.string.OPT_GPU_FPS_CAP, R.string.OPT_GPU_FPS_CAP_DETAIL, keys("RECOMP_GPU_FPS_CAP"),
                    new Choice(R.string.VAL_AUTO, (String)null), new Choice(R.string.VAL_FPS_30, "30"),
                    new Choice(R.string.VAL_FPS_60, "60"), new Choice(R.string.VAL_OFF, "0")),
@@ -251,7 +254,7 @@ final class RecompConfig {
 
     /** The tab shows « All consoles » and « Xbox only » labels: Graphics or Audio with options of both kinds. */
     static boolean grouped(List<Option> tab, Section section) {
-        if (section != Section.GRAPHICS && section != Section.AUDIO)
+        if (XboxOnly.on || section != Section.GRAPHICS && section != Section.AUDIO)
             return false;
         boolean any = false, xbox = false;
         for (Option o : tab) {
@@ -353,6 +356,13 @@ final class RecompConfig {
             set(o.keys[k], c.values[k]);
     }
 
+    /** A copy to compute with (GameProfile): it has no file, save() fails. */
+    RecompConfig view() {
+        RecompConfig c = new RecompConfig(null, header);
+        c.lines.addAll(lines);
+        return c;
+    }
+
     /** Sets key to value (null removes it), in place of its first line. */
     void set(String key, String value) {
         boolean placed = false;
@@ -421,6 +431,8 @@ final class RecompConfig {
         }
         if (!existed && onlyHeader)
             return;
+        if (file == null)
+            throw new IOException("a view is never saved");
         File dir = file.getParentFile();
         if (dir != null && !(dir.mkdirs() || dir.isDirectory()))
             throw new IOException("cannot create " + dir);

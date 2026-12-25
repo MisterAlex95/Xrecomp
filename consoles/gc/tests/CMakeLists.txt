@@ -188,7 +188,7 @@ target_compile_options(gc_padtest PRIVATE -Wall -Wextra)
 add_test(NAME gc_padtest COMMAND gc_padtest ${GC_HOMEBREW_DIR}/padtest.dol)
 set_tests_properties(gc_padtest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
-# The runtime (XBA-259), where it builds (SDL2 and the host layer: the root build, the linux job):
+# The runtime (XBA-259), where it builds (SDL2 and the host layer: the root build, the tests job):
 #   gc_pad_map     a host pad through the player's mapping as a GameCube controller, the DOL's key (no corpus)
 #   gc_play_hello  the hello world through gc_runtime, headless: its XFB after 120 fields is hello_xfb.png
 #   gc_play_pad    the pad test through gc_runtime with port 1 held (A Z L <, sticks, triggers): padtest_xfb.png

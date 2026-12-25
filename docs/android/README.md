@@ -49,10 +49,11 @@ Every push to `main` and every PR runs `.gitea/workflows/ci.yml`, which builds
    (the root build lists only two of them); a skip (exit 77) is fine, a failure fails the run;
 3. `pytest tools/` passes (clang on the PATH: the lifter tests compile with it, as the NDK does).
 
-On pushes to `main` (and by hand), a second job cross-compiles everything for arm64 and runs the tests under qemu-user
-(`tools/docker/linux-arm64.Dockerfile`); it is red on any failure that is not listed in `tools/ci/arm64-expected.txt`
-(see [baseline-arm64.md](baseline-arm64.md)). PRs that touch the toolkit also compile it with the NDK. The whole
-gating, Android jobs included: [toolchain.md « CI gating »](toolchain.md#ci-gating).
+PRs that touch the toolkit also compile it with the NDK. The whole gating, Android jobs included:
+[toolchain.md « CI gating »](toolchain.md#ci-gating). On `main`, `arm64-checks` runs the 12 test
+projects whose code differs on arm64 under qemu-user; it gates nothing and is red on a failure. The whole suite on arm64
+is by hand since 0.19.12: build `tools/docker/linux-arm64.Dockerfile` before a change to code only arm64 has
+([baseline-arm64.md](baseline-arm64.md)).
 
 Locally:
 
@@ -72,6 +73,10 @@ app (About › Licences, from `LICENSE`, `NOTICE` and `LICENSES/*.txt`, copied i
 The pinned image `tools/docker/android.Dockerfile` (NDK, SDK, Gradle, JDK, SDL2 sources): see [toolchain.md](toolchain.md).
 The toolchain the APK can carry for the embedded Prepare (Python + capstone, clang + lld for arm64, `-PxbaToolchainDir`):
 [toolchain.md « The on-device toolchain »](toolchain.md#the-on-device-toolchain-embedded-prepare).
+
+## Devices
+
+What each console needs, and which Android handhelds should do (estimates): see [devices.md](devices.md).
 
 ## App shell
 

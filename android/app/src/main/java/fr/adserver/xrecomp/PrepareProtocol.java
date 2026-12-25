@@ -218,11 +218,25 @@ final class PrepareProtocol {
         return -1;
     }
 
+    /** The stages the player sees (Read, Translate, Compile, Pack): one way of counting, wherever a Prepare shows. */
+    static final int STAGES = 4;
+
+    /** The stage, 1 to STAGES, a step belongs to; 0 for install or an unknown id. */
+    static int stage(String id) {
+        int i = id == null ? -1 : stepIndex(id);
+        return i < 0 ? 0 : Math.max(1, i);   // identify and analyse both read the game
+    }
+
     // ---- status.json --------------------------------------------------------------------------------------------
 
     /** « queued »: waiting behind another title's Prepare (PrepareService's queue); no :prepare process = cut off. */
     static final String RUNNING = "running", DONE = "done", FAILED = "failed", CANCELLED = "cancelled",
             QUEUED = "queued";
+
+    /** The whole Prepare's percentage. */
+    static int percent(Status s) {
+        return s.step > 0 ? Math.round(overall(s.step, s.n, s.pct) * 100) : s.pct;
+    }
 
     /** <files>/prepare/<TID>/status.json, written atomically (temporary file, then rename). */
     static final class Status {

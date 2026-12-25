@@ -53,13 +53,14 @@ final class GameCrumbs {
 
     // ---- The run -----------------------------------------------------------------------------------------------
 
-    /** RECOMP_GPU's spelling: the CPU or the GL renderer, else auto. */
+    /** RECOMP_GPU's spelling: the CPU, the GL or the Vulkan renderer, else auto. */
     static String renderer(String gpu) {
         if (gpu == null || gpu.trim().isEmpty())
             return "auto";
         switch (gpu.trim()) {
         case "0": return "cpu";
         case "1": return "gl";
+        case "vulkan": return "vulkan";
         default: return "other";
         }
     }

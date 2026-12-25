@@ -41,12 +41,13 @@ final class LibraryView {
         }
 
         Sort next() {
-            return values()[(ordinal() + 1) % values().length];
+            Sort n = values()[(ordinal() + 1) % values().length];
+            return n == CONSOLE && XboxOnly.on ? n.next() : n;
         }
 
         static Sort parse(String s) {
             for (Sort x : values())
-                if (x.name().equalsIgnoreCase(s))
+                if (x.name().equalsIgnoreCase(s) && !(x == CONSOLE && XboxOnly.on))
                     return x;
             return NAME;
         }
@@ -94,6 +95,10 @@ final class LibraryView {
         /** XBA-319: on the device, on the network, or both. */
         Where where = Where.ALL;
         String query = "";
+        /** The new interface: how its rows are made, the grid instead of the rows, and one state only in the grid. */
+        LibraryShelves.Order order = LibraryShelves.Order.STATE;
+        boolean grid;
+        PlayState show;
         final Set<String> favourites = new LinkedHashSet<>();
 
         boolean favourite(String key) {
@@ -112,7 +117,7 @@ final class LibraryView {
 
         /** Something narrows the grid (a console or a search): the « Recently played » row steps aside. */
         boolean narrowed() {
-            return console != null || where != Where.ALL || !query.trim().isEmpty();
+            return console != null || where != Where.ALL || show != null || !query.trim().isEmpty();
         }
     }
 
@@ -134,6 +139,11 @@ final class LibraryView {
         }
         s.sort = Sort.parse(p.getProperty("sort", ""));
         s.where = Where.parse(p.getProperty("where", ""));
+        s.order = LibraryShelves.Order.parse(p.getProperty("order", ""));
+        s.grid = "true".equals(p.getProperty("grid", ""));
+        for (PlayState x : PlayState.values())
+            if (x.name().equalsIgnoreCase(p.getProperty("show", "")))
+                s.show = x;
         String con = p.getProperty("console", "");
         s.console = con.isEmpty() ? null : Console.fromPack(con);   // (fromPack would read "" as the Xbox)
         for (String k : p.getProperty("favourites", "").split("\n"))
@@ -147,6 +157,9 @@ final class LibraryView {
         b.append("sort=").append(s.sort.name().toLowerCase(Locale.ROOT)).append('\n');
         b.append("console=").append(s.console == null ? "" : s.console.id).append('\n');
         b.append("where=").append(s.where.name().toLowerCase(Locale.ROOT)).append('\n');
+        b.append("order=").append(s.order.name().toLowerCase(Locale.ROOT)).append('\n');
+        b.append("grid=").append(s.grid).append('\n');
+        b.append("show=").append(s.show == null ? "" : s.show.name().toLowerCase(Locale.ROOT)).append('\n');
         b.append("favourites=").append(escape(String.join("\n", s.favourites))).append('\n');
         try {
             Library.writeAtomically(file(filesDir), b.toString());
@@ -220,7 +233,8 @@ final class LibraryView {
     static List<LibraryScreen.Entry> apply(List<LibraryScreen.Entry> all, State s) {
         List<LibraryScreen.Entry> out = new ArrayList<>();
         for (LibraryScreen.Entry e : all)
-            if ((s.console == null || e.console() == s.console) && s.where.shows(e) && matches(e.title(), s.query))
+            if ((s.console == null || e.console() == s.console) && s.where.shows(e) && matches(e.title(), s.query)
+                && (s.show == null || LibraryShelves.state(e) == s.show))
                 out.add(e);
         Comparator<LibraryScreen.Entry> c = comparator(s.sort);
         out.sort(Comparator.<LibraryScreen.Entry>comparingInt(e -> s.favourite(e.tid) ? 0 : 1).thenComparing(c));

@@ -13,6 +13,7 @@ set(SOURCES
     ../../src/gpu/nv2a_gl_shader.c
     ../../src/gpu/nv2a_gl_vsh.c
     ../../src/platform/host_shader_progress.c
+    ../../src/platform/host_measure.c
     ../../src/kernel/nv2a_pb_exec.c
     ../../src/kernel/guest_clock.c
     ../../src/kernel/nv2a_coverage.c
@@ -48,6 +49,9 @@ foreach(v ${VARIANTS})
         # Mesa held to GLES 3.0, the version the Android build asks for.
         set(env "${env};MESA_GLES_VERSION_OVERRIDE=3.0")
     endif()
-    add_test(NAME ${v} COMMAND ${v}-test)
-    set_tests_properties(${v} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${env}")
+    # One test per group of cases (XBA-330): the program names them, and refuses a name it does not know.
+    foreach(g draw ffp ffp-coords ffp-lights ffp-spot ffp-together stream)
+        add_test(NAME ${v}-${g} COMMAND ${v}-test ${g})
+        set_tests_properties(${v}-${g} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${env}")
+    endforeach()
 endforeach()

@@ -5,7 +5,7 @@
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/x360/<prog>.elf, our own programs). The linux
 # job has no corpus, so there x360_hello_c skips (77); this runs consoles/x360/tests for real in a throwaway container
-# of the linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps), without
+# of the tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps), without
 # network: x360_hello / x360_hello_lzx (the assembly title) and x360_hello_c (the C title packed by elf2xex.py,
 # recompiled, run under x360_run, its DbgPrint text against consoles/x360/tests/hello_c.txt). A test that skips
 # although the corpus is here fails the run. Sources go in and results come out with `docker cp`. OUT_DIR gets

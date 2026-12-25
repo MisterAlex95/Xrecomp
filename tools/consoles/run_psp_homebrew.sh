@@ -4,8 +4,8 @@
 #   tools/consoles/run_psp_homebrew.sh [CORPUS_DIR] [OUT_DIR]      (default: build/homebrew build/psp-homebrew)
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/psp/<prog>.prx and .pbp, our own programs).
-# The linux job has no corpus, so there the PSP tests skip (77); this runs them for real, in a throwaway container of
-# the linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
+# The tests job has no corpus, so there the PSP tests skip (77); this runs them for real, in a throwaway container of
+# the tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag xba-linux-deps, shared with
 # run_gba_packs.sh, run_n64_homebrew.sh and run_nds_homebrew.sh), without network: consoles/psp/tests built with
 # PSP_HOMEBREW_DIR pointing at the corpus, then ctest -R '^psp_' (psp_hello / psp_pbp_hello: the interpreter on the
 # PRX / the EBOOT.PBP; psp_rc_hello: recompiled by the discovery loop; all compare the framebuffer with

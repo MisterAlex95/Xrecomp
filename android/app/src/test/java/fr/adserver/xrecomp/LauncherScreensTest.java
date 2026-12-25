@@ -62,6 +62,7 @@ public class LauncherScreensTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         writeXbe(TestSupport.xbe(0x4D530004, "Sample Game"));
         ActivityManager am = app.getSystemService(ActivityManager.class);
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
@@ -638,9 +639,11 @@ public class LauncherScreensTest {
             key(a, KeyEvent.KEYCODE_DPAD_RIGHT);
         assertTrue(cap.dim);
         assertTrue(row(a, app.getString(R.string.OPT_GPU_SCALE)).dim);
-        while (!app.getString(R.string.VAL_GPU_GL).equals(gpu.value))
-            key(a, KeyEvent.KEYCODE_DPAD_RIGHT);
-        assertFalse(cap.dim);
+        for (int v : new int[] { R.string.VAL_GPU_VULKAN, R.string.VAL_GPU_GL }) {
+            while (!app.getString(v).equals(gpu.value))
+                key(a, KeyEvent.KEYCODE_DPAD_RIGHT);
+            assertFalse(cap.dim);
+        }
         assertFalse(row(a, app.getString(R.string.OPT_GPU_SCALE)).dim);
         key(a, KeyEvent.KEYCODE_BUTTON_R1);
         key(a, KeyEvent.KEYCODE_BUTTON_R1);

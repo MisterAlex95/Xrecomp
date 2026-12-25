@@ -582,6 +582,17 @@ int host_window_pump(void)
     return !s_quit;
 }
 
+int host_window_pump_headless(void)
+{
+    SDL_Event ev;
+    int quit = 0;
+
+    host_pad_update();
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) > 0)
+        quit |= ev.type == SDL_QUIT;
+    return !quit;
+}
+
 /* host_window_capture: the drawable as drawn, before the swap, as a binary
  * PPM (row 0 at the top). Once per request. */
 static void capture(int dw, int dh)

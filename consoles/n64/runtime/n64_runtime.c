@@ -1431,10 +1431,7 @@ int n64_runtime_run(const n64_runtime_opts *o)
         if (window) {
             running = host_window_pump();
         } else {
-            SDL_Event ev;
-            host_pad_update();
-            running = SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT) <= 0; /* SIGINT, a test */
-            SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+            running = host_window_pump_headless(); /* SIGINT, a test */
         }
         if (!running) {
             printf("n64: quit asked after %llu frames\n", (unsigned long long)frames);

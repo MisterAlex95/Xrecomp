@@ -1,20 +1,23 @@
-# Linux baseline of the fork (XBA-13): the toolkit builds, every C test project under tests/ and consoles/*/tests/ passes
-# or skips (exit 77), and the Python suite (pytest tools/ consoles/) passes -- all inside tools/docker/linux.Dockerfile.
-# The console runtimes (XBA-146) ride in the same linux and linux-arm64 jobs: no job of their own on the shared host.
+# The Android app's CI: the shared code's tests, then the APK. Nothing else is built or published since 2026-12-24
+# (Android only): no macOS, Linux or Windows download, nothing on the maintainer's Mac.
+# The tests run on the Linux host (tools/docker/linux.Dockerfile): the toolkit builds, every C test project under tests/
+# and consoles/*/tests/ passes or skips (exit 77), and the Python suite passes (pytest tools/ consoles/). Most of that
+# code is what the APK holds, or what its Prepare runs on the device. The arm64-checks job
+# runs what only an arm64 CPU shows, under qemu; the whole suite on arm64 is by hand (docs/android/baseline-arm64.md).
 # Runs on the Coolify host's Docker (job container with the Docker CLI only), like Table Factory's CI; the host's
 # layer cache keeps the apt / pip layers between runs. The last step prints the C test report.
 #
 # Gating (XBA-53, docs/android/toolchain.md « CI gating »):
-#   pull request   linux, then android-toolkit (NDK compile, app unit tests) when the PR touches the Android build
+#   pull request   tests, then android-toolkit (NDK compile, app unit tests) when the PR touches the Android build
 #   push to main   android-image, then android-toolchain (rebuilt only when its key changes, XBA-125), then
-#                  android-apk (xrecomp-latest), started at once: linux runs beside it and no longer gates the APK;
-#                  then linux-arm64 (fails on a failure not in tools/ci/arm64-expected.txt; not a gate either, XBA-269).
+#                  android-apk (xrecomp-latest), started at once: tests runs beside it and does not gate the APK.
 #                  A newer push to main cancels the run still going: only the latest main gets its APK (the heavy
 #                  lock frees itself when the cancelled holder's container is gone).
-#   both           homebrew after linux (on main after the APK chain) (XBA-149: the GBA / PS1 / N64 test corpus, then the GBA programs as recompiled
-#                  packs with screenshots, XBA-180; on PRs only when it is touched)
-#   weekly         linux, then device-tests (the device test bundle; fails when a project stops building)
-# Heavy jobs (everything but linux) take tools/ci/heavy_lock.sh: one at a time on the shared host, queued, never
+#   both           homebrew after tests (on main after the APK chain) (XBA-149: the GBA / PS1 / N64 test corpus, then
+#                  the GBA programs as recompiled packs with screenshots, XBA-180; on PRs only when it is touched)
+#   push to main   arm64-checks after tests and the APK chain: gates nothing, red when a check fails
+#   weekly         tests, then device-tests (the device test bundle; fails when a project stops building)
+# Heavy jobs (everything but tests) take tools/ci/heavy_lock.sh: one at a time on the shared host, queued, never
 # cancelled. Gitea's `concurrency:` keeps one pending job per group and cancels the others, hence the lock.
 name: CI
 
@@ -43,15 +46,15 @@ concurrency:
 jobs:
   # XBA-100: the runner is the maintainers' shared host and every job drives its Docker, so a pull request from a fork
   # (someone else's code) never runs here; a maintainer pushes the branch to this repository to test it. Every other
-  # pull-request job needs linux, so this one guard stops them all (the main-only Android chain never runs on a PR).
-  linux:
+  # pull-request job needs tests, so this one guard stops them all (the main-only Android chain never runs on a PR).
+  tests:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     container:
       image: docker:29.8.1-cli
     env:
       # per-run tag: runs share the host's Docker, so a run's cleanup never removes another run's image
-      TEST_TAG: xba-linux:${{ github.run_id }}
+      TEST_TAG: xba-tests:${{ github.run_id }}
     steps:
       # By hand: there is no Node in this image for actions/checkout.
       - name: Checkout
@@ -76,10 +79,10 @@ jobs:
         run: docker rmi "$TEST_TAG" >/dev/null 2>&1 || true
 
   # XBA-53: a PR that breaks the NDK build goes red before the merge. The toolkit target of android.Dockerfile
-  # (compile only, JOBS=4, after linux, under the heavy-job lock), only when the PR touches what it is built from;
+  # (compile only, JOBS=4, after tests, under the heavy-job lock), only when the PR touches what it is built from;
   # other PRs pass through in seconds. The Android image layers are cached on the host: a few minutes.
   android-toolkit:
-    needs: linux
+    needs: tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     container:
@@ -149,14 +152,14 @@ jobs:
           sh tools/ci/heavy_lock.sh release || true
 
   # XBA-149: the homebrew test corpus of the other consoles (consoles/{gba,ps1,n64}/tests/homebrew, our own programs,
-  # no game data) still builds with the pinned toolchains (tools/docker/<console>-homebrew.Dockerfile). After linux,
+  # no game data) still builds with the pinned toolchains (tools/docker/<console>-homebrew.Dockerfile). After tests,
   # under the heavy-job lock; on a PR only when it touches the corpus, its Dockerfiles, its scripts or this file, on
   # every push to main. The toolchain images keep the stable tags xba-<console>-homebrew so the host's layer cache
   # keeps them between runs (a few seconds when nothing changed, about 10 min cold, mostly libdragon). The binaries
   # stay in the job container and are deleted with it: only their SHA256SUMS are printed, nothing is published.
   # Run by hand with homebrew_oracles ticked, it also checks every PS1 / N64 program's verdict in an emulator.
-  # XBA-180: the GBA programs then go through the user chain (tools/consoles/run_gba_packs.sh, in the linux job's
-  # deps image, about 30 s cached): ctest gba_hb_* / gba_rc_hb_* (skipped in the linux job, which has no corpus), and
+  # XBA-180: the GBA programs then go through the user chain (tools/consoles/run_gba_packs.sh, in the tests job's
+  # deps image, about 30 s cached): ctest gba_hb_* / gba_rc_hb_* (skipped in the tests job, which has no corpus), and
   # each program prepared into a pack (python3 -m tools.prepare), run headless until its verdict, screenshotted; the
   # screenshots' sha256 must match consoles/gba/tests/corpus_screens.sha256. The PNGs are kept as the run's artefact
   # gba-corpus-screens. That part also runs when a PR touches the GBA runtime, lifter or Prepare.
@@ -167,7 +170,7 @@ jobs:
   # suite (MIT, built from source by tools/consoles/build_gba_suite.sh) for ctest gba_mgba* / gba_rc_mgba (pass counts).
   # The N64 programs go through consoles/n64/tests the same way (tools/consoles/run_n64_homebrew.sh, same deps image,
   # about 100 s cached): ctest n64_runtime / n64_pack / n64_hb_* / n64_rc_hb_* / n64_(rc_)state_* / n64_rewind_hb_*
-  # / n64_cheats_hb_* (29 tests, skipped in the linux job). That part also runs when a PR touches consoles/n64/.
+  # / n64_cheats_hb_* (29 tests, skipped in the tests job). That part also runs when a PR touches consoles/n64/.
   # XBA-200: the PS1 core's tests with all their inputs (tools/consoles/run_ps1_tests.sh, same deps image): OpenBIOS
   # (MIT, built from source) and the JaCzekanski/ps1-tests release (MIT) kept as the data image
   # xba-ps1-inputs:<hash of the pins> (tools/consoles/ps1_test_inputs.sh: about a second cached; cold, the BIOS build
@@ -197,8 +200,8 @@ jobs:
   homebrew:
     # After the APK chain on main (XBA-269): the heavy-job lock is not FIFO, so without this order the corpus could take
     # it first and hold xrecomp-latest back. !cancelled(): on PRs android-apk is skipped and homebrew still runs.
-    needs: [linux, android-apk]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    needs: [tests, android-apk]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     container:
       image: docker:29.8.1-cli
@@ -362,23 +365,14 @@ jobs:
           rm -rf out
           sh tools/ci/heavy_lock.sh release || true
 
-  # arm64: cross-compiled, tests under qemu-user (docs/android/baseline-arm64.md). A build break fails the job, and
-  # so does a test failure that is not in tools/ci/arm64-expected.txt, or a line there that no longer fails (XBA-53):
-  # the Docker build prints the report and runs tools/ci/check_expected.py.
-  #
-  # The qemu and Android SDK jobs run only on pushes to main or by hand, chained, and under the heavy-job lock across
-  # runs: on 2026-11-09 the first PR running them in parallel saturated the shared Proxmox storage (Gitea and Plane
-  # stopped answering). On PRs only the toolkit compile runs (android-toolkit).
-  linux-arm64:
-    # Thor first (2026-11-16): no longer a gate before the APK; it runs after the Android chain, still red on an
-    # unexpected failure (XBA-269).
-    needs: [linux, android-apk]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+  # The 12 test projects whose code differs on arm64, the APK's CPU, cross-built and run under qemu-user (target
+  # android-checks). After the APK and not a gate for it: nothing needs this job, but a failure shows red on main.
+  arm64-checks:
+    needs: [tests, android-apk]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     container:
       image: docker:29.8.1-cli
-    env:
-      TEST_TAG: xba-linux-arm64:${{ github.run_id }}
     steps:
       - name: Checkout
         env:
@@ -393,17 +387,13 @@ jobs:
       - name: Wait for the heavy-job lock
         run: sh tools/ci/heavy_lock.sh acquire
 
+      # No image is kept: the report is in the build log.
       - name: Cross-build and test under qemu (Docker)
-        run: docker build -f tools/docker/linux-arm64.Dockerfile --target test --progress=plain -t "$TEST_TAG" .
-
-      - name: arm64 C test report
-        run: docker run --rm "$TEST_TAG" cat /reports/c-tests.md
+        run: docker build -f tools/docker/linux-arm64.Dockerfile --target android-checks --progress=plain --output type=cacheonly .
 
       - name: Clean up
         if: always()
-        run: |
-          docker rmi "$TEST_TAG" >/dev/null 2>&1 || true
-          sh tools/ci/heavy_lock.sh release || true
+        run: sh tools/ci/heavy_lock.sh release || true
 
   # The Android toolchain image (docs/android/toolchain.md) builds, and its NDK builds SDL2 for arm64-v8a / API 30.
   android-image:
@@ -762,7 +752,7 @@ jobs:
   # Android; tools/ci/check_expected.py fails the run when one that is not in tools/ci/android-unbuilt.txt was not,
   # or when a listed one builds again. The bundle itself stays in the image (no game content in it either).
   device-tests:
-    needs: linux
+    needs: tests
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.device_tests == 'true')
     runs-on: ubuntu-latest
     container:

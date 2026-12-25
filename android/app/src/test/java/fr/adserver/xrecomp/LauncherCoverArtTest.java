@@ -80,6 +80,7 @@ public class LauncherCoverArtTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         shadowOf(app).grantPermissions(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE,
                                        android.Manifest.permission.INTERNET);
         ActivityManager am = app.getSystemService(ActivityManager.class);

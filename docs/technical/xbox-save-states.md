@@ -875,11 +875,11 @@ keeps refusing.
 ## Windows
 
 Xbox save states are not built on Windows (`src/kernel/CMakeLists.txt`: `xbox_state*.c` only `if(NOT WIN32)`;
-`kernel_bridge.c` starts the service under `#ifndef _WIN32`). The Windows toolkit is built by MSVC on GitHub's runner
-(`.github/workflows/desktop.yml`, job `windows`, pushes to main and tags), and `tools/docker/windows-mingw.Dockerfile`
-cross-compiles the runtime libraries with MinGW-w64 (not in CI). The re-entry code of XBA-294 lives in files Windows
+`kernel_bridge.c` starts the service under `#ifndef _WIN32`). No CI builds the Windows
+toolkit since 0.19.12; `tools/docker/windows-mingw.Dockerfile` cross-compiles the runtime libraries with MinGW-w64, by
+hand. The re-entry code of XBA-294 lives in files Windows
 builds (`kernel_park.c`, `xbox_resume.c`, `xbox_seh.c`, `kernel_bridge.c`) and compiles there (MinGW-w64 checked;
-MSVC by the next desktop run); on Windows nothing ever sets a re-entry. What states on Windows need:
+MSVC not since 0.19.11); on Windows nothing ever sets a re-entry. What states on Windows need:
 
 1. `recomp_states` and the service on Windows: `xbr_host_core` (log pump, lifecycle, `recomp_states.c`) is libc +
    pthreads; build it with winpthreads (MinGW-w64) or port its threads to Win32, then drop the `NOT WIN32` guards.

@@ -5,9 +5,9 @@ project(console_x360_tests C)
 # tools/run_c_tests.sh (as console_x360) and by the root build's ctest when XBR_CONSOLE_X360 is ON. Linux and macOS.
 #
 #   xenos_cp         the PM4 command processor on hand-built packets (xenos_cp_test.c)
-#   xenos_draw       the GLES renderer draws a hand-built PM4 stream, read back (skipped without EGL / GLES 3.0):
+#   xenos_draw_*     the GLES renderer draws a hand-built PM4 stream, read back (skipped without EGL / GLES 3.0):
 #                    its frames, among them (XBA-280) eDRAM surfaces at tile bases, a 2_10_10_10 and a float target
-#                    resolved to their formats, a depth resolve, mip levels, a computed-index fetch; xenos_draw_x2 the
+#                    resolved to their formats, a depth resolve, mip levels, a computed-index fetch; xenos_draw_x2_* the
 #                    same at an internal resolution of 2 and as without EXT_float_blend
 #   x360_render      the renderer through the machine: a ring, VdSwap, a front buffer frame, a save state loaded
 #   x360_pad_map     the title key and a host pad as a 360 controller (x360_runtime.h's pure helpers; XBA-280)
@@ -142,15 +142,22 @@ set_tests_properties(xenos_texel_bounds PROPERTIES TIMEOUT 60)
 add_executable(xenos_draw_test xenos_draw_test.c)
 target_link_libraries(xenos_draw_test PRIVATE x360_core)
 target_compile_options(xenos_draw_test PRIVATE -Wall -Wextra)
-add_test(NAME xenos_draw COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_draw.sh $<TARGET_FILE:xenos_draw_test>
-                                    ${CMAKE_CURRENT_BINARY_DIR}/xenos_draw)
-set_tests_properties(xenos_draw PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-# the same frames at an internal resolution of 2 (XBA-280): surfaces, resolves and frames read back at the guest size;
-# and as a driver without EXT_float_blend (RECOMP_X360_FLOAT_BLEND=0: blending off on 32-bit float targets)
-add_test(NAME xenos_draw_x2 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_draw.sh $<TARGET_FILE:xenos_draw_test>
-                                       ${CMAKE_CURRENT_BINARY_DIR}/xenos_draw_x2)
-set_tests_properties(xenos_draw_x2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
-                     ENVIRONMENT "XENOS_DRAW_SCALE=2;RECOMP_X360_FLOAT_BLEND=0")
+# One test per part of the program (XBA-330: under qemu, the shader compiles of all of them passed one test's limit).
+# _x2: the same frames at an internal resolution of 2 (XBA-280): surfaces, resolves and frames read back at the guest
+# size; and as a driver without EXT_float_blend (RECOMP_X360_FLOAT_BLEND=0: blending off on 32-bit float targets)
+set(_xenos_draw_tests)
+foreach(part frames blocks blocks2 renderers)
+    foreach(x2 "" "_x2")
+        set(t xenos_draw${x2}_${part})
+        add_test(NAME ${t} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_draw.sh $<TARGET_FILE:xenos_draw_test>
+                                      ${CMAKE_CURRENT_BINARY_DIR}/${t} ${part})
+        set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        if(x2)
+            set_property(TEST ${t} PROPERTY ENVIRONMENT "XENOS_DRAW_SCALE=2;RECOMP_X360_FLOAT_BLEND=0")
+        endif()
+        list(APPEND _xenos_draw_tests ${t})
+    endforeach()
+endforeach()
 add_test(NAME x360_render COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_draw.sh $<TARGET_FILE:x360_hle_test>
                                      ${CMAKE_CURRENT_BINARY_DIR}/x360_render --render)
 set_tests_properties(x360_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
@@ -158,7 +165,7 @@ set_tests_properties(x360_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 # hands the emulator over as XBR_TEST_EMULATOR, comma separated (as consoles/gc/tests).
 if(CMAKE_CROSSCOMPILING_EMULATOR)
     list(JOIN CMAKE_CROSSCOMPILING_EMULATOR "," _x360_emu)
-    set_property(TEST xenos_draw xenos_draw_x2 x360_render APPEND PROPERTY ENVIRONMENT "XBR_TEST_EMULATOR=${_x360_emu}")
+    set_property(TEST ${_xenos_draw_tests} x360_render APPEND PROPERTY ENVIRONMENT "XBR_TEST_EMULATOR=${_x360_emu}")
 endif()
 
 if(TARGET x360_pad_map)

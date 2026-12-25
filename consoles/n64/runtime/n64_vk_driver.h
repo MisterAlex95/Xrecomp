@@ -45,6 +45,10 @@ int n64_vk_driver_selected(void);
  * create; when it returns non-NULL the marker is written and the caller must call n64_vk_driver_done. */
 void *n64_vk_driver_open(void);
 
+/* What the log lines start with ("n64: Vulkan RDP" by default): the Xbox's Vulkan renderer opens the same drivers
+ * (src/vk/host_vk_dev.c). A string that stays. */
+void n64_vk_driver_set_log(const char *who);
+
 /* The selected driver's id ("" when none). */
 const char *n64_vk_driver_id(void);
 

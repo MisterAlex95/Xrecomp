@@ -7,7 +7,9 @@ interpreter and 47 % to the rasteriser, on one thread. The GPU back end moves
 the per-pixel half (rasteriser, texturing, register combiners, depth, stencil,
 blending) to OpenGL. `RECOMP_GPU=1` selects it; it is the default on Android
 (XBA-119, `RECOMP_GPU=0` keeps the CPU rasteriser), the CPU rasteriser stays
-the default on desktop and is unchanged.
+the default on desktop and is unchanged. `RECOMP_GPU=vulkan` is a second GPU
+back end being written ([Vulkan](#vulkan-experimental)); everything else on this
+page is about the OpenGL one.
 
 Stages: **7a** interface (done), **7b** GL back end with CPU-transformed
 vertices (done), **7c** vertex programs in GLSL (7c-lite done: programs in
@@ -24,6 +26,10 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `src/gpu/nv2a_gl_vsh.c` | Vertex program (nv2a_vsh_interp.c encoding) → GLSL vertex shader, one per program hash. No GL calls. |
 | `src/gpu/nv2a_gl_scale.c` | Internal resolution policy (which targets scale) and rectangle rounding. No GL calls. |
 | `src/gpu/nv2a_gl_context.c` | Headless context: CGL (macOS), EGL pbuffer or surfaceless (Android, Linux); loss detection. |
+| `src/gpu/nv2a_rt.h` | A colour surface in guest memory: its layout, its pixels to and from RGBA8, what the guest CPU changed. Used by both back ends; no graphics API. |
+| `src/gpu/nv2a_gpu.c` | Which back end draws (`RECOMP_GPU`): Vulkan, with OpenGL behind it, or OpenGL. |
+| `src/gpu/nv2a_vk.c`, `nv2a_vk_pipe.c`, `nv2a_vk_tex.c`, `nv2a_vk_geom.c` | The Vulkan back end ([below](#vulkan-experimental)), on [the Vulkan layer](vulkan-layer.md) (`src/vk/`). |
+| `src/gpu/vk_shaders/`, `nv2a_vk_spv.h` | Its fixed shaders and their SPIR-V, written by `tools/gen_vk_shaders.sh`. |
 | `src/gpu/nv2a_gl_api.h` | GL headers per platform: `OpenGL/gl3.h`, `GLES3/gl3.h`, libepoxy. |
 | `tests/nv2a_gl_shader` | 400 random combiner programs through the generated shaders, each pixel compared with `nv2a_rc_eval`. |
 | `tests/nv2a_gl_scale` | The internal resolution policy (0x121 / 0x2121 back buffer, swizzled and depth-only targets), the scale sticking to a scaled target's memory (Burnout 3's HUD clip and menu scissor, promotion, other pitch / swizzled), scissor rounding at 2.25, visibility count scaling, `RECOMP_GPU_SCALE_TARGETS` parsing, the variable that sets the scale (`RECOMP_GPU_SCALE` over `RECOMP_UPSCALE`, XBA-237). |
@@ -33,6 +39,7 @@ presenting from the GPU. The last section lists what 7c–7e have to do.
 | `tests/nv2a_coverage` | The executor over a fake guest memory: the format table against the decoder, method names, each gap counted once per batch and reaching the status file. |
 | `tests/nv2a_gl_coverage` | Pushbuffer methods through the real executor into the back end (GL and forced GLES 3.0), pixels read back: points and lines from the screen-space, fixed-function and vertex-program paths, point sprites; then mip chains, cube and volume textures, the added formats (XBA-120). |
 | `tests/nv2a_gl_backend` | The back end itself (nv2a_gl.c included) on a real context and a fake guest memory: guest CPU writes into targets (clean, dirty, host present, scaled 16-bit, swizzled, none), the scratch depth growing, an anti-aliased surface presented. `-cpu-writes-off` runs the same cases with `RECOMP_GPU_CPU_WRITES=0` and expects them wrong. |
+| `tests/nv2a_vk_backend` | The same scenes through the OpenGL and the Vulkan back end, the same bytes wanted; no Vulkan driver, and a device lost between two frames, both ending on OpenGL; no error from the Vulkan validation layer. |
 
 The GL tests are built twice on Linux: for desktop GL 3.3 core and, with
 `NV2A_GL_FORCE_ES=1` (nv2a_gl_api.h), for the GLES 3.0 path Android runs
@@ -817,8 +824,14 @@ within a frame is caught (a static range rewritten mid-frame is caught at the
 next frame). Index lists are cached by content (element buffer per distinct
 list), and each layout (buffers, offsets, formats, strides) has its vertex
 array object, with the element buffer it last bound. Bounds: 4096 vertex
-buffers / 64 MB and 8192 index lists / 32 MB, then the whole cache (and the
-vertex arrays) is dropped. Attributes keep their guest formats
+buffers / 64 MB, 8192 index lists / 32 MB and 4096 vertex arrays, each used
+up to three quarters. A full cache retires what the last 60 frames did not
+use, then what the last two did not (`geom_make_room`); it is dropped whole
+only when those two frames alone nearly fill it. Up to 0.19.11 a full cache
+was always dropped, and 768 vertex arrays were the limit: a scene of 1000
+objects made all of them again every frame (`tools/bench/nv2a`: 1000 arrays
+and 3000 attribute pointers a frame, now none).
+`RECOMP_GPU_GEOM_CACHE=0` is the old behaviour, for comparison (as the Benchmark's Compare turns it off, `geom`). Attributes keep their guest formats
 (`nv2a_gl_vsh_attr`): floats as floats, unsigned bytes normalised by GL,
 D3DCOLOR as four normalised bytes swizzled `.zyxw` in the shader, normalised
 shorts as integers divided by 32767 in the shader (GL's own normalisation
@@ -1635,6 +1648,126 @@ The original list (the interpreter was 41 % of the in-world executor):
 4. Device: profile on the AYN Thor (Adreno), check S3TC availability (if
    absent, DXT is decoded on the CPU once per upload), driver shader
    compile times.
+
+## Vulkan (experimental)
+
+`RECOMP_GPU=vulkan` draws with `src/gpu/nv2a_vk.c` instead of OpenGL. OpenGL
+stays the default. The app offers it as **Vulkan (experimental)** in Settings ›
+Graphics › Renderer, and Compare (the menu's Benchmark) plays the same scene
+with the other renderer: `nv2a_gpu.c` changes back ends at the end of a frame,
+and the one that rests writes its surfaces to guest memory and keeps its
+context or device.
+
+It is built where C++ is (`XBR_NV2A_VULKAN`, on for Android), because its
+shaders go through glslang, `third_party/glslang`. A build without it says so
+and draws with OpenGL.
+
+**Why.** On a phone the OpenGL driver does on the drawing thread what Vulkan
+lets the back end do once or elsewhere: state validation at every draw, shader
+compiles at a first draw. And a tiled GPU pays for each target it has to load
+into its tiles and store back, which Vulkan states per pass and OpenGL guesses.
+
+**Falling back.** Vulkan 1.1 is the only requirement, no extension is. Before
+the game starts, `nv_vk_open` opens the player's driver when one is chosen (the
+way the N64's Vulkan renderer does, `n64_vk_driver.h`), else the system's, makes
+a device, clears a small picture on it and reads it back. If anything of that
+fails, the reason is logged (`[GPUVK] Vulkan cannot be used: ...`) and OpenGL is
+installed. A device lost later is noticed at the flip: OpenGL takes the next
+frame, and what only the lost device held is gone.
+
+**What is kept in GPU memory, and when it moves.** As in `nv2a_gl.c`: one image
+per colour surface address, seeded from guest memory, read back on demand, with
+the guest CPU's writes merged into it, at the internal resolution. `nv2a_rt.h`
+has the conversions, so both back ends write the same bytes. Images hold guest
+row y in row y. Swizzled memory is read and written in 4x4 squares
+(`xbox_unswizzle_rows4`, also used for textures); `tests/nv2a_swizzle` compares
+all of it with the definition, a pixel at a time, and `nv2a_swizzle_test time`
+prints both speeds.
+
+**Passes.** A render pass opens at the first command that draws and closes when
+something needs its result: a copy, another target, the flip. A clear of a whole
+image outside its pass is kept back and becomes the next pass's load operation
+(`Rt.cleared`, `Depth.cleared`), so the tiles start from a colour instead of a
+load. A clear of part of it is `vkCmdClearAttachments`; one that leaves some
+channels alone needs a pipeline with a write mask.
+
+**Shaders.** The generator is OpenGL's (`nv2a_gl_shader.c`), so a combiner rule
+is written once: `nv2a_vk_fragment_text` puts the same body behind Vulkan's
+inputs, four textures (set 0) and one block of constants (set 1), and
+`src/vk/host_vk_glsl.cpp` turns it into SPIR-V. The vertex shader is one of ours,
+compiled ahead (`vk_shaders/tri.vert`, `tools/gen_vk_shaders.sh`). A pipeline is
+made per shader and render state (`nv2a_vk_pipe.c`); what titles change all the
+time (viewport, scissor, blend colour, depth bias, stencil masks and reference)
+is dynamic.
+
+**When they compile, and what is kept.** On a thread of their own, by OpenGL's
+rules and variables: a batch waits up to 4 ms for its pipeline
+(`RECOMP_GPU_SHADER_WAIT_MS`), 8 ms a frame, and is then left out until it is
+there. `RECOMP_GPU_ASYNC_SHADERS=0` makes them at the draw. Two files in
+`<save dir>/shadercache/<title id>/` (`src/vk/host_vk_store.c`): `vulkan.list`, the
+SPIR-V of every shader and the state of every pipeline, written as they appear;
+`vulkan.cache`, the driver's own pipeline cache, for this very driver only. The
+next run makes the list's pipelines ahead, from its first frame; a batch that
+needs one goes before the others. A new glslang needs a new `STORE_VERSION`. A
+file cut short or damaged costs what was after the damage.
+
+**Vertex programs and the fixed-function unit** run on the GPU, from OpenGL's
+generator too (`nv2a_gl_vsh.c`, `NV2A_GL_VSH_VULKAN`). Differences that matter:
+- Of the constants only the range a program can read is sent, and only when one
+  of them changed (`bind_constants`); it goes into a uniform buffer (set 2).
+- Vertices are read as the title stored them. `nv2a_vk_geom.c` hashes a range
+  once a frame, as OpenGL's cache does; a range that is the same a frame later
+  gets a place of its own in GPU memory, one that changes only ever goes through
+  the frame's upload memory. Shorts are read as integers and three small
+  components as four, formats every device has. A program whose floats are not
+  on 4 bytes is declined, and the executor gathers its vertices.
+- Clipping at the near plane (`SET_CLIP_MIN`) and the far one is the device's:
+  depth clamp is off for these pipelines and the viewport's depths start at it.
+
+**Visibility counts.** One query covers the counted batches in a row within a
+pass. Exact where the device has `occlusionQueryPrecise`; elsewhere a report
+says 1 for "something was seen", as OpenGL ES 3.0 does
+(`NV2A_BACKEND_CAP_ZPASS_ANY`).
+
+**Textures.** `nv2a_vk_tex.c` keeps the rules of OpenGL's cache for when guest
+bytes are hashed again. An upload goes into a second command buffer the GPU runs
+before the one being recorded, so it never ends a pass; an image that one
+already samples is left to it and the texture gets a new image. Small images
+share 16 MB blocks of memory. A target sampled as a texture is read in place,
+through a copy when the batch draws into it too. Without
+`VK_EXT_custom_border_color` a border colour becomes the nearest of transparent
+black, black and white.
+
+**Where the picture differs from OpenGL's.** Culling, blending, depth, stencil,
+filters and shaders are the same. A corner can round to the next 1/256 of a
+pixel, because OpenGL maps depth and rows to -1..1 and back: the odd edge pixel
+moves. Lines are one pixel a step only with `VK_EXT_line_rasterization`. On a
+device whose only depth format is 32-bit float, polygon offset units are smaller
+than the title asked for.
+
+**Commands.** Four command buffers in turn, each with its own upload memory and
+the objects freed while it was open; both are reused or destroyed when its fence
+is signalled. Vertices, constants and descriptor sets live there too. Nothing waits for the GPU
+but a read-back or a visibility count somebody needs now, and a CPU four submits
+ahead.
+
+**Present.** As OpenGL's zero-copy present, without a shared context: the frame is
+blitted into an image both APIs see (`src/vk/host_vk_share.c`), and the window
+draws it with its own OpenGL context. On Android the image is an
+`AHardwareBuffer`; on Linux a file descriptor, when both drivers say they are the
+same one. The window waits for a Vulkan fence of the slot, the renderer for an EGL
+fence of the window's last draw. `[GPUVK] frames reach the window as images` or
+`through the CPU: <why>` says which way is used: when the drivers cannot, when the
+window needs pixels, or with `RECOMP_GPU_ZERO_COPY=0`, it gets the pixels of the
+previous flip's frame. Without a window they go to guest memory.
+
+**Checking it.** `RECOMP_GPU_VK_VALIDATE=1` turns on the Khronos validation layer
+where it is installed, synchronisation checks included, and logs what it says.
+`tests/nv2a_vk_backend` runs with it on Mesa's CPU driver, in CI too: scenes and
+random batches drawn by both back ends, OpenGL on its Android path. Clears must
+match byte for byte, and a picture of batches may have 24 pixels of 19200 off.
+
+**Still to come**: speed, measured against OpenGL on a phone.
 
 ## Android
 

@@ -13,6 +13,7 @@
 
 #include "platform/host_cpus.h"
 #if !defined(_WIN32)
+#include "platform/host_measure.h"     /* each thread's CPU time, by role */
 #include "platform/host_perf_hint.h"   /* the guest main thread in the ADPF session (XBA-305) */
 #endif
 #include "kernel.h"
@@ -600,6 +601,9 @@ void xbox_GuestThreadPin(const char *role)
     DWORD_PTR mask = xbox_GuestCpuMask();
     int core = 0;
 
+#if !defined(_WIN32)
+    host_cpu_thread(role);
+#endif
     if (role && !strcmp(role, "guest-main"))
         guest_main_perf_hint();
     if (!mask)
@@ -648,6 +652,9 @@ void xbox_HostThreadFloat(const char *role)
     uint64_t now;
     int core = 0;
 
+#if !defined(_WIN32)
+    host_cpu_thread(role);
+#endif
     if (e && *e == '1')
         return;
     guest = xbox_GuestCpuMask();

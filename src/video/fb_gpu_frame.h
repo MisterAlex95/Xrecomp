@@ -35,6 +35,17 @@ typedef struct XboxFbGpuFrame {
     const void *(*pixels)(const struct XboxFbGpuFrame *f, uint32_t *pitch, uint32_t *format);
     /* Deletes a fence the window no longer needs (one never waited for: the frame was dropped unshown). */
     void (*drop)(void *fence);
+    /* A back end without a GL context (Vulkan, src/gpu/nv2a_vk.c) has put instead of render: the picture into slot's
+     * image, 0 on failure (the window then asks for pixels). The window's thread gets that image as a texture of its
+     * own context from texture (0: none), and says drawn after each use; the waits both ways are in there, so there
+     * are no fences to hand over. */
+    int (*put)(const struct XboxFbGpuFrame *f, int slot);
+    unsigned (*texture)(int slot);
+    void (*drawn)(int slot);
 } XboxFbGpuFrame;
+
+/* Which of the two a window can draw (nv2a_gpu_present_share). */
+#define XBOX_FB_GPU_RENDER 1
+#define XBOX_FB_GPU_PUT 2
 
 #endif

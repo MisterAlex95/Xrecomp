@@ -5,8 +5,8 @@
 #
 # CORPUS_DIR is what tools/consoles/build_homebrew.sh wrote (CORPUS_DIR/gba/<prog>.gba, our own programs). INPUTS_DIR,
 # optional, is what tools/consoles/gba_test_inputs.sh wrote (the Cult-of-GBA BIOS and jsmolka/gba-tests). In a
-# throwaway container of the linux job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag
-# xba-linux-deps; the host's layer cache shares it with the linux job), without network:
+# throwaway container of the tests job's dependency stage (tools/docker/linux.Dockerfile --target deps, tag
+# xba-linux-deps; the host's layer cache shares it with the tests job), without network:
 #   1. consoles/gba/tests built with GBA_CORE_ONLY=ON and GBA_HOMEBREW_DIR pointing at the corpus, then
 #      ctest -R '^gba_(rc_)?hb_' -E _lle_: each program under gba_run --result (interpreter), and recompiled by the
 #      discovery loop in lockstep with the interpreter

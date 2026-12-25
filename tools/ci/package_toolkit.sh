@@ -1,5 +1,5 @@
 #!/bin/sh
-# The toolkit folder of a desktop download (.github/workflows/desktop.yml, docs/releases/README.md): the tree of a
+# The toolkit folder of a desktop download (the releases up to 0.19.11; by hand since): the tree of a
 # commit as git has it (git archive: no build output, no .git, nothing ignored), plus tools/VERSION, the commit,
 # which prepare and the Mac app read when there is no git checkout, and the frame generation source tarballs. No game,
 # no game data, no generated C.

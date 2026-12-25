@@ -242,6 +242,26 @@ paraLLEl-RDP — vendored for the Nintendo 64 Vulkan RDP
   README); no GPL code is linked.
 
 
+glslang — vendored for the Xbox's Vulkan renderer
+-------------------------------------------------
+
+  third_party/glslang: https://github.com/KhronosGroup/glslang tag
+  vulkan-sdk-1.4.370.0, commit d1af4663be4afac702c852479b233a93272165b9
+  (16.7.0), unmodified sources, trimmed (third_party/glslang/README.md);
+  built as the static library glslang_spv when XBR_NV2A_VULKAN is ON (on by
+  default for Android: libmain.so carries it).
+
+    glslang          BSD 3-Clause, Copyright (C) 2002-2005 3Dlabs Inc. Ltd.,
+                     (C) 2012-2016 LunarG, Inc., (C) 2015-2020 Google, Inc.,
+                     (C) 2017, 2022-2024 Arm Limited and others; parts under
+                     BSD 2-Clause, MIT, Apache 2.0 and NVIDIA's preprocessor
+                     licence
+    Bison parser     GPL 3 or later with the Bison exception, which allows
+                     any licence for a program that contains it
+
+  Full text for the APK: LICENSES/BSD-3-Clause-glslang.txt.
+
+
 libadrenotools — vendored to load a user-supplied Vulkan driver (Android)
 ------------------------------------------------------------------------
 
@@ -433,6 +453,10 @@ The Android app (XRecomp) — what the APK ships
     LICENSES/MIT-lsfg-vk.txt, LICENSES/Zlib-DXVK.txt,
     LICENSES/MIT-Khronos-SPIRV-Headers.txt. Lossless.dll is never shipped:
     the player picks their own copy (Choose Lossless.dll).
+
+  glslang 16.7.0 (libmain.so: the Xbox Vulkan renderer's shaders, GLSL to
+    SPIR-V), BSD 3-Clause and the licences listed under « glslang » above.
+    Full text: LICENSES/BSD-3-Clause-glslang.txt.
 
   The packs the app builds on the device (libtitle.so) are made from the
   player's own disc and never leave the device; no game code or data is in

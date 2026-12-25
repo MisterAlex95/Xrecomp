@@ -67,6 +67,7 @@ public class LauncherLibraryViewTest {
         ShadowEnvironment.addExternalDir("sdcard");
         ShadowEnvironment.setExternalStorageState("mounted");
         app = RuntimeEnvironment.getApplication();
+        GameStore.setNewUi(app, false);   // the old interface, still offered in Settings
         shadowOf(app).grantPermissions(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE);
         root = tmp.newFolder("xbox");
         ActivityManager am = app.getSystemService(ActivityManager.class);
@@ -338,7 +339,7 @@ public class LauncherLibraryViewTest {
     @Test
     public void consoleOfAnXboxOnlyLibraryIsIgnored() throws Exception {
         library(2, new long[0][]);
-        LibraryView.State s = new LibraryView.State();
+        LibraryView.State s = LibraryView.load(app.getFilesDir());
         s.console = Console.GBA;   // saved when GBA games were there
         LibraryView.save(app.getFilesDir(), s);
         LauncherActivity a = launch();
@@ -403,7 +404,7 @@ public class LauncherLibraryViewTest {
         a.librarySearchForTest().setText("o");
         idle(100);
         assertTrue("a search hides the row", a.libraryRecentCardsForTest().isEmpty());
-        LibraryView.State fav = new LibraryView.State();
+        LibraryView.State fav = LibraryView.load(app.getFilesDir());
         fav.toggleFavourite(tidHex(4));   // Puzzle Garden: first in the grid, its star
         LibraryView.save(app.getFilesDir(), fav);
         render("recent", b -> {
