@@ -229,6 +229,8 @@
         <item quantity="one">Effacer %d photo ?</item>
         <item quantity="other">Effacer %d photos ?</item>
     </plurals>
+    <string name="PANEL_REFLECTION">Reflet</string>
+    <string name="PANEL_REFLECTION_DETAIL">L’image comme dans l’eau ; votre doigt fait des vagues</string>
     <string name="PANEL_PET">Compagnon</string>
     <string name="PANEL_PET_DETAIL">Il sursaute quand la manette vibre et dort pendant la pause</string>
     <string name="PET_SHAKE">Oh ! Ça secoue !</string>
