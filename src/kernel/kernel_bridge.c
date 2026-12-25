@@ -6350,7 +6350,15 @@ static void bridge_NtReadFile(void)
             fflush(stderr);
         }
     }
-    bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
+    /* A read refused by the call itself completes no request: on an
+     * asynchronous handle the kernel leaves the status block as the caller
+     * set it. XAPI's ReadFile set it to STATUS_PENDING, and its
+     * GetOverlappedResult then reports 0 bytes read, a success. Forza reads
+     * two blocks ahead of its archives and asks about both: with the end of
+     * the file written here, a file of less than one block was a dirty disc. */
+    if (g_eax != 0xC0000011u /* STATUS_END_OF_FILE */
+        || bridge_async_index(STACK_ARG(0)) < 0)
+        bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
     bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
                             iostatus, g_eax, (uint32_t)ios.Information);
 

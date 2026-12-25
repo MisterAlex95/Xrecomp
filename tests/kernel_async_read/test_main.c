@@ -10,7 +10,9 @@
  *     the status block and the event there; a wait on the handle ends;
  *   - on the same handle, a read that starts at the end of the file answers
  *     STATUS_END_OF_FILE itself. Burnout 2 needs both: a short read known at
- *     once is a damaged disc to it, and so is an end of file learned later;
+ *     once is a damaged disc to it, and so is an end of file learned later.
+ *     The status block stays as the caller set it, so XAPI's
+ *     GetOverlappedResult says 0 bytes, no error (Forza's archives);
  *   - a read leaves an asynchronous handle's position alone, and moves a
  *     synchronous one's (Burnout 2 seeks from the current position itself);
  *   - an asynchronous handle with buffering, and a synchronous one without:
@@ -187,7 +189,7 @@ int main(void)
     check(h != 0, "open: asynchronous, not buffered", g_eax);
     read_at(h, 0, 2048, raw, 0, 2048, "asynchronous, not buffered: a whole sector");
     read_at(h, 2048, 2048, raw, 0, FILE_BYTES - 2048, "asynchronous, not buffered: the file ends in it");
-    read_at(h, 4096, 2048, END_OF_FILE, END_OF_FILE, 0, "asynchronous, not buffered: past the end");
+    read_at(h, 4096, 2048, END_OF_FILE, off ? END_OF_FILE : PENDING, 0, "asynchronous, not buffered: past the end");
     position_is(h, off ? 4096 : 0, "its position has not moved (RECOMP_ASYNC_IO=0: it has)");
     call(S_CLOSE, &h, 1);
 
