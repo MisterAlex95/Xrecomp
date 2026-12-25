@@ -84,6 +84,14 @@ def test_responsive_but_too_short_to_be_sustained():
     assert classify(st, [8000], None, 30, 60)[:2] == ("responsive", "not sustained")
 
 
+def test_a_film_in_the_video_overlay_is_not_a_hang():
+    st = playing(20) + [dict(line(t, flips=1200, frames=40, lit=1, pad=t // 16, threads=4), video=(t - 20000) // 66)
+                        for t in range(21000, 100001, 1000)]
+    assert "hang" not in (classify(st, [10000], None, 100, 60)[1] or "")
+    st += [dict(st[-1], ms=t) for t in range(101000, 160001, 1000)]     # the film stops, nothing follows
+    assert classify(st, [10000], None, 160, 60)[1].startswith("hang: no flip for the last 61 s")
+
+
 def test_hang_after_rendering():
     st = playing(100) + [line(t, flips=6000, frames=200, lit=1, pad=t // 16) for t in range(101000, 180001, 1000)]
     stage, blocker, _ = classify(st, [8000], None, 180, 60)

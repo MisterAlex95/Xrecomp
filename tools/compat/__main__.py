@@ -226,10 +226,11 @@ def _sustained(status, sustain_s):
 
 
 def _stalled_for(status):
-    """Seconds since the flip count last moved."""
+    """Seconds since a frame was last shown: a flip, or one of the video overlay's (a film flips nothing:
+    Knights of the Old Republic's opening is two minutes of it)."""
     last = status[-1]
     for s in reversed(status):
-        if s.get("flips", 0) != last.get("flips", 0):
+        if any(s.get(k, 0) != last.get(k, 0) for k in ("flips", "video")):
             return int((last.get("ms", 0) - s.get("ms", 0)) / 1000)
     return int(last.get("ms", 0) / 1000)
 

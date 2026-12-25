@@ -45,6 +45,7 @@
 
 #include "platform/xbox_winnt.h"        /* VirtualQuery */
 #include "platform/recomp_lifecycle.h"
+#include "kernel/recomp_status.h"
 #include "../nv2a/nv2a_mmio_hook.h"
 #include "pvideo_scanout.h"
 #include "pvideo_posix.h"
@@ -237,6 +238,7 @@ static int pv_step_locked(void)
                     }
                     s_up = 1;
                     s_frames++;
+                    recomp_status_video();
                     shown = 1;
                 } else if (refused++ < 4) {
                     fprintf(stderr, "  [PVIDEO] bank %u refused (format 0x%08X, size in 0x%08X,"

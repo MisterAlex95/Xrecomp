@@ -20,6 +20,11 @@
  *   seeds       of them, code the analysis missed (icall, thread, thread_ctx):
  *               what the next Prepare can seed (XBA-129)
  *
+ * and once the title showed a film through the NV2A's video overlay:
+ *
+ *   video       overlay frames shown. A film played there flips nothing: the
+ *               compat runner tells it from a hang by this count
+ *
  * and, once there are any (XBA-120):
  *
  *   "unsupported":{"points":12,"texture format 0x26 LU_IMAGE_A8CR8CB8Y8":40}
@@ -70,6 +75,9 @@ void recomp_status_frame(const void *px, uint32_t w, uint32_t h, uint32_t pitch,
 void recomp_status_audio(const int16_t *stereo, int count);
 
 void recomp_status_pad_read(void);
+
+/* A frame shown by the video overlay (src/video/pvideo_posix.c). */
+void recomp_status_video(void);
 
 /* The APU's DSP report, a JSON object (src/apu/apu_dsp_watch.c), written as the line's "apu_dsp" field. The
  * caller never blocks: an update that meets the writer is dropped. */
