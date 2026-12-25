@@ -1,6 +1,75 @@
 # XRecomp 0.19.12
 
-<!-- Highlights: what changed, what works, known problems. Written by hand, kept across updates. -->
+A new interface, a second screen that is part of the game, and Vulkan as a choice for the original Xbox. **Android
+only from this version on**: there are no more macOS, Linux or Windows downloads.
+
+- **New interface, on by default**: a library in rows with large covers, a page for each game, settings by profile with
+  a before and after picture, and an in-game menu as a band along the bottom. It works with a controller, by touch and
+  with the device held upright, light or dark. The old one is still there: Settings › General › « New interface », No.
+- **The bottom screen, on two-screen devices**: in the launcher it follows what the top screen shows. In a game it has
+  the tools (save, load, sound, speed, menu) and a gallery of panels, up to three at a time, chosen in the settings:
+  - Ambience: the colours of the picture carry on below it, with the time and the battery.
+  - Disc: the game's disc turns; touch it to pause.
+  - Controller: what you press lights up.
+  - Filters: the picture through each filter, one touch to put it on.
+  - Detached parts: circle parts of the picture, up to four, and see them large and live; above they can be blurred or
+    covered.
+  - Touch surface: aim with a finger, and four more buttons you choose for each game.
+  - A panel rests by itself when the game slows down or the device gets hot. With one screen nothing changes.
+- **Three picture filters**: Old film, Neon and Pocket console. Off by default.
+- **Vulkan for the original Xbox, experimental**: Settings › Graphics › Renderer. OpenGL ES stays the default. The
+  Compare tool can play the same scene with both.
+- **Only original Xbox games are shown** for now. Games of other consoles are hidden, not deleted: their files,
+  prepared data and saves stay on the device.
+- **Less work for the processor** in the Xbox's picture: textures, geometry and repeated settings.
+
+Your settings, prepared games and saves are kept: install it over the version you have.
+
+## Known problems
+
+- **The panels of the bottom screen have only been tried in an emulator**, on a small demo, never on a real two-screen
+  device. Their effect on speed and heat is not measured there; Detached parts and Ambience, which copy the game's
+  picture, are the ones to watch.
+- The three new filters were tried in the same emulator, with OpenGL ES and Vulkan.
+- Vulkan is new: a game may draw wrongly or stop with it. Go back to OpenGL ES if so.
+
+## En français
+
+Une nouvelle interface, un second écran qui fait partie du jeu, et Vulkan au choix pour la première Xbox. **Android
+seulement à partir de cette version** : il n'y a plus de téléchargement pour macOS, Linux ou Windows.
+
+- **Nouvelle interface, par défaut** : une bibliothèque en rayons avec de grandes images, une page par jeu, des réglages
+  par profil avec une image avant et après, et un menu en jeu en bande au bas de l'écran. Elle marche à la manette, au
+  doigt et avec l'appareil debout, en clair ou en sombre. L'ancienne est toujours là : Réglages › Général › « Nouvelle
+  interface », Non.
+- **L'écran du bas, sur les appareils à deux écrans** : dans le lanceur, il suit ce que montre l'écran du haut. En jeu,
+  il a les outils (sauver, charger, son, vitesse, menu) et une galerie de panneaux, trois au plus à la fois, à choisir
+  dans les réglages :
+  - Ambiance : les couleurs de l'image se prolongent en bas, avec l'heure et la batterie.
+  - Disque : le disque du jeu tourne ; touchez-le pour faire une pause.
+  - Manette : vos appuis s'allument.
+  - Filtres : l'image à travers chaque filtre, un appui pour le mettre.
+  - Pièces détachées : entourez des morceaux de l'image, jusqu'à quatre, pour les voir en grand et en direct ; en haut,
+    ils peuvent être floutés ou masqués.
+  - Surface de jeu : visez au doigt, avec quatre boutons de plus que vous choisissez pour chaque jeu.
+  - Un panneau se met au repos tout seul quand le jeu ralentit ou que l'appareil chauffe. Avec un seul écran, rien ne
+    change.
+- **Trois filtres d'image** : Vieux film, Néon et Console de poche. Désactivés par défaut.
+- **Vulkan pour la première Xbox, expérimental** : Réglages › Graphismes › Rendu. OpenGL ES reste le choix par
+  défaut. L'outil Comparer peut rejouer la même scène avec les deux.
+- **Seuls les jeux de la première Xbox sont affichés** pour le moment. Ceux des autres consoles sont cachés, pas
+  effacés : leurs fichiers, leurs données préparées et leurs sauvegardes restent sur l'appareil.
+- **Moins de travail pour le processeur** dans l'image de la Xbox : textures, géométrie et réglages répétés.
+
+Vos réglages, jeux préparés et sauvegardes sont gardés : installez-la par-dessus la version que vous avez.
+
+Problèmes connus :
+
+- **Les panneaux de l'écran du bas n'ont été essayés que dans un émulateur**, sur une petite démo, jamais sur un vrai
+  appareil à deux écrans. Leur effet sur la vitesse et la chaleur n'y est pas mesuré ; Pièces détachées et Ambiance, qui
+  copient l'image du jeu, sont à surveiller.
+- Les trois nouveaux filtres ont été essayés dans le même émulateur, en OpenGL ES et avec Vulkan.
+- Vulkan est nouveau : un jeu peut mal s'afficher ou s'arrêter avec lui. Revenez alors à OpenGL ES.
 
 ## Changes
 
