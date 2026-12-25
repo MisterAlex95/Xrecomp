@@ -1295,6 +1295,11 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public int tall() {
+            return mSurface == null ? 0 : mSurface.getHolder().getSurfaceFrame().height();
+        }
+
+        @Override
         public void cover(java.util.List<CoverView.Cover> covers) {
             android.view.ViewParent p = mSurface == null ? null : mSurface.getParent();
             if (!(p instanceof android.view.ViewGroup) || covers.isEmpty()) {

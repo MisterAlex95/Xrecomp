@@ -525,6 +525,11 @@ public class SecondScreenTest {
         }
 
         @Override
+        public int tall() {
+            return frame.getHeight();
+        }
+
+        @Override
         public int hue() {
             return 210;
         }
@@ -543,10 +548,13 @@ public class SecondScreenTest {
 
         Bitmap frame = GamePageTest.scene(1920, 1080, 250);
         int copies;
+        /** Pixels of the last copy. */
+        int copied;
 
         @Override
         public void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done) {
             copies++;
+            copied = into.getWidth() * into.getHeight();
             int w = frame.getWidth(), h = frame.getHeight();
             new android.graphics.Canvas(into).drawBitmap(frame,
                     new android.graphics.Rect((int)(part.left * w), (int)(part.top * h), (int)(part.right * w), (int)(part.bottom * h)),

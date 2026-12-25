@@ -463,6 +463,24 @@ public class GalleryTest {
         assertTrue("still live: " + game.copies, game.copies >= 25);
     }
 
+    /** A small part has few pixels: no more are copied, it is made large when drawn. A large one stops at the budget. */
+    @Test
+    public void partsAreCopiedAtTheirOwnSize() {
+        game.key = "58520177";
+        float shape = game.shape();
+        for (float[] z : new float[][] { { 0.15f, 0.2f }, { 0.9f, 0.9f } }) {
+            List<PanelZones.Zone> one = new ArrayList<>();
+            one.add(new PanelZones.Zone(new android.graphics.RectF(0.05f, 0.05f, 0.05f + z[0], 0.05f + z[1]), PanelZones.SEEN));
+            PanelZones.save(app, game.key, shape, one);
+            Gallery g = only(PartsPanel.KIND);
+            idle(200);
+            float own = z[0] * game.frame.getWidth() * z[1] * game.frame.getHeight();
+            assertTrue(game.copied + " of " + own, game.copied <= own * 1.02f && game.copied <= 480_000 * 1.02f);
+            assertTrue("not less either: " + game.copied, game.copied >= Math.min(own, 200_000) * 0.95f);
+            host.removeView(g);
+        }
+    }
+
     /** Kept for this game and this shape of picture; a slip of the finger is no part; removed, it is forgotten. */
     @Test
     public void partsAreKeptPerGame() {
