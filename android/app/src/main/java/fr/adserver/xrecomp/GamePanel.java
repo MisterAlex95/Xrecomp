@@ -59,6 +59,12 @@ final class GamePanel extends CompanionPanel {
         /** What is pressed on the pad now. */
         PadWatch pad();
 
+        /** The console's own buttons, on the pad the game reads. */
+        TouchPad.Layout layout();
+
+        /** What the fingers press on the bottom screen, added to the pad; it stays until the next call. */
+        void touch(TouchPad.State s);
+
         /** Pauses the game, or goes on: the menu opens or closes above. */
         void pause();
 

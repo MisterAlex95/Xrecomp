@@ -150,6 +150,10 @@ final class Gallery extends FrameLayout {
             sink.release();   // the tools do it themselves
     }
 
+    private float strip() {
+        return shown() instanceof ModuleView ? ((ModuleView)shown()).strip() : STRIP;
+    }
+
     private float scale() {
         return Math.min(getWidth() / PanelView.W, getHeight() / PanelView.H);
     }
@@ -162,7 +166,7 @@ final class Gallery extends FrameLayout {
         case MotionEvent.ACTION_DOWN:
             downX = e.getX();
             downY = e.getY();
-            fromStrip = downY - (getHeight() - PanelView.H * scale()) / 2 <= STRIP * scale();
+            fromStrip = downY - (getHeight() - PanelView.H * scale()) / 2 <= strip() * scale();
             showDots();
             return false;
         case MotionEvent.ACTION_POINTER_DOWN:

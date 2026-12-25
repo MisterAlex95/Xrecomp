@@ -389,6 +389,18 @@ public class SecondScreenTest {
         final List<String> calls = new ArrayList<>();
         final long[] times = { 0, 1, 0, 0, 0 };
         boolean states = true, fasts = true, fast, open;
+        TouchPad.Layout layout = TouchPad.Layout.XBOX;
+        TouchPad.State touch = new TouchPad.State();
+
+        @Override
+        public TouchPad.Layout layout() {
+            return layout;
+        }
+
+        @Override
+        public void touch(TouchPad.State s) {
+            touch = s;
+        }
         int volume = 80;
 
         @Override

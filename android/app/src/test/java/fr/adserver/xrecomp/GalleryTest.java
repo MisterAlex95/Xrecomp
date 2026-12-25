@@ -656,4 +656,218 @@ public class GalleryTest {
         assertFalse(g.dotsForTest());
         assertTrue(made.isEmpty());
     }
+
+    // ---- Touch surface -----------------------------------------------------------------------------------------------
+
+    @Test
+    public void surface() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            Gallery g = only(SurfacePanel.KIND);
+            PanelTesting t = new PanelTesting(g);
+            shot(g, "surface-" + lang);
+            t.press(1, new float[] { 300, 500 });
+            for (int i = 1; i <= 12; i++) {
+                t.move(1, new float[] { 300 + 30 * i, 500 - 15 * i });
+                idle(16);
+            }
+            assertTrue("to the right: " + game.touch, game.touch.rx > 15000);
+            assertTrue("and up: " + game.touch, game.touch.ry > 5000);
+            t.press(2, new float[] { 180, 870 });   // Black, with another finger
+            assertEquals(1 << TouchPad.AN_BLACK, game.touch.analogMask);
+            assertTrue("still looking", game.touch.rx > 0);
+            shot(g, "surface-held-" + lang);
+            idle(300);
+            assertEquals("a finger that stops lets the stick go", 0, game.touch.rx);
+            assertEquals(1 << TouchPad.AN_BLACK, game.touch.analogMask);
+            t.lift(2);
+            t.lift(1);
+            assertEquals(new TouchPad.State(), game.touch);
+            t.tap(new float[] { 1125, 625 });
+            t.tap(new float[] { 830, 410 });
+            assertEquals(Aim.SPEED + ("en".equals(lang) ? 1 : 2), SurfacePanel.speed(app));   // kept
+            shot(g, "surface-speed-" + lang);
+            host.removeView(g);
+        }
+    }
+
+    /** Whatever ends it, nothing stays pressed; the first touch of a dimmed one plays; no work without a finger. */
+    @Test
+    public void theSurfaceLetsGo() {
+        Gallery g = only(SurfacePanel.KIND);
+        PanelTesting t = new PanelTesting(g);
+        TouchPad.State none = new TouchPad.State();
+        float[] white = { 470, 870 };
+        t.press(1, white);
+        assertEquals(1 << TouchPad.AN_WHITE, game.touch.analogMask);
+        g.releaseAll();
+        assertEquals("the menu opens", none, game.touch);
+        t.lift(1);
+        t.press(1, white);
+        t.cancel();
+        assertEquals("taken back", none, game.touch);
+        idle(70_000);
+        assertTrue(((PanelView)g.shown()).isDimmed());
+        t.press(1, white);
+        assertEquals("dimmed", 1 << TouchPad.AN_WHITE, game.touch.analogMask);
+        game.open = true;
+        idle(1100);
+        assertEquals("paused", none, game.touch);
+        game.open = false;
+        t.lift(1);
+        idle(1100);
+        t.press(1, white);
+        g.go(0);
+        assertEquals("another page", none, game.touch);
+    }
+
+    /** A game without a second stick keeps the buttons; every console has four of its own. */
+    @Test
+    public void theSurfaceOfEachConsole() throws Exception {
+        for (TouchPad.Layout l : TouchPad.Layout.values()) {
+            game.layout = l;
+            Gallery g = only(SurfacePanel.KIND);
+            PanelTesting t = new PanelTesting(g);
+            t.press(1, new float[] { 300, 400 });
+            t.move(1, new float[] { 500, 400 });
+            idle(16);
+            assertEquals(l.name(), l != TouchPad.Layout.GBA && l != TouchPad.Layout.PS1, game.touch.rx > 0);
+            t.lift(1);
+            for (int i = 0; i < SurfacePanel.PLACES; i++) {
+                t.press(1, new float[] { 185 + 290 * i, 870 });
+                assertFalse(l + " " + i, game.touch.equals(new TouchPad.State()));
+                t.lift(1);
+            }
+            assertEquals(new TouchPad.State(), game.touch);
+            if (l == TouchPad.Layout.GBA)
+                shot(g, "surface-gba");
+            host.removeView(g);
+        }
+    }
+
+    /** Chosen for this game; one already there changes places with the other; a bad file is the console's four. */
+    @Test
+    public void theSurfacesButtons() throws Exception {
+        game.key = "58520042";
+        Gallery g = only(SurfacePanel.KIND);
+        PanelTesting t = new PanelTesting(g);
+        float[] gear = { 1125, 625 }, first = { 185, 870 }, a = { 210, 170 }, white = { 210, 370 };
+        t.tap(gear);
+        t.tap(first);
+        assertEquals("not pressed while choosing", new TouchPad.State(), game.touch);
+        shot(g, "surface-choose-en");
+        t.tap(a);
+        t.press(1, first);
+        assertEquals("still in the settings", new TouchPad.State(), game.touch);
+        t.move(1, new float[] { 600, 200 });
+        t.lift(1);
+        t.tap(first);
+        t.tap(white);   // it was second
+        t.tap(gear);
+        assertArrayEquals(new int[] { TouchPad.WHITE, TouchPad.A, TouchPad.L3, TouchPad.R3 },
+                          SurfacePanel.buttons(app, game.key, new TouchPad()));
+        t.press(1, first);
+        assertEquals(1 << TouchPad.AN_WHITE, game.touch.analogMask);
+        t.lift(1);
+        int[] own = SurfacePanel.defaults(TouchPad.Layout.XBOX);
+        assertArrayEquals("another game", own, SurfacePanel.buttons(app, "58520043", new TouchPad()));
+        for (String bad : new String[] { "8,8,14,15", "8,9", "x,9,14,15", "1,9,14,15", "8,9,14,99" }) {
+            GameStore.writeSmall(app, SurfacePanel.BUTTONS_FILE + "58520043", bad);
+            assertArrayEquals(bad, own, SurfacePanel.buttons(app, "58520043", new TouchPad()));
+        }
+        host.removeView(g);
+        game.key = "ps1-0042";
+        game.layout = TouchPad.Layout.PS1_ANALOG;
+        g = only(SurfacePanel.KIND);
+        t = new PanelTesting(g);
+        t.tap(gear);
+        t.tap(first);
+        shot(g, "surface-choose-ps1");
+        host.removeView(g);
+        game.key = "n64-0042";
+        game.layout = TouchPad.Layout.N64;
+        GameStore.writeSmall(app, SurfacePanel.BUTTONS_FILE + game.key, "21,23,4,5");
+        g = only(SurfacePanel.KIND);
+        t = new PanelTesting(g);
+        t.press(1, first);
+        assertEquals("a C button is the stick pushed", 32767, game.touch.ry);
+        t.lift(1);
+        assertEquals(0, game.touch.ry);
+    }
+
+    /** The top edge still changes the panel; lower, a slide is the game's. */
+    @Test
+    public void theSurfaceKeepsItsSlides() {
+        Gallery g = only(SurfacePanel.KIND);
+        PanelTesting t = new PanelTesting(g);
+        t.press(1, new float[] { 900, 100 });
+        t.move(1, new float[] { 600, 100 });
+        assertEquals(1, g.page());
+        t.lift(1);
+        t.press(1, new float[] { 900, 40 });
+        t.move(1, new float[] { 700, 40 });
+        t.move(1, new float[] { 600, 40 });
+        t.lift(1);
+        assertEquals(0, g.page());
+    }
+
+    /** With the real pad: one overlay, the stick pushed further wins, and it is off with the panel. */
+    @Test
+    public void theSurfaceInTheOverlay() {
+        final String[] last = { "" };
+        OverlayMixer m = new OverlayMixer(new OverlayMixer.Sink() {
+            @Override
+            public void pad(int buttons, int analogMask, int lt, int rt, int lx, int ly, int rx, int ry) {
+                last[0] = buttons + " " + analogMask + " " + lt + " " + rt + " " + rx + " " + ry;
+            }
+
+            @Override
+            public void off() {
+                last[0] = "off";
+            }
+        });
+        m.panel(TouchPad.XB_START, 0);
+        TouchPad.State s = new TouchPad.State(), u = new TouchPad.State();
+        s.buttons = TouchPad.XB_RTHUMB;
+        s.lt = 255;
+        s.rx = -20000;
+        s.ry = 100;
+        m.surface(s);
+        assertEquals((TouchPad.XB_START | TouchPad.XB_RTHUMB) + " 0 255 0 -20000 100", last[0]);
+        u.rx = 5000;
+        u.ry = 5000;
+        m.touch(u);
+        assertTrue(last[0], last[0].endsWith("-20000 100"));
+        m.touchOff();
+        m.panelOff();
+        assertEquals("off", last[0]);
+        m.panel(0, 0);
+        assertEquals("0 0 0 0 0 0", last[0]);
+    }
+
+    @Test
+    public void aim() {
+        Aim a = new Aim();
+        assertFalse("nothing moved", a.step(16, 5));
+        int before = 0;
+        for (int speed : new int[] { 1, 5, 10 }) {
+            a.release();
+            for (int i = 0; i < 6; i++) {
+                a.move(4, 0);
+                a.step(16, speed);
+            }
+            assertTrue("faster at " + speed + ": " + a.x, a.x > before);
+            assertEquals(0, a.y);
+            before = a.x;
+        }
+        for (int i = 0; i < 6; i++) {
+            a.move(500, 500);
+            a.step(16, 10);
+        }
+        assertEquals("round, never past the edge", 32767, Math.hypot(a.x, a.y), 2);
+        assertTrue("down is negative", a.y < 0);
+        for (int i = 0; i < 12; i++)
+            a.step(16, 10);
+        assertTrue(a.still());
+    }
 }

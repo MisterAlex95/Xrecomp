@@ -1,10 +1,10 @@
 package fr.adserver.xrecomp;
 
 /**
- * The one overlay pad (input_overlay.h, port 0) both touch surfaces drive: the companion panel's Back / Start / Black
- * / White on the second screen and the on-screen pad (XBA-42). Each keeps its own state here; the merge (buttons
+ * The one overlay pad (input_overlay.h, port 0) the touch surfaces drive: the companion panel's Back / Start / Black
+ * / White and the gallery's touch surface on the second screen, and the on-screen pad (XBA-42). Each keeps its own state here; the merge (buttons
  * or'ed, each stick and trigger from whichever is pushed further) goes to the sink, and the overlay is off only when
- * neither is on. UI thread only.
+ * neither the panel nor the pad is on. UI thread only.
  */
 final class OverlayMixer {
     /** Where the merged pad goes: the native overlay in the game, a fake in the tests. */
@@ -17,7 +17,7 @@ final class OverlayMixer {
     private final Sink sink;
     private boolean panelOn, touchOn;
     private int panelButtons, panelAnalog;
-    private TouchPad.State touch = new TouchPad.State();
+    private TouchPad.State touch = new TouchPad.State(), surface = new TouchPad.State();
 
     OverlayMixer(Sink sink) {
         this.sink = sink;
@@ -34,6 +34,13 @@ final class OverlayMixer {
     void panelOff() {
         panelOn = false;
         panelButtons = panelAnalog = 0;
+        surface = new TouchPad.State();
+        push();
+    }
+
+    /** The gallery's touch surface, part of the panel. */
+    void surface(TouchPad.State s) {
+        surface = s;
         push();
     }
 
@@ -54,6 +61,7 @@ final class OverlayMixer {
         panelOn = touchOn = false;
         panelButtons = panelAnalog = 0;
         touch = new TouchPad.State();
+        surface = new TouchPad.State();
         sink.off();
     }
 
@@ -66,9 +74,11 @@ final class OverlayMixer {
             sink.off();
             return;
         }
-        TouchPad.State t = touch;
-        int lt = Math.max(t.lt, (panelAnalog & 1 << TouchPad.AN_LT) != 0 ? 255 : 0);
-        int rt = Math.max(t.rt, (panelAnalog & 1 << TouchPad.AN_RT) != 0 ? 255 : 0);
-        sink.pad(panelButtons | t.buttons, (panelAnalog | t.analogMask) & 0x3F, lt, rt, t.lx, t.ly, t.rx, t.ry);
+        TouchPad.State t = touch, s = surface;
+        int lt = Math.max(Math.max(t.lt, s.lt), (panelAnalog & 1 << TouchPad.AN_LT) != 0 ? 255 : 0);
+        int rt = Math.max(Math.max(t.rt, s.rt), (panelAnalog & 1 << TouchPad.AN_RT) != 0 ? 255 : 0);
+        boolean right = Math.hypot(s.rx, s.ry) > Math.hypot(t.rx, t.ry);   // the one pushed further, whole
+        sink.pad(panelButtons | t.buttons | s.buttons, (panelAnalog | t.analogMask | s.analogMask) & 0x3F, lt, rt, t.lx,
+                 t.ly, right ? s.rx : t.rx, right ? s.ry : t.ry);
     }
 }

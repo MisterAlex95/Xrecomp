@@ -1226,6 +1226,17 @@ public class ShellActivity extends SDLActivity {
         }
 
         @Override
+        public TouchPad.Layout layout() {
+            String key = menu.titleId();
+            return TouchPad.layoutFor(key == null ? Console.XBOX : Console.ofKey(key), ps1Analog());
+        }
+
+        @Override
+        public void touch(TouchPad.State s) {
+            mixer.surface(s);
+        }
+
+        @Override
         public void pause() {
             menu.toggle("panel");
         }
