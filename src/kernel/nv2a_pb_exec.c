@@ -4674,7 +4674,12 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
                 continue;
             /* w1 is opposite a, w2 opposite b, w0 opposite c. */
             l0 = w1 * T->inv_area; l1 = w2 * T->inv_area; l2 = w0 * T->inv_area;
-            z = l0 * a[2] + l1 * b[2] + l2 * c[2];
+            /* From one corner: a flat triangle then has exactly its depth on
+             * every pixel, where a sum of the three weights (1 give or take a
+             * rounding) had a different one on each. Two passes over the same
+             * plane cut differently fought for it (Burnout 3's video: a tenth
+             * of its pixels black). */
+            z = a[2] + l1 * (b[2] - a[2]) + l2 * (c[2] - a[2]);
             {
                 float *zp = T->zb ? &T->zb[(size_t)y * NV_ZBUF_W + x] : NULL;
                 int shade = (s_gpu.color_mask & 0x01010101u) || s_gpu.alpha_test;
