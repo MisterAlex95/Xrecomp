@@ -131,3 +131,17 @@ def test_folder_without_xbe(tmp_path):
     assert identify.folder_xbe(str(d)) is None
     with pytest.raises(identify.IdentifyError):
         identify.read_source(str(d))
+
+
+@pytest.mark.parametrize("name,said", [("default.xex", "Xbox 360"), ("readme.txt", "no default.xbe")])
+def test_an_image_without_an_xbe_says_what_it_is(tmp_path, name, said):
+    from tools.triage import triage_disc
+    d = tmp_path / "disc"
+    d.mkdir()
+    (d / name).write_bytes(b"\0" * 64)
+    iso = tmp_path / "x.iso"
+    mkxiso.build(str(d), str(iso))
+    with pytest.raises(identify.IdentifyError) as e:
+        identify.identify(str(iso))
+    assert e.value.code == "NO_XBE" and said in str(e.value)
+    assert said in triage_disc(str(iso), stubs=[])["error"]

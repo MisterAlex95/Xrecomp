@@ -101,6 +101,12 @@ and then every power of two.
   another guest stack is refused, with `[STACK] longjmp to jmp_buf ... armed on host stack A from host stack B`, and
   the guest's own longjmp runs instead (as for a buffer with no native counterpart: it moves esp but leaves the C
   frames). A jump only drops the inner buffers of its own context; the others' frames are still alive, parked.
+- **Coroutines made of setjmp / longjmp are not carried.** Psychonauts runs each Lua script on a stack of its own: it
+  arms a `jmp_buf`, loads `esp` in the middle of the function and goes on there, with no `ret` to switch at; a script
+  yields with a `longjmp` through a *copy* of the other side's `jmp_buf`. Three things are missing: a host context
+  started at an `esp` load that no `ret` follows, native buffers found by what the `jmp_buf` holds (`esp` and return
+  address) and not by its address, and a `longjmp` that changes host context first. Until then the first yield takes
+  the guest's own longjmp, `[STACK] stack switch at ... no ret after the esp load`, and the title stops drawing.
 - **SEH resumption must not cross host stacks either.** Resuming into a lifted function after an exception (XBA-112:
   a `_setjmp` anchor per EH frame, `longjmp` to it) is the same native longjmp and has the same limit: an exception
   raised on one guest stack whose handler frame lives on another (a handler registered by the fiber's creator, reached

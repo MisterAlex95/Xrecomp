@@ -147,7 +147,7 @@ def triage_disc(source, profiles_root=None, tdata=None, stubs=None):
     from tools.prepare import profiles
     from tools.xiso.source import is_image_name
     rec = {"source": os.path.basename(os.path.normpath(source)), "xbes": []}
-    tmp = None
+    tmp, missing = None, "no default.xbe"
     stubs = kernel_stubs() if stubs is None else stubs
     try:
         if os.path.isdir(source):
@@ -157,6 +157,7 @@ def triage_disc(source, profiles_root=None, tdata=None, stubs=None):
             tmp = tempfile.mkdtemp(prefix="xba-triage-")
             items = []
             with Xiso(source) as iso:
+                missing = iso.why_no_xbe()
                 for d, e in iso.walk():
                     if e.name.lower().endswith(".xbe"):
                         rel = (d + "/" + e.name).lstrip("/")
@@ -170,7 +171,7 @@ def triage_disc(source, profiles_root=None, tdata=None, stubs=None):
             return rec
         main = next((p for rel, p in items if rel.lower() == "default.xbe"), None)
         if main is None:
-            rec["error"] = "no default.xbe"
+            rec["error"] = missing
             return rec
         ident = identify(main)
         with open(main, "rb") as f:

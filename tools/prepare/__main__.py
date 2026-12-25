@@ -336,7 +336,7 @@ def find_xbe(source, work):
             with Xiso(src) as iso:
                 e = iso.find("default.xbe")
                 if e is None:
-                    raise SystemExit("%s: no default.xbe in the image" % src)
+                    raise SystemExit("%s: %s" % (src, iso.why_no_xbe()))
                 # Whole or not there: a run killed part way must not leave a short default.xbe that
                 # every later run takes for the extracted one.
                 part = dest + ".part"

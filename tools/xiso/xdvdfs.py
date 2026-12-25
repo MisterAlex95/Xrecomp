@@ -190,6 +190,13 @@ class Xiso:
         return next((e for e in self.listdir(path)
                      if e.name.lower() == name.lower()), None)
 
+    def why_no_xbe(self):
+        """What to tell the user of an image without default.xbe. An Xbox 360
+        disc has the same file system, and default.xex in its place."""
+        if self.find("default.xex") is not None:
+            return "an Xbox 360 disc (default.xex), not an original Xbox one"
+        return "no default.xbe in the image"
+
     def read(self, entry):
         return self._read_at(entry.sector, entry.size)
 

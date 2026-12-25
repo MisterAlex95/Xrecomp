@@ -87,7 +87,7 @@ def read_source(src):
             with Xiso(src) as iso:
                 e = iso.find("default.xbe")
                 if e is None:
-                    raise IdentifyError("NO_XBE", "%s: no default.xbe in the image" % src)
+                    raise IdentifyError("NO_XBE", "%s: %s" % (src, iso.why_no_xbe()))
                 data = iso.read(e)
         except XisoError as e:
             raise IdentifyError("BAD_IMAGE", str(e))
