@@ -1567,6 +1567,11 @@ public class LauncherLibraryTest {
         LibraryIndex.write(Library.indexFile(app.getFilesDir()), x);
 
         LauncherActivity a = launch();
+        // The scan's end may start the import already: its screen has no card until its thread ended.
+        Thread early = a.workerForTest();
+        if (early != null)
+            early.join(20_000);
+        idle(500);
         assertNull("the network entry left: the game is local", card(a, "Night Racer"));
         assertNotNull(card(a, NAMES[5]));
         idle(2500);   // the next net poll
