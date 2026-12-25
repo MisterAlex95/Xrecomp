@@ -11,9 +11,11 @@
  *   - on the same handle, a read that starts at the end of the file answers
  *     STATUS_END_OF_FILE itself. Burnout 2 needs both: a short read known at
  *     once is a damaged disc to it, and so is an end of file learned later;
+ *   - a read leaves an asynchronous handle's position alone, and moves a
+ *     synchronous one's (Burnout 2 seeks from the current position itself);
  *   - an asynchronous handle with buffering, and a synchronous one without:
  *     the final status.
- * RECOMP_ASYNC_IO=0: nothing pends. RECOMP_ASYNC_IO=1: both asynchronous
+ * RECOMP_ASYNC_IO=0: nothing pends, every position moves. RECOMP_ASYNC_IO=1: both asynchronous
  * handles do.
  */
 #include "kernel.h"
@@ -40,16 +42,17 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va) { (void)xbox_va; return NUL
 enum {
     THUNK_VA = 0x10000, STACK_VA = 0x20000, NAME_VA = 0x30000, ANSI_VA = 0x30100,
     OA_VA = 0x30200, IOSB_VA = 0x30300, HANDLE_VA = 0x30400, EVENT_VA = 0x30408,
-    OFFSET_VA = 0x30420, TIMEOUT_VA = 0x30430, BUF_VA = 0x31000,
+    OFFSET_VA = 0x30420, TIMEOUT_VA = 0x30430, INFO_VA = 0x30440, BUF_VA = 0x31000,
 };
 
-enum { S_CREATE, S_READ, S_WAIT, S_EVENT, S_CLOSE, S_COUNT };
+enum { S_CREATE, S_READ, S_WAIT, S_EVENT, S_CLOSE, S_QUERY, S_COUNT };
 static const uint32_t ordinals[S_COUNT] = {
     190, /* NtCreateFile */
     219, /* NtReadFile */
     233, /* NtWaitForSingleObject */
     189, /* NtCreateEvent */
     187, /* NtClose */
+    211, /* NtQueryInformationFile */
 };
 
 static uint8_t *mem;
@@ -133,6 +136,15 @@ static void read_at(uint32_t file, uint32_t offset, uint32_t want, uint32_t answ
     call(S_CLOSE, &ev, 1);
 }
 
+static void position_is(uint32_t file, uint32_t want, const char *what)
+{
+    uint32_t args[5] = { file, IOSB_VA, INFO_VA, 8, 14 /* FilePositionInformation */ };
+
+    *(int64_t *)(mem + INFO_VA) = -1;
+    call(S_QUERY, args, 5);
+    check(g_eax == 0 && *(int64_t *)(mem + INFO_VA) == want, what, *(uint32_t *)(mem + INFO_VA));
+}
+
 int main(void)
 {
     char dir[MAX_PATH], file[MAX_PATH];
@@ -176,16 +188,19 @@ int main(void)
     read_at(h, 0, 2048, raw, 0, 2048, "asynchronous, not buffered: a whole sector");
     read_at(h, 2048, 2048, raw, 0, FILE_BYTES - 2048, "asynchronous, not buffered: the file ends in it");
     read_at(h, 4096, 2048, END_OF_FILE, END_OF_FILE, 0, "asynchronous, not buffered: past the end");
+    position_is(h, off ? 4096 : 0, "its position has not moved (RECOMP_ASYNC_IO=0: it has)");
     call(S_CLOSE, &h, 1);
 
     h = open_file(0x40);
     check(h != 0, "open: asynchronous, buffered", g_eax);
     read_at(h, 2048, 2048, all ? PENDING : 0, 0, FILE_BYTES - 2048, "asynchronous, buffered");
+    position_is(h, off ? FILE_BYTES : 0, "its position has not moved (RECOMP_ASYNC_IO=0: it has)");
     call(S_CLOSE, &h, 1);
 
     h = open_file(0x68);               /* and SYNCHRONOUS_IO_NONALERT */
     check(h != 0, "open: synchronous, not buffered", g_eax);
     read_at(h, 2048, 2048, 0, 0, FILE_BYTES - 2048, "synchronous, not buffered");
+    position_is(h, FILE_BYTES, "its position is after the bytes read");
     call(S_CLOSE, &h, 1);
 
     DeleteFileA(file);

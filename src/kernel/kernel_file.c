@@ -17,6 +17,7 @@
 #define _GNU_SOURCE   /* FNM_CASEFOLD */
 #include "kernel.h"
 #include "prep_progress.h"
+#include "xbox_memory_layout.h"     /* RECOMP_TLS */
 #include <stddef.h>
 #include <string.h>
 #include <stdio.h>
@@ -33,6 +34,14 @@
 #include "kernel_disc.h"
 #include "kernel_kobj_state.h"
 #endif
+
+/* xbox_FileIoKeepPosition (kernel.h). */
+static RECOMP_TLS int s_keep_position;
+
+void xbox_FileIoKeepPosition(int keep)
+{
+    s_keep_position = keep;
+}
 
 /* Get the ANSI path from OBJECT_ATTRIBUTES (platform-independent). */
 static const char* get_xbox_path(PXBOX_OBJECT_ATTRIBUTES ObjectAttributes)
@@ -583,7 +592,14 @@ NTSTATUS __stdcall xbox_NtReadFile(
         memset(&ov, 0, sizeof(ov));
         ov.Offset = ByteOffset->LowPart;
         ov.OffsetHigh = ByteOffset->HighPart;
+        LARGE_INTEGER zero = {0}, was;
+        BOOL keep = s_keep_position && SetFilePointerEx(FileHandle, zero, &was, FILE_CURRENT);
         result = ReadFile(FileHandle, Buffer, Length, &bytes_read, &ov);
+        if (keep) {                         /* the host's handle is synchronous */
+            DWORD err = GetLastError();
+            SetFilePointerEx(FileHandle, was, NULL, FILE_BEGIN);
+            SetLastError(err);
+        }
     } else {
         result = ReadFile(FileHandle, Buffer, Length, &bytes_read, NULL);
     }
@@ -624,7 +640,14 @@ NTSTATUS __stdcall xbox_NtWriteFile(
         memset(&ov, 0, sizeof(ov));
         ov.Offset = ByteOffset->LowPart;
         ov.OffsetHigh = ByteOffset->HighPart;
+        LARGE_INTEGER zero = {0}, was;
+        BOOL keep = s_keep_position && SetFilePointerEx(FileHandle, zero, &was, FILE_CURRENT);
         result = WriteFile(FileHandle, Buffer, Length, &bytes_written, &ov);
+        if (keep) {                         /* the host's handle is synchronous */
+            DWORD err = GetLastError();
+            SetFilePointerEx(FileHandle, was, NULL, FILE_BEGIN);
+            SetLastError(err);
+        }
     } else {
         result = WriteFile(FileHandle, Buffer, Length, &bytes_written, NULL);
     }
@@ -1326,7 +1349,7 @@ static int overwrite_take(int fd)
  * until Length or end of file, so a short read does not look like the end.
  * Afterwards the position is left after the bytes moved, as NT does for a
  * synchronous handle and as the lseek() version did; reads without an offset
- * still use it. (The Win32 backend passes an OVERLAPPED offset, which is
+ * still use it. An asynchronous handle's stays (xbox_FileIoKeepPosition). (The Win32 backend passes an OVERLAPPED offset, which is
  * already positioned I/O.) */
 static ssize_t positioned_read(int fd, void *buf, size_t len, off_t off)
 {
@@ -1345,7 +1368,8 @@ static ssize_t positioned_read(int fd, void *buf, size_t len, off_t off)
             break;
         done += (size_t)n;
     }
-    lseek(fd, off + (off_t)done, SEEK_SET);
+    if (!s_keep_position)
+        lseek(fd, off + (off_t)done, SEEK_SET);
     return (ssize_t)done;
 }
 
@@ -1366,7 +1390,8 @@ static ssize_t positioned_write(int fd, const void *buf, size_t len, off_t off)
             break;
         done += (size_t)n;
     }
-    lseek(fd, off + (off_t)done, SEEK_SET);
+    if (!s_keep_position)
+        lseek(fd, off + (off_t)done, SEEK_SET);
     return (ssize_t)done;
 }
 
@@ -1751,7 +1776,7 @@ NTSTATUS __stdcall xbox_NtReadFile(
                 IoStatusBlock->Information = 0;
                 return STATUS_UNSUCCESSFUL;
             }
-            if (df)
+            if (df && !(s_keep_position && ByteOffset && ByteOffset->QuadPart >= 0))
                 df->pos = (int64_t)(off + (uint64_t)n);
             IoStatusBlock->Information = (ULONG_PTR)n;
             if (n == 0 && Length > 0) {

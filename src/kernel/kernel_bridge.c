@@ -6193,20 +6193,41 @@ static void bridge_forget_async_handle(uint32_t token)
  * returns; a buffered one may be copied from the file cache at once, and
  * keeps its final status here. RECOMP_ASYNC_IO=0: never. RECOMP_ASYNC_IO=1:
  * every asynchronous handle. */
-static int bridge_read_pends(uint32_t token)
+static int bridge_async_mode(void)
 {
     static int mode = -1;
-    int i;
     if (mode < 0) {
         const char *e = getenv("RECOMP_ASYNC_IO");
         mode = !e || !*e ? 1 : strcmp(e, "0") == 0 ? 0 : 2;
     }
-    if (!token || !mode)
-        return 0;
+    return mode;
+}
+
+/* The handle's index in the table, or -1: synchronous, or the rules are off. */
+static int bridge_async_index(uint32_t token)
+{
+    int i;
+    if (!token || !bridge_async_mode())
+        return -1;
     for (i = 0; i < BRIDGE_ASYNC_MAX; i++)
         if (g_async_handles[i] == token)
-            return mode == 2 || g_async_unbuffered[i];
-    return 0;
+            return i;
+    return -1;
+}
+
+static int bridge_read_pends(uint32_t token)
+{
+    int i = bridge_async_index(token);
+    return i >= 0 && (bridge_async_mode() == 2 || g_async_unbuffered[i]);
+}
+
+/* A transfer at an explicit offset moves the current position of a synchronous
+ * handle only. Burnout 2 steps through a file with SetFilePointer(bytes read,
+ * FILE_CURRENT) after each of its asynchronous reads: moved here as well, it
+ * loaded every other 128 KB of its menu sounds. */
+static void bridge_position_rule(uint32_t token)
+{
+    xbox_FileIoKeepPosition(bridge_async_index(token) >= 0);
 }
 
 /* Read latency, always on: every guest read (NtReadFile, NtReadFileScatter)
@@ -6292,8 +6313,10 @@ static void bridge_NtReadFile(void)
         poff = &off;
     }
     t0_us = bridge_clock_us();
+    bridge_position_rule(STACK_ARG(0));
     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(buffer_va), length, poff);
+    xbox_FileIoKeepPosition(0);
     bridge_read_done(t0_us, length, (uint32_t)ios.Information);
 
     /* What a read actually delivered. A decoder that rejects its input cannot
@@ -6382,8 +6405,10 @@ static void bridge_NtWriteFile(void)
         off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
         poff = &off;
     }
+    bridge_position_rule(STACK_ARG(0));
     g_eax = (uint32_t)xbox_NtWriteFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(buffer_va), length, poff);
+    xbox_FileIoKeepPosition(0);
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
     bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
                             iostatus, g_eax, (uint32_t)ios.Information);
@@ -12086,6 +12111,7 @@ static void bridge_rw_segments(int write)
         off.HighPart = (LONG)BRIDGE_MEM32(off_va + 4);
         have_off = off.QuadPart >= 0;        /* -1/-2: current position / end, as NtReadFile */
     }
+    bridge_position_rule(STACK_ARG(0));
     for (i = 0; i < n; i++) {
         uint32_t buf = BRIDGE_MEM32(seg_va + i * 4);
         uint32_t want = length - done < 0x1000u ? length - done : 0x1000u;
@@ -12107,6 +12133,7 @@ static void bridge_rw_segments(int write)
         if (st != STATUS_SUCCESS || (uint32_t)ios.Information < want)
             break;
     }
+    xbox_FileIoKeepPosition(0);
     /* End of file part-way is a short transfer, not a failure. */
     if (!write && done && st == (NTSTATUS)0xC0000011)
         st = STATUS_SUCCESS;
