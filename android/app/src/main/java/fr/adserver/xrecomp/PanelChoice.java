@@ -16,9 +16,24 @@ final class PanelChoice {
 
     /** Every panel there is, in the order Settings lists them. */
     static List<PanelModule.Kind> all = new ArrayList<>(java.util.Arrays.asList(AmbiencePanel.KIND, DiscPanel.KIND, PadPanel.KIND, FiltersPanel.KIND, PartsPanel.KIND,
-                                                                              SurfacePanel.KIND, SouvenirsPanel.KIND, PetPanel.KIND));
+                                                                              SurfacePanel.KIND, SouvenirsPanel.KIND, PetPanel.KIND, ReflectionPanel.KIND));
+
+    /** Not tried on a real device yet: in the test builds only, a released version does not offer them. */
+    static List<PanelModule.Kind> trial = java.util.Collections.singletonList(ReflectionPanel.KIND);
 
     private PanelChoice() {}
+
+    static List<PanelModule.Kind> offered(Context c) {
+        return offered(c.getString(R.string.xba_version));
+    }
+
+    /** What a build of this version offers. */
+    static List<PanelModule.Kind> offered(String version) {
+        List<PanelModule.Kind> l = new ArrayList<>(all);
+        if (AppUpdate.defaultChannel(version) == AppUpdate.Channel.RELEASES)
+            l.removeAll(trial);
+        return l;
+    }
 
     static PanelModule.Kind kind(String id) {
         for (PanelModule.Kind k : all)
@@ -28,7 +43,9 @@ final class PanelChoice {
     }
 
     static List<PanelModule.Kind> chosen(Context c) {
-        return parse(GameStore.readSmall(c, FILE));
+        List<PanelModule.Kind> l = parse(GameStore.readSmall(c, FILE));
+        l.retainAll(offered(c));   // chosen in a test build, then a released version
+        return l;
     }
 
     /** What the file says; a panel this version does not know is left out. */

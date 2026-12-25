@@ -60,6 +60,8 @@ final class PartsPanel extends PanelModule {
     private int chosen = -1;
     private long chosenAt, previewAt, blurredAt;
     private boolean running;
+    /** A copy has come that is not drawn yet. */
+    private boolean fresh;
     /** The one finger that counts, what it went down on, where it is. */
     private int finger = -1, downPart = -1;
     private PanelView.Button downButton;
@@ -154,8 +156,9 @@ final class PartsPanel extends PanelModule {
             all += box.width() * box.height();
         }
         float scale = (float)Math.sqrt(Math.min(1, PIXELS / Math.max(1, all)));
-        for (int i = 0; i < parts.size(); i++)
-            copy(parts.get(i), TILES[i], scale);
+        if (!pending())   // a round at a time: they are drawn together
+            for (int i = 0; i < parts.size(); i++)
+                copy(parts.get(i), TILES[i], scale);
         if (now - blurredAt >= (simple ? 4 * BLUR_MS : BLUR_MS)) {
             blurredAt = now;
             for (Part p : parts)
@@ -167,30 +170,43 @@ final class PartsPanel extends PanelModule {
         return changed;
     }
 
+    private boolean pending() {
+        for (Part p : parts)
+            if (p.pending)
+                return true;
+        return whole.pending;
+    }
+
     private void preview() {
         previewAt = PanelView.clock.now();
         place(WHOLE, PREVIEW, box);
         copy(whole, PREVIEW, (float)Math.sqrt(Math.min(1, PIXELS / (box.width() * box.height()))));
     }
 
-    /** The part at the size it has in the tile; drawn when it is there. */
+    /** The part at the size it has in the tile, but never more pixels than the picture has there; drawn when it is there. */
     private void copy(Part p, RectF tile, float scale) {
         if (p.pending || shape <= 0)
             return;
         place(p.zone.at, tile, box);
+        int tall = game.tall();
+        if (tall > 0)
+            scale = Math.min(scale, p.zone.at.height() * tall / box.height());
         int w = Math.max(1, Math.round(box.width() * scale)), h = Math.max(1, Math.round(box.height() * scale));
         if (p.back == null || p.back.getWidth() != w || p.back.getHeight() != h)
             p.back = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         p.pending = true;
         game.copy(p.zone.at, p.back, ok -> {
             p.pending = false;
-            if (!ok)
-                return;
-            Bitmap b = p.front;
-            p.front = p.back;
-            p.back = b;
-            if (redraw != null)
-                redraw.run();
+            if (ok) {
+                Bitmap b = p.front;
+                p.front = p.back;
+                p.back = b;
+                fresh = true;
+            }
+            if (!fresh || redraw == null || pending())
+                return;   // drawn once, when they are all there
+            fresh = false;
+            redraw.run();
         });
     }
 

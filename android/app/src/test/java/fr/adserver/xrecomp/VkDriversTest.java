@@ -152,7 +152,7 @@ public class VkDriversTest {
         assertEquals(1, vk.list().size());
         assertTrue(vk.installedSha256(sha.toUpperCase()));
         assertTrue(vk.installedSha256("sha256:" + sha));
-        assertFalse(vk.installedSha256("00" + sha.substring(2)));
+        assertFalse("another file", vk.installedSha256((sha.charAt(0) == '0' ? '1' : '0') + sha.substring(1)));
         // No temporary directory left; installing again returns the same driver.
         for (String n : vk.root().list())
             assertFalse(n, n.startsWith(".tmp-"));

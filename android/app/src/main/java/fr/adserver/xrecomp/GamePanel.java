@@ -82,6 +82,9 @@ final class GamePanel extends CompanionPanel {
         /** Width over height of the surface the game draws on, 0: there is none now. */
         float shape();
 
+        /** Its height, px, 0: there is none now. */
+        int tall();
+
         int hue();
 
         /** How long it has been played since it started. */

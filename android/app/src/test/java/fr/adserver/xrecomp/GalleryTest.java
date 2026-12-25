@@ -15,6 +15,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Looper;
 import android.widget.FrameLayout;
 
@@ -461,6 +462,24 @@ public class GalleryTest {
         game.copies = 0;
         idle(1000);
         assertTrue("still live: " + game.copies, game.copies >= 25);
+    }
+
+    /** A small part has few pixels: no more are copied, it is made large when drawn. A large one stops at the budget. */
+    @Test
+    public void partsAreCopiedAtTheirOwnSize() {
+        game.key = "58520177";
+        float shape = game.shape();
+        for (float[] z : new float[][] { { 0.15f, 0.2f }, { 0.9f, 0.9f } }) {
+            List<PanelZones.Zone> one = new ArrayList<>();
+            one.add(new PanelZones.Zone(new android.graphics.RectF(0.05f, 0.05f, 0.05f + z[0], 0.05f + z[1]), PanelZones.SEEN));
+            PanelZones.save(app, game.key, shape, one);
+            Gallery g = only(PartsPanel.KIND);
+            idle(200);
+            float own = z[0] * game.frame.getWidth() * z[1] * game.frame.getHeight();
+            assertTrue(game.copied + " of " + own, game.copied <= own * 1.02f && game.copied <= 480_000 * 1.02f);
+            assertTrue("not less either: " + game.copied, game.copied >= Math.min(own, 200_000) * 0.95f);
+            host.removeView(g);
+        }
     }
 
     /** Kept for this game and this shape of picture; a slip of the finger is no part; removed, it is forgotten. */
@@ -1066,5 +1085,118 @@ public class GalleryTest {
         assertEquals(PetPanel.Mood.SHAKEN, p.mood());
         assertEquals(PetPanel.SIMPLE_MS, p.stepMs(true));
         game.rumble = 0;
+    }
+
+    // ---- Reflection --------------------------------------------------------------------------------------------------
+
+    private static Bitmap drawn(Gallery g) {
+        Bitmap b = Bitmap.createBitmap(1240, 1080, Bitmap.Config.ARGB_8888);
+        g.draw(new Canvas(b));
+        return b;
+    }
+
+    @Test
+    public void reflection() throws Exception {
+        game.frame = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888);   // red above, green below
+        game.frame.eraseColor(0xFF00FF00);
+        Paint red = new Paint();
+        red.setColor(0xFFFF0000);
+        new Canvas(game.frame).drawRect(0, 0, 1920, 540, red);
+        game.copies = 0;
+        Gallery g = only(ReflectionPanel.KIND);
+        idle(3100);
+        assertTrue("twenty copies a second: " + game.copies, game.copies >= 50 && game.copies <= 65);
+        Bitmap b = drawn(g);
+        int up = b.getPixel(620, 250), low = b.getPixel(620, 800);
+        assertTrue("the picture's foot is at the shore", android.graphics.Color.green(up) > 4 * android.graphics.Color.red(up) + 20);
+        assertTrue("upside down", android.graphics.Color.red(low) > 4 * android.graphics.Color.green(low));
+        assertTrue("darker far away", android.graphics.Color.red(low) < android.graphics.Color.green(up));
+        game.frame = GamePageTest.scene(1920, 1080, 250);
+        idle(200);
+        shot(g, "reflection");
+
+        ReflectionPanel p = (ReflectionPanel)((ModuleView)g.shown()).module();
+        PanelTesting t = new PanelTesting(g);
+        assertEquals(0, p.ringsForTest());
+        t.press(1, new float[] { 500, 640 });
+        t.move(1, new float[] { 530, 640 });
+        assertEquals("too close to the first", 1, p.ringsForTest());
+        t.move(1, new float[] { 800, 640 });
+        assertEquals(2, p.ringsForTest());
+        t.press(2, new float[] { 200, 900 });
+        assertEquals("one finger at a time", 2, p.ringsForTest());
+        t.lift(2);
+        t.lift(1);
+        idle(700);
+        TestSupport.screenshot(g, "gallery-reflection-finger");
+        idle(2500);
+        assertEquals("gone", 0, p.ringsForTest());
+        assertFalse("no menu, no other page", game.open);
+        assertEquals(1, g.page());
+
+        game.open = true;
+        idle(1100);
+        int copies = game.copies;
+        idle(3000);
+        assertEquals("paused: nothing is copied", copies, game.copies);
+        game.open = false;
+        idle(1100);
+        assertTrue(game.copies > copies);
+        g.go(0);
+        copies = game.copies;
+        idle(2000);
+        assertEquals("hidden: nothing", copies, game.copies);
+        host.removeView(g);
+    }
+
+    /** Not in a released version until it was tried on a device; a test build has it. */
+    @Test
+    public void theReflectionIsInTestBuildsOnly() {
+        PanelChoice.all = were;
+        List<PanelModule.Kind> released = PanelChoice.offered("0.19.13+46ec8174"), test = PanelChoice.offered("46ec8174");
+        assertFalse(released.contains(ReflectionPanel.KIND));
+        assertEquals("only that one is left out", were.size() - 1, released.size());
+        assertEquals(were, test);
+        PanelChoice.save(app, java.util.Arrays.asList(ReflectionPanel.KIND, PartsPanel.KIND));
+        assertEquals("this build is a test one", 2, PanelChoice.chosen(app).size());
+        android.content.Context c = new android.content.ContextWrapper(app) {
+            @Override
+            public android.content.res.Resources getResources() {
+                android.content.res.Resources r = app.getResources();
+                return new android.content.res.Resources(r.getAssets(), r.getDisplayMetrics(), r.getConfiguration()) {
+                    @Override
+                    public CharSequence getText(int id) {
+                        return id == R.string.xba_version ? "0.19.13+46ec8174" : super.getText(id);
+                    }
+
+                    @Override
+                    public String getString(int id) {
+                        return getText(id).toString();
+                    }
+                };
+            }
+        };
+        assertEquals("kept from a test build, not shown", java.util.Collections.singletonList(PartsPanel.KIND), PanelChoice.chosen(c));
+    }
+
+    /** The simple one: ten a second, the water stands still, a finger draws nothing. Any shape of screen above. */
+    @Test
+    public void theSimpleReflection() {
+        for (int[] size : new int[][] { { 1920, 1080 }, { 1280, 960 }, { 1080, 1240 } }) {
+            game.frame = GamePageTest.scene(size[0], size[1], 250);
+            Gallery g = only(ReflectionPanel.KIND);
+            ReflectionPanel p = (ReflectionPanel)((ModuleView)g.shown()).module();
+            assertEquals(ReflectionPanel.SIMPLE_MS, p.stepMs(true));
+            p.step(true);
+            idle(20);
+            Bitmap a = Bitmap.createBitmap(620, 540, Bitmap.Config.ARGB_8888), b = a.copy(Bitmap.Config.ARGB_8888, true);
+            p.draw((PanelView)g.shown(), new Canvas(a), true, false);
+            PanelView.clock.now();
+            p.step(true);
+            p.touch(1, 300, 300, true);
+            p.draw((PanelView)g.shown(), new Canvas(b), true, false);
+            assertTrue("still", a.sameAs(b));
+            host.removeView(g);
+        }
     }
 }

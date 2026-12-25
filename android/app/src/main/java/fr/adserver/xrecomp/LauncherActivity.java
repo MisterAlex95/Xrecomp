@@ -3632,7 +3632,7 @@ public class LauncherActivity extends Activity {
 
     /** The panels of the bottom screen in a game (Gallery): which ones, in which order; none to choose from, no row. */
     private void bottomPanelsRow(LinearLayout list) {
-        if (!Theme.newUi || PanelChoice.all.isEmpty())
+        if (!Theme.newUi || PanelChoice.offered(this).isEmpty())
             return;
         MenuRow r = settingRow(list, getString(R.string.GALLERY_ROW), getString(R.string.GALLERY_ROW_DETAIL, PanelChoice.MAX));
         r.setValue(panelNames());
@@ -3650,11 +3650,11 @@ public class LauncherActivity extends Activity {
     private void openPanelsSheet(Runnable changed) {
         openSheet(R.string.GALLERY_ROW);
         TextView help = sheet.addText(getString(R.string.GALLERY_HELP), 4);
-        List<PanelModule.Kind> on = PanelChoice.chosen(this);
+        List<PanelModule.Kind> on = PanelChoice.chosen(this), offered = PanelChoice.offered(this);
         List<MenuRow> rows = new ArrayList<>();
         Runnable paint = () -> {
             for (int i = 0; i < rows.size(); i++) {
-                int at = on.indexOf(PanelChoice.all.get(i));
+                int at = on.indexOf(offered.get(i));
                 rows.get(i).setValue(at < 0 ? getString(R.string.VAL_OFF) : getString(R.string.GALLERY_PLACE, at + 1));
             }
         };
@@ -3663,7 +3663,7 @@ public class LauncherActivity extends Activity {
             paint.run();
             changed.run();
         };
-        for (PanelModule.Kind k : PanelChoice.all) {
+        for (PanelModule.Kind k : offered) {
             MenuRow r = sheetRow(getString(k.label), () -> {});
             onFocus(r, () -> help.setText(getString(k.detail) + ".\n" + getString(R.string.GALLERY_HELP)));
             r.setOnClickListener(v -> {
