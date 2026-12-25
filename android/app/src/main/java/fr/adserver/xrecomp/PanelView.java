@@ -163,11 +163,16 @@ abstract class PanelView extends View {
         return holding == b;
     }
 
+    /** How long without a touch before it dims; asked each time, a subclass may change its mind. */
+    long dimMs() {
+        return dimAfterMs;
+    }
+
     /** The 1 Hz work, callable by the tests. */
     void tickNow() {
         boolean changed = onTick();
         long now = clock.now();
-        if (!dimmed && current.size() == 0 && holding == null && now - lastTouch >= dimAfterMs) {
+        if (!dimmed && current.size() == 0 && holding == null && now - lastTouch >= dimMs()) {
             dimmed = true;
             changed = true;
         }

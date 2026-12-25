@@ -67,6 +67,12 @@ final class GamePanel extends CompanionPanel {
 
         String title();
 
+        /** What the game's own files are named after (its title ID), null: none, nothing can be kept for it. */
+        String key();
+
+        /** Width over height of the surface the game draws on, 0: there is none now. */
+        float shape();
+
         int hue();
 
         /** How long it has been played since it started. */
@@ -78,6 +84,9 @@ final class GamePanel extends CompanionPanel {
          * only, one copy at a time each.
          */
         void copy(android.graphics.RectF part, Bitmap into, java.util.function.Consumer<Boolean> done);
+
+        /** Hides parts of the game's picture above; an empty list: none any more. The copies are not affected. */
+        void cover(java.util.List<CoverView.Cover> covers);
     }
 
     enum Page { TOOLS, SAVE, LOAD, SOUND }

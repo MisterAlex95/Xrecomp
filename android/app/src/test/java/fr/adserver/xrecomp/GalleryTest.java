@@ -371,6 +371,211 @@ public class GalleryTest {
         }
     }
 
+    /** Circles a part on the picture there is to circle on: 1140 x 641 at 50, 184. */
+    private static void circle(PanelTesting t, float l, float top, float r, float b) {
+        idle(100);
+        t.press(1, new float[] { (l + r) / 2, top });
+        for (float[] at : new float[][] { { l, (top + b) / 2 }, { (l + r) / 2, b }, { r, (top + b) / 2 }, { (l + r) / 2, top } })
+            t.move(1, at);
+        t.lift(1);
+        idle(100);
+    }
+
+    @Test
+    public void parts() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            game.key = "5852000" + lang;
+            Gallery g = only(PartsPanel.KIND);
+            PartsPanel p = (PartsPanel)((ModuleView)g.shown()).module();
+            PanelTesting t = new PanelTesting(g);
+            game.copies = 0;
+            idle(2000);
+            assertEquals("nothing is copied before a part is chosen", 0, game.copies);
+            shot(g, "parts-none-" + lang);
+            t.tap(new float[] { 620, 400 });
+            assertTrue(p.choosing());
+            idle(100);
+            t.press(1, new float[] { 300, 200 });
+            for (float[] at : new float[][] { { 100, 250 }, { 120, 420 }, { 420, 430 }, { 430, 230 } })
+                t.move(1, at);
+            assertTrue("not before the finger is lifted", p.zones().isEmpty());
+            shot(g, "parts-choose-" + lang);
+            t.lift(1);
+            assertFalse(p.choosing());
+            android.graphics.RectF z = p.zones().get(0).at;
+            assertEquals((100 - 50) / 1140f, z.left, 0.01f);
+            assertEquals((430 - 50) / 1140f, z.right, 0.01f);
+            assertEquals((430 - 184) / 641f, z.bottom, 0.01f);
+            game.copies = 0;
+            idle(1000);
+            assertTrue("thirty a second: " + game.copies, game.copies >= 25 && game.copies <= 31);
+            t.tap(new float[] { 985, 400 });
+            circle(t, 500, 300, 800, 500);
+            shot(g, "parts-" + lang);
+            t.tap(new float[] { 400, 400 });
+            shot(g, "parts-buttons-" + lang);
+            t.tap(new float[] { 400, 400 });
+            t.tap(new float[] { 985, 600 });
+            circle(t, 700, 300, 800, 500);
+            shot(g, "parts-three-" + lang);
+            t.tap(new float[] { 600, 900 });
+            circle(t, 200, 600, 1000, 800);
+            assertEquals(4, p.zones().size());
+            shot(g, "parts-four-" + lang);
+            g.budgetForTest().second(60, true, android.os.PowerManager.THERMAL_STATUS_MODERATE, false);
+            idle(1100);
+            game.copies = 0;
+            idle(1000);
+            assertTrue("fifteen of each in the simple one: " + game.copies, game.copies >= 4 * 12 && game.copies <= 4 * 16);
+            game.open = true;
+            idle(1100);
+            game.copies = 0;
+            idle(1000);
+            assertEquals("none while paused", 0, game.copies);
+            game.open = false;
+            host.removeView(g);
+            idle(1100);
+            assertEquals("none once gone", 0, game.copies);
+        }
+    }
+
+    /** Without a part it dims like the others; with one, chosen since it was opened, it is part of the game. */
+    @Test
+    public void partsDoNotDim() throws Exception {
+        Gallery g = only(PartsPanel.KIND);
+        PanelView v = (PanelView)g.shown();
+        PanelTesting t = new PanelTesting(g);
+        idle(60_000);
+        assertTrue(v.isDimmed());
+        t.tap(new float[] { 620, 400 });   // wakes it only
+        t.tap(new float[] { 620, 400 });
+        idle(100);
+        circle(t, 100, 250, 430, 430);
+        assertEquals(1, ((PartsPanel)((ModuleView)v).module()).zones().size());
+        idle(60_000);
+        assertFalse(v.isDimmed());
+        game.copies = 0;
+        idle(1000);
+        assertTrue("still live: " + game.copies, game.copies >= 25);
+    }
+
+    /** Kept for this game and this shape of picture; a slip of the finger is no part; removed, it is forgotten. */
+    @Test
+    public void partsAreKeptPerGame() {
+        Gallery g = only(PartsPanel.KIND);
+        PartsPanel p = (PartsPanel)((ModuleView)g.shown()).module();
+        PanelTesting t = new PanelTesting(g);
+        t.tap(new float[] { 620, 400 });
+        idle(100);
+        t.press(1, new float[] { 500, 500 });
+        t.move(1, new float[] { 505, 505 });
+        t.lift(1);
+        assertTrue("still asking", p.choosing() && p.zones().isEmpty());
+        circle(t, 500, 500, 900, 700);
+        android.graphics.RectF z = p.zones().get(0).at;
+        assertEquals(z.left, new PartsPanel(app, game).zones().get(0).at.left, 0.001f);
+        game.key = "58520002";
+        assertTrue("another game", new PartsPanel(app, game).zones().isEmpty());
+        game.key = "58520001";
+        android.graphics.Bitmap wide = game.frame;
+        game.frame = GamePageTest.scene(1080, 1920, 250);
+        assertTrue("the device upright", new PartsPanel(app, game).zones().isEmpty());
+        game.frame = wide;
+        t.tap(new float[] { 400, 400 });
+        assertEquals(0, p.chosen());
+        t.tap(new float[] { 720, 900 });
+        assertTrue("another one", p.choosing());
+        t.tap(new float[] { 1040, 960 });
+        assertFalse(p.choosing());
+        assertSame("closed: the part stays", z, p.zones().get(0).at);
+        t.tap(new float[] { 400, 400 });
+        t.tap(new float[] { 1040, 900 });
+        assertTrue(p.zones().isEmpty());
+        assertTrue(new PartsPanel(app, game).zones().isEmpty());
+    }
+
+    /** One part dragged onto another takes its place, for good; dropped elsewhere it goes back. */
+    @Test
+    public void partsMove() throws Exception {
+        Gallery g = only(PartsPanel.KIND);
+        PartsPanel p = (PartsPanel)((ModuleView)g.shown()).module();
+        PanelTesting t = new PanelTesting(g);
+        t.tap(new float[] { 620, 400 });
+        circle(t, 100, 200, 300, 400);
+        t.tap(new float[] { 985, 400 });
+        circle(t, 700, 500, 900, 700);
+        PanelZones.Zone first = p.zones().get(0), second = p.zones().get(1);
+        t.press(1, new float[] { 985, 200 });
+        t.move(1, new float[] { 900, 220 });
+        t.move(1, new float[] { 500, 400 });
+        shot(g, "parts-move");
+        t.lift(1);
+        assertSame(second, p.zones().get(0));
+        assertSame(first, p.zones().get(1));
+        assertEquals("a drag chooses nothing", -1, p.chosen());
+        assertEquals(second.at.left, new PartsPanel(app, game).zones().get(0).at.left, 0.001f);
+        t.press(1, new float[] { 400, 400 });
+        t.move(1, new float[] { 600, 950 });
+        t.lift(1);
+        assertSame(second, p.zones().get(0));
+        t.press(1, new float[] { 400, 400 });
+        t.move(1, new float[] { 900, 200 });
+        t.cancel();
+        assertSame("taken back", second, p.zones().get(0));
+    }
+
+    /** Above: shown, blurred, covered, and back; only while the panel is there, or the part would be nowhere. */
+    @Test
+    public void partsAreHiddenAbove() {
+        Gallery g = only(PartsPanel.KIND);
+        PartsPanel p = (PartsPanel)((ModuleView)g.shown()).module();
+        PanelTesting t = new PanelTesting(g);
+        t.tap(new float[] { 620, 400 });
+        circle(t, 100, 200, 300, 400);
+        idle(600);   // its first copy, what the blur is made of
+        assertTrue(game.covers.isEmpty());
+        t.tap(new float[] { 400, 400 });
+        t.tap(new float[] { 300, 900 });
+        assertEquals(1, game.covers.size());
+        assertTrue("a few pixels", game.covers.get(0).blur.getWidth() <= 10);
+        assertSame(p.zones().get(0).at, game.covers.get(0).at);
+        t.tap(new float[] { 300, 900 });
+        assertNull(game.covers.get(0).blur);
+        assertEquals("kept", PanelZones.COVERED, new PartsPanel(app, game).zones().get(0).above);
+        g.go(0);
+        idle(100);
+        assertTrue("the tools: the part is seen again", game.covers.isEmpty());
+        g.go(1);
+        idle(1100);
+        assertEquals(1, game.covers.size());
+        game.open = true;
+        idle(1100);
+        assertTrue("paused", game.covers.isEmpty());
+        game.open = false;
+        idle(1100);
+        assertEquals(1, game.covers.size());
+        host.removeView(g);
+        assertTrue("the panel is gone", game.covers.isEmpty());
+    }
+
+    /** What covers is where the part is, whatever the size, and nothing else is touched. */
+    @Test
+    public void theCoverIsOnThePart() {
+        CoverView v = new CoverView(app);
+        v.layout(0, 0, 400, 200);
+        android.graphics.Bitmap red = android.graphics.Bitmap.createBitmap(10, 6, android.graphics.Bitmap.Config.ARGB_8888);
+        red.eraseColor(0xFFFF0000);
+        v.show(java.util.Arrays.asList(new CoverView.Cover(new android.graphics.RectF(0, 0, 0.25f, 0.5f), null),
+                                       new CoverView.Cover(new android.graphics.RectF(0.5f, 0.5f, 1, 1), red)));
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(b));
+        assertEquals(0xFF101513, b.getPixel(50, 50));
+        assertEquals(0xFFFF0000, b.getPixel(300, 150));
+        assertEquals(0, b.getPixel(150, 50));
+        assertEquals(0, b.getPixel(150, 150));
+    }
+
     /** The Xbox's presenter draws no pixel grid: the panel must not offer one. */
     @Test
     public void anXboxGameHasNoLcdGrid() {

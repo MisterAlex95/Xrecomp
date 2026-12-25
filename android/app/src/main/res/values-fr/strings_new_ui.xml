@@ -197,4 +197,16 @@
     <string name="PANEL_FILTERS">Filtres</string>
     <string name="PANEL_FILTERS_DETAIL">Le style de l\'image, vu avant de choisir</string>
     <string name="FILTER_NONE">Normal</string>
+    <string name="PANEL_PARTS">Pièces détachées</string>
+    <string name="PANEL_PARTS_DETAIL">Un morceau de l\'image, en grand et en direct</string>
+    <string name="PARTS_DETACH">Détacher</string>
+    <string name="PARTS_CIRCLE">Entourez un morceau de l\'image</string>
+    <string name="PARTS_LIVE">Il s\'affiche ici en grand et en direct.</string>
+    <string name="PARTS_CHANGE">Changer</string>
+    <string name="PARTS_REMOVE">Retirer</string>
+    <string name="PARTS_ABOVE">Dans l\'image du haut</string>
+    <string name="PARTS_SEEN">Visible</string>
+    <string name="PARTS_BLURRED">Flouté</string>
+    <string name="PARTS_COVERED">Masqué</string>
+    <string name="PARTS_TOUCH">Touchez-le pour le masquer en haut, glissez-le pour le déplacer.</string>
 </resources>
