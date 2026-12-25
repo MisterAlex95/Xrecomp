@@ -1306,9 +1306,8 @@ static void bridge_PsCreateSystemThreadEx(void)
  */
 
 /* Asynchronous-handle bookkeeping, defined with the file bridges below. */
-static void bridge_note_async_handle(uint32_t token);
+static void bridge_note_async_handle(uint32_t token, int unbuffered);
 static void bridge_forget_async_handle(uint32_t token);
-static int  bridge_handle_is_async(uint32_t token);
 
 /* Handle-table helpers; defined further below. Xbox memory slots are 32-bit
  * but native HANDLEs are 64-bit pointers, so handles are kept in a table and
@@ -5585,7 +5584,7 @@ static void bridge_NtCreateFile(void)
     /* FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT. Neither set
      * means the caller wants asynchronous completion on this handle. */
     if (g_eax == 0 && handle_va && (options & 0x30u) == 0u)
-        bridge_note_async_handle(BRIDGE_MEM32(handle_va));
+        bridge_note_async_handle(BRIDGE_MEM32(handle_va), (options & 0x8u) != 0u);
 
     /* An FMV the host can decode itself.
      *
@@ -5720,16 +5719,16 @@ static void deliver_one_apc(uint32_t apc_routine, uint32_t apc_context,
     }
 }
 
-/* A request that fails synchronously -- an error status (NT_ERROR) the call
- * returns itself, not STATUS_PENDING -- queues no APC: the I/O manager
+/* A request that fails synchronously -- an error status (NT_ERROR), which the
+ * call returns itself on any handle -- queues no APC: the I/O manager
  * completes it without a completion APC and the caller learns of it from
  * the return value. XAPI's ReadFileEx then returns FALSE and its caller does
  * not expect the completion routine; running it as well handled the failure
  * twice (XBA-133). The event is still set and the status block written, as
  * before: a title that waits on it regardless does not hang here. */
-static int bridge_io_failed_sync(uint32_t status, int pending)
+static int bridge_io_failed_sync(uint32_t status)
 {
-    return ((status >> 30) == 3u) && !pending;
+    return (status >> 30) == 3u;
 }
 
 /* Per-thread pending-APC ring. An APC is delivered on the thread that issued
@@ -5745,13 +5744,13 @@ static int bridge_io_failed_sync(uint32_t status, int pending)
 static void bridge_complete_file_io(uint32_t file_token, uint32_t event_token,
                                     uint32_t apc_routine, uint32_t apc_context,
                                     uint32_t iostatus, uint32_t status,
-                                    uint32_t info, int pending)
+                                    uint32_t info)
 {
     if (event_token) {
         HANDLE ev = bridge_resolve_handle(event_token);
         if (ev) SetEvent(ev);
     }
-    if (bridge_io_failed_sync(status, pending))
+    if (bridge_io_failed_sync(status))
         return;
     if (!apc_routine && apc_context)
         ks_port_post_for_file(bridge_resolve_handle(file_token), apc_context,
@@ -6162,17 +6161,22 @@ static void bridge_RtlUnwind(void)
  */
 #define BRIDGE_ASYNC_MAX 64
 static uint32_t g_async_handles[BRIDGE_ASYNC_MAX];
+static uint8_t  g_async_unbuffered[BRIDGE_ASYNC_MAX];   /* FILE_NO_INTERMEDIATE_BUFFERING */
 
-static void bridge_note_async_handle(uint32_t token)
+static void bridge_note_async_handle(uint32_t token, int unbuffered)
 {
-    int i;
+    int i, at = -1;
     if (!token)
         return;
-    for (i = 0; i < BRIDGE_ASYNC_MAX; i++)
-        if (g_async_handles[i] == token)
-            return;
-    for (i = 0; i < BRIDGE_ASYNC_MAX; i++)
-        if (!g_async_handles[i]) { g_async_handles[i] = token; return; }
+    for (i = 0; i < BRIDGE_ASYNC_MAX; i++) {
+        if (g_async_handles[i] == token) { at = i; break; }
+        if (!g_async_handles[i] && at < 0)
+            at = i;
+    }
+    if (at >= 0) {
+        g_async_unbuffered[at] = (uint8_t)unbuffered;
+        g_async_handles[at] = token;
+    }
 }
 
 static void bridge_forget_async_handle(uint32_t token)
@@ -6182,25 +6186,27 @@ static void bridge_forget_async_handle(uint32_t token)
         if (g_async_handles[i] == token) { g_async_handles[i] = 0; return; }
 }
 
-static int bridge_handle_is_async(uint32_t token)
+/* Does a read that succeeds on this handle answer STATUS_PENDING?
+ *
+ * By default: an asynchronous handle opened FILE_NO_INTERMEDIATE_BUFFERING.
+ * Such a read goes to the drive, which never has the data yet when the call
+ * returns; a buffered one may be copied from the file cache at once, and
+ * keeps its final status here. RECOMP_ASYNC_IO=0: never. RECOMP_ASYNC_IO=1:
+ * every asynchronous handle. */
+static int bridge_read_pends(uint32_t token)
 {
+    static int mode = -1;
     int i;
-    if (!token)
+    if (mode < 0) {
+        const char *e = getenv("RECOMP_ASYNC_IO");
+        mode = !e || !*e ? 1 : strcmp(e, "0") == 0 ? 0 : 2;
+    }
+    if (!token || !mode)
         return 0;
     for (i = 0; i < BRIDGE_ASYNC_MAX; i++)
         if (g_async_handles[i] == token)
-            return 1;
+            return mode == 2 || g_async_unbuffered[i];
     return 0;
-}
-
-/* Off unless RECOMP_ASYNC_IO is set, so the two behaviours stay comparable
- * rather than one being swapped in blind. */
-static int bridge_async_io_enabled(void)
-{
-    static int on = -1;
-    if (on < 0)
-        on = getenv("RECOMP_ASYNC_IO") ? 1 : 0;
-    return on;
 }
 
 /* Read latency, always on: every guest read (NtReadFile, NtReadFileScatter)
@@ -6323,8 +6329,7 @@ static void bridge_NtReadFile(void)
     }
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
     bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
-                            iostatus, g_eax, (uint32_t)ios.Information,
-                            bridge_async_io_enabled() && bridge_handle_is_async(STACK_ARG(0)));
+                            iostatus, g_eax, (uint32_t)ios.Information);
 
     /* An asynchronous request returns STATUS_PENDING, even when the data was
      * already there.
@@ -6339,9 +6344,18 @@ static void bridge_NtReadFile(void)
      * written and the event already signalled, so a caller that waits is
      * satisfied immediately. Only the answer changes.
      *
+     * Burnout 2 reads its sounds in whole sectors: told at once that the last
+     * one came short, it showed its « problem with the disc » screen; told
+     * later, it takes the bytes there are.
+     *
+     * Only a read that worked. One that starts at the end of the file is
+     * refused by the call itself (STATUS_END_OF_FILE), before anything is
+     * sent to the drive, and the same title looks for that error there and
+     * nowhere else.
+     *
      * An event or APC alone does not make a read asynchronous: on a
      * synchronous handle the kernel waits and returns the final status. */
-    if (bridge_async_io_enabled() && bridge_handle_is_async(STACK_ARG(0)))
+    if (g_eax == 0 && bridge_read_pends(STACK_ARG(0)))
         g_eax = STATUS_PENDING;
 }
 
@@ -6372,7 +6386,7 @@ static void bridge_NtWriteFile(void)
                 XBOX_TO_NATIVE(buffer_va), length, poff);
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
     bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
-                            iostatus, g_eax, (uint32_t)ios.Information, 0);
+                            iostatus, g_eax, (uint32_t)ios.Information);
 }
 
 /* ── NtQueryInformationFile (ordinal 211, 5 args = 20 bytes) */
@@ -6994,7 +7008,7 @@ static void bridge_NtFsControlFile(void)
         fprintf(stderr, "  [FILE] NtFsControlFile(FSCTL_DISMOUNT_VOLUME) - nothing to flush\n");
         bridge_write_iostatus(ios_va, 0, 0);
         bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
-                                STACK_ARG(3), ios_va, 0, 0, 0);
+                                STACK_ARG(3), ios_va, 0, 0);
         g_eax = 0;
         return;
     }
@@ -12101,7 +12115,7 @@ static void bridge_rw_segments(int write)
     bridge_write_iostatus(ios_va, st, done);
     g_eax = (uint32_t)st;
     bridge_complete_file_io(STACK_ARG(0), STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
-                            ios_va, g_eax, done, 0);
+                            ios_va, g_eax, done);
 }
 
 static void bridge_NtReadFileScatter(void)
