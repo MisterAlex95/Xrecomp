@@ -5,6 +5,7 @@ upstream xboxrecomp's history (its `v0.x` tags are upstream's, not ours): our ta
 
 | Release | Notes |
 |---|---|
+| `xrecomp-v0.19.12` | [xrecomp-v0.19.12.md](xrecomp-v0.19.12.md) |
 | `xrecomp-v0.19.11` | [xrecomp-v0.19.11.md](xrecomp-v0.19.11.md) |
 | `xrecomp-v0.19.10` | [xrecomp-v0.19.10.md](xrecomp-v0.19.10.md) |
 | `xrecomp-v0.19.9` | [xrecomp-v0.19.9.md](xrecomp-v0.19.9.md) |
