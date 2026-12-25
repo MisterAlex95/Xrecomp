@@ -65,6 +65,9 @@ final class GamePanel extends CompanionPanel {
         /** What the fingers press on the bottom screen, added to the pad; it stays until the next call. */
         void touch(TouchPad.State s);
 
+        /** How strong the game makes the pad shake now, 0..1. */
+        float rumble();
+
         /** Pauses the game, or goes on: the menu opens or closes above. */
         void pause();
 

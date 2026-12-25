@@ -16,7 +16,7 @@ final class PanelChoice {
 
     /** Every panel there is, in the order Settings lists them. */
     static List<PanelModule.Kind> all = new ArrayList<>(java.util.Arrays.asList(AmbiencePanel.KIND, DiscPanel.KIND, PadPanel.KIND, FiltersPanel.KIND, PartsPanel.KIND,
-                                                                              SurfacePanel.KIND, SouvenirsPanel.KIND));
+                                                                              SurfacePanel.KIND, SouvenirsPanel.KIND, PetPanel.KIND));
 
     private PanelChoice() {}
 

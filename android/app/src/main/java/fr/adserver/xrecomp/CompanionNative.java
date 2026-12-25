@@ -25,6 +25,9 @@ final class CompanionNative {
     /** { fps x 100, draws of the last frame } (xbox_FramebufferWindowGetStats; zeros before the window runs). */
     static native int[] nativeStats();
 
+    /** How strong the first pad rumbles now, as the game asked, 0..65535. */
+    static native int nativeRumble();
+
     /** The last frame as a 24-bit BMP (xbox_FramebufferDumpBmp); false when there is no frame or it failed. */
     static native boolean nativeScreenshot(String path);
 }

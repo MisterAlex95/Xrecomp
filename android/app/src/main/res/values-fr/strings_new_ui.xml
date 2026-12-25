@@ -229,4 +229,12 @@
         <item quantity="one">Effacer %d photo ?</item>
         <item quantity="other">Effacer %d photos ?</item>
     </plurals>
+    <string name="PANEL_PET">Compagnon</string>
+    <string name="PANEL_PET_DETAIL">Il sursaute quand la manette vibre et dort pendant la pause</string>
+    <string name="PET_SHAKE">Oh ! Ça secoue !</string>
+    <string name="PET_CALM">Tout va bien</string>
+    <string name="PET_SLEEP">Chut… il dort</string>
+    <string name="PET_HOT">Ouf, il fait chaud</string>
+    <string name="PET_TIRED">La batterie est basse</string>
+    <string name="PET_TOUCH">Touchez-le pour ouvrir les actions</string>
 </resources>

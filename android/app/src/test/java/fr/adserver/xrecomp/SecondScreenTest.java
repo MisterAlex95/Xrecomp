@@ -391,6 +391,12 @@ public class SecondScreenTest {
         boolean states = true, fasts = true, fast, open;
         TouchPad.Layout layout = TouchPad.Layout.XBOX;
         TouchPad.State touch = new TouchPad.State();
+        float rumble;
+
+        @Override
+        public float rumble() {
+            return rumble;
+        }
 
         @Override
         public TouchPad.Layout layout() {

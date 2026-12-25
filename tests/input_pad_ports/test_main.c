@@ -153,6 +153,8 @@ struct SDL_GameController {
     int open;
     int device;          /* index into s_dev */
     uint16_t rumble_lo, rumble_hi;
+    Uint32 rumble_ms;
+    int rumbles;
 };
 
 typedef struct {
@@ -235,9 +237,10 @@ Sint16 SDL_GameControllerGetAxis(SDL_GameController *c, int axis) { (void)c; (vo
 
 int SDL_GameControllerRumble(SDL_GameController *c, uint16_t lo, uint16_t hi, Uint32 ms)
 {
-    (void)ms;
     c->rumble_lo = lo;
     c->rumble_hi = hi;
+    c->rumble_ms = ms;
+    c->rumbles++;
     return 0;
 }
 
@@ -292,6 +295,16 @@ static void test_backend(void)
     /* Rumble goes to the controller on that port. */
     CHECK(xbox_InputSetState(1, &vib) == ERROR_SUCCESS);
     CHECK(s_ctl[0].rumble_lo == 1234 && s_ctl[0].rumble_hi == 5678 && s_ctl[1].rumble_lo == 0);
+
+    /* The pad is asked the same whether somebody reads the rumble (the bottom screen's companion) or not. */
+    for (int read = 0; read < 2; read++) {
+        int before = s_ctl[1].rumbles;
+        CHECK(xbox_InputSetState(0, &vib) == ERROR_SUCCESS);
+        for (int i = 0; read && i < 100; i++)
+            CHECK(xbox_InputRumbleNow() == 5678);
+        CHECK(s_ctl[1].rumbles == before + 1);
+        CHECK(s_ctl[1].rumble_lo == 1234 && s_ctl[1].rumble_hi == 5678 && s_ctl[1].rumble_ms == 1000);
+    }
 
     /* The external pad drops: port 2 empties and waits for it; a third pad
      * takes port 3; the first one comes back to port 2 with a new instance. */

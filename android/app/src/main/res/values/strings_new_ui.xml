@@ -228,4 +228,12 @@
         <item quantity="one">Delete %d picture?</item>
         <item quantity="other">Delete %d pictures?</item>
     </plurals>
+    <string name="PANEL_PET">Companion</string>
+    <string name="PANEL_PET_DETAIL">It jumps when the pad shakes, and sleeps when you pause</string>
+    <string name="PET_SHAKE">Oh! It shakes!</string>
+    <string name="PET_CALM">All is well</string>
+    <string name="PET_SLEEP">Shh… it sleeps</string>
+    <string name="PET_HOT">Phew, it is hot</string>
+    <string name="PET_TIRED">The battery is low</string>
+    <string name="PET_TOUCH">Touch it to open the actions</string>
 </resources>

@@ -146,6 +146,16 @@ JNIEXPORT jintArray JNICALL JNI_FN(nativeStats)(JNIEnv *env, jclass cls)
     return out;
 }
 
+/* How strong the first pad rumbles now, 0..65535: an Xbox game's motors or a console game's. */
+JNIEXPORT jint JNICALL JNI_FN(nativeRumble)(JNIEnv *env, jclass cls)
+{
+    unsigned a = xbox_InputRumbleNow(), b = host_pad_rumble_now();
+
+    (void)env;
+    (void)cls;
+    return (jint)(a > b ? a : b);
+}
+
 JNIEXPORT jboolean JNICALL JNI_FN(nativeScreenshot)(JNIEnv *env, jclass cls, jstring path)
 {
     const char *p;
