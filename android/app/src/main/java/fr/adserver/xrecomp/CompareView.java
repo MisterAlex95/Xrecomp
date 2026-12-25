@@ -140,7 +140,7 @@ final class CompareView extends View {
     /** The two pictures at their own size: only made again when a setting changes. */
     private void remake() {
         before = at(1);
-        now = after.level == 1 ? before : at(after.level);
+        now = FilterPictures.through(after.level == 1 ? before : at(after.level), after.effect == null ? "" : after.effect);
         invalidate();
     }
 

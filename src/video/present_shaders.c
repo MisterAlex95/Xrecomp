@@ -12,8 +12,8 @@
 
 /* The presets, then the area program (PRESENT_SHADER_AREA, not parsed). */
 static const char *const k_names[HOST_SHADER_COUNT + 1] = { "none", "sharp", "scanlines", "crt", "lcd", "fxaa", "cas",
-                                                            "area" };
-static const int k_strength[HOST_SHADER_COUNT] = { 0, 0, 50, 60, 50, 0, 50 };
+                                                            "film", "neon", "pocket", "area" };
+static const int k_strength[HOST_SHADER_COUNT] = { 0, 0, 50, 60, 50, 0, 50, 100, 100, 100 };
 
 static int clamp100(int v)
 {
@@ -362,12 +362,40 @@ static const char k_fs_cas[] =
     "    o_color = vec4(clamp((e + (b + h + l + r) * w) / (1.0 + 4.0 * w), 0.0, 1.0), 1.0);\n"
     "}\n";
 
+/* The colour presets: the picture's colours through one matrix, in linear light, then mixed with the picture as it is
+ * by the strength (default 100). Nothing but the colour changes, so any scale and resolution will do. */
+#define XR_COLOURS(m) \
+    "vec3 xr_light(vec3 c) {\n" \
+    "    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));\n" \
+    "}\n" \
+    "vec3 xr_code(vec3 c) {\n" \
+    "    c = clamp(c, 0.0, 1.0);\n" \
+    "    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));\n" \
+    "}\n" \
+    "void main() {\n" \
+    "    vec3 c = xr_sample(v_uv);\n" \
+    "    vec3 l = xr_light(c);\n" \
+    m \
+    "    o_color = vec4(mix(c, xr_code(l), u_strength), 1.0);\n" \
+    "}\n"
+
+/* Old film: black and white. */
+static const char k_fs_film[] = XR_COLOURS("    l = vec3(dot(l, vec3(0.213, 0.715, 0.072)));\n");
+/* Neon: pinks and blues, much brighter. */
+static const char k_fs_neon[] = XR_COLOURS(
+    "    l = vec3(dot(l, vec3(1.6, 0.0, 0.5)), dot(l, vec3(0.0, 0.7, 0.6)), dot(l, vec3(0.5, 0.0, 2.0)));\n");
+/* Pocket console: the greens of a handheld's first screens, its black never quite black. */
+static const char k_fs_pocket[] = XR_COLOURS(
+    "    l = vec3(dot(l, vec3(0.2, 0.4, 0.1)), dot(l, vec3(0.3, 0.8, 0.2)), dot(l, vec3(0.1, 0.3, 0.1)))\n"
+    "        + vec3(0.05, 0.12, 0.04);\n");
+
 /* The area program: the plain picture, averaged where minified. */
 static const char k_fs_area[] =
     "void main() { o_color = vec4(xr_sample(v_uv), 1.0); }\n";
 
 static const char *const k_fs_body[HOST_SHADER_COUNT + 1] = { NULL, k_fs_sharp, k_fs_scanlines, k_fs_crt, k_fs_lcd,
-                                                              k_fs_fxaa, k_fs_cas, k_fs_area };
+                                                              k_fs_fxaa, k_fs_cas, k_fs_film, k_fs_neon,
+                                                              k_fs_pocket, k_fs_area };
 
 static int legacy(PresentGlsl d)
 {

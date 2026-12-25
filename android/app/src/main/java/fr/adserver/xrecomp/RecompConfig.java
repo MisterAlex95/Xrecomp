@@ -145,6 +145,9 @@ final class RecompConfig {
         // XBA-195: the GBA, PS1 and N64 picture shader, its strength, the CRT's curvature and the LCD's ghosting.
         new Option(Section.GRAPHICS, R.string.OPT_CSHADER, R.string.OPT_CSHADER_DETAIL, keys(ConsoleVideo.ENV_SHADER),
                    new Choice(R.string.VAL_CSHADER_NONE, (String)null),
+                   new Choice(R.string.VAL_CSHADER_FILM, ConsoleVideo.SHADER_FILM),
+                   new Choice(R.string.VAL_CSHADER_NEON, ConsoleVideo.SHADER_NEON),
+                   new Choice(R.string.VAL_CSHADER_POCKET, ConsoleVideo.SHADER_POCKET),
                    new Choice(R.string.VAL_CSHADER_SHARP, ConsoleVideo.SHADER_SHARP),
                    new Choice(R.string.VAL_CSHADER_SCANLINES, ConsoleVideo.SHADER_SCANLINES),
                    new Choice(R.string.VAL_CSHADER_CRT, ConsoleVideo.SHADER_CRT),

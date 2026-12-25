@@ -34,6 +34,9 @@
     <string name="OPT_CSHADER">Picture shader</string>
     <string name="OPT_CSHADER_DETAIL">A look for a game\'s picture (Xbox, Game Boy Advance, PlayStation, Nintendo 64), drawn at the screen\'s resolution. None: the picture as it is. Sharp bilinear: square pixels without uneven widths when the scale is not whole. Scanlines: the dark lines of a TV. CRT: scanlines and the red, green and blue stripes of a TV tube. LCD grid: the pixel grid of a handheld\'s screen (none on an Xbox game). Edge smoothing (FXAA): softens jagged edges. Sharpen (CAS): crisper detail and text, without halos (Shader strength: how much). Whatever the choice, a picture larger than the screen (a Nintendo 64 or PlayStation game at 4x) is reduced smoothly, every pixel it covers counted, for steadier fine lines and text (RECOMP_PRESENT_DOWNSCALE=0 in recomp.cfg: off). A game can have its own (its Options). Applies the next time a game starts. (RECOMP_SHADER)</string>
     <string name="VAL_CSHADER_NONE">None</string>
+    <string name="VAL_CSHADER_FILM">Old film</string>
+    <string name="VAL_CSHADER_NEON">Neon</string>
+    <string name="VAL_CSHADER_POCKET">Pocket console</string>
     <string name="VAL_CSHADER_SHARP">Sharp bilinear</string>
     <string name="VAL_CSHADER_SCANLINES">Scanlines</string>
     <string name="VAL_CSHADER_CRT">CRT</string>

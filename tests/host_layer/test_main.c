@@ -1152,6 +1152,9 @@ static int run_present_shaders(void)
 
     CHECK(present_shader_parse("CRT") == HOST_SHADER_CRT && present_shader_parse("lcd") == HOST_SHADER_LCD);
     CHECK(present_shader_parse("fxaa") == HOST_SHADER_FXAA && present_shader_parse("CAS") == HOST_SHADER_CAS);
+    CHECK(present_shader_parse("film") == HOST_SHADER_FILM && present_shader_parse("Neon") == HOST_SHADER_NEON
+          && present_shader_parse("pocket") == HOST_SHADER_POCKET);
+    CHECK(!strcmp(present_shader_name(HOST_SHADER_POCKET), "pocket"));
     CHECK(present_shader_parse("area") == -1 && !strcmp(present_shader_name(PRESENT_SHADER_AREA), "area"));
     CHECK(!strcmp(present_shader_name(HOST_SHADER_FXAA), "fxaa"));
     CHECK(!strcmp(present_shader_name(HOST_SHADER_CAS), "cas"));
@@ -1168,6 +1171,8 @@ static int run_present_shaders(void)
     CHECK(present_shader_strength(&s) == 50);
     s.preset = HOST_SHADER_FXAA;
     CHECK(present_shader_strength(&s) == 0);
+    s.preset = HOST_SHADER_NEON;
+    CHECK(present_shader_strength(&s) == 100);
     {
         /* Taps: one plain tap up to 1.25x (and when off); ceil(ratio) + 1 above, at most 8. */
         float t[2];
@@ -1187,7 +1192,7 @@ static int run_present_shaders(void)
         CHECK(present_downscale_env() == 1);
         unsetenv("RECOMP_PRESENT_DOWNSCALE");
     }
-    s = (HostShader){ 9, 30, 30, 30 };
+    s = (HostShader){ HOST_SHADER_COUNT, 30, 30, 30 };
     c = present_shader_clamp(&s);
     CHECK(c.preset == HOST_SHADER_NONE);
     s = (HostShader){ HOST_SHADER_CRT, -7, 300, -2 };

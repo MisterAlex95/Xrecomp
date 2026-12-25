@@ -28,7 +28,10 @@ enum {
     HOST_SHADER_LCD = 4,
     HOST_SHADER_FXAA = 5,
     HOST_SHADER_CAS = 6,
-    HOST_SHADER_COUNT = 7
+    HOST_SHADER_FILM = 7,
+    HOST_SHADER_NEON = 8,
+    HOST_SHADER_POCKET = 9,
+    HOST_SHADER_COUNT = 10
 };
 /* Not a preset the user picks: the plain picture through the area filter, what host_window draws instead of the
  * plain program when the picture is minified (present_shader_taps). present_shader_build / _fs_src / _name take it
@@ -41,11 +44,12 @@ typedef struct HostShader {
     int ghosting;    /* LCD: 0 (none, the default)..100 */
 } HostShader;
 
-/*   present_shader_parse     "none" / "sharp" / "scanlines" / "crt" / "lcd" / "fxaa" / "cas" -> HOST_SHADER_* (case
- *                            ignored; -1 for NULL, "" or anything else)
+/*   present_shader_parse     "none" / "sharp" / "scanlines" / "crt" / "lcd" / "fxaa" / "cas" / "film" / "neon" /
+ *                            "pocket" -> HOST_SHADER_* (case ignored; -1 for NULL, "" or anything else)
  *   present_shader_name      the other way ("none" for an unknown preset)
  *   present_shader_strength  the strength drawn, 0..100: s->strength, or the preset's default when -1 (scanlines
- *                            50, CRT 60, LCD 50, CAS 50, none / sharp / FXAA 0)
+ *                            50, CRT 60, LCD 50, CAS 50, film / neon / pocket 100, none /
+ *                            sharp / FXAA 0)
  *   present_shader_clamp     a preset outside the list -> none; strength -1 or 0..100, curvature / ghosting 0..100
  *   present_shader_env       preset: $console_var (e.g. "RECOMP_GBA_SHADER", "RECOMP_XBOX_SHADER") when it parses,
  *                            else $RECOMP_SHADER, else def; strength $RECOMP_SHADER_STRENGTH, curvature

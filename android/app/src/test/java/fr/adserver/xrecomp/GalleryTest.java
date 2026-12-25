@@ -341,18 +341,33 @@ public class GalleryTest {
             FiltersPanel p = (FiltersPanel)((ModuleView)g.shown()).module();
             idle(1000);
             new PanelTesting(g).tap(new float[] { 300, 800 });
-            assertEquals("crt", game.filter);
+            assertEquals("neon", game.filter);
             shot(g, "filters-" + lang);
             assertEquals("one frame, not one a second", 1, game.frames);
             swipe(g, 500, 900, 300);
             assertEquals(1, p.page());
-            assertEquals("a swipe chooses nothing", "crt", game.filter);
+            assertEquals("a swipe chooses nothing", "neon", game.filter);
             shot(g, "filters-more-" + lang);
+            swipe(g, 500, 900, 300);
+            assertEquals(2, p.page());
             new PanelTesting(g).tap(new float[] { 900, 800 });
-            assertEquals("no filter there", "crt", game.filter);
+            assertEquals("no filter there", "neon", game.filter);
             swipe(g, 500, 900, 300);
             new PanelTesting(g).tap(new float[] { 300, 300 });
             assertEquals("none", game.filter);
+        }
+    }
+
+    /** The three of the drawing: right after Normal, and the colours the shader makes (tests/fb_present_sdl). */
+    @Test
+    public void theColourFilters() {
+        assertArrayEquals(new String[] { "none", "film", "neon", "pocket" }, java.util.Arrays.copyOf(FilterPictures.of(Console.XBOX), 4));
+        int[][] want = { { 161, 161, 161 }, { 255, 118, 211 }, { 157, 202, 125 } };
+        for (int i = 0; i < 3; i++) {
+            float[] c = { 1, 122 / 255f, 77 / 255f };
+            FilterPictures.colours(c, FilterPictures.matrix(FilterPictures.ALL[1 + i]));
+            for (int k = 0; k < 3; k++)
+                assertEquals(want[i][k], c[k] * 255, 1);
         }
     }
 
@@ -366,7 +381,9 @@ public class GalleryTest {
         game.filter = "none";
         Gallery g = only(FiltersPanel.KIND);
         idle(1000);
-        new PanelTesting(g).tap(new float[] { 900, 800 });
+        swipe(g, 500, 900, 300);
+        idle(1000);
+        new PanelTesting(g).tap(new float[] { 300, 800 });
         assertEquals("what comes after takes its place", "sharp", game.filter);
     }
 

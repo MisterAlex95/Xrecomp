@@ -6,8 +6,9 @@ package fr.adserver.xrecomp;
  */
 final class FilterPictures {
     static final String NONE = "none";
-    /** What each looks like at most differs first: these four are on the first page. */
-    static final String[] ALL = { NONE, ConsoleVideo.SHADER_SCANLINES, ConsoleVideo.SHADER_CRT, ConsoleVideo.SHADER_LCD,
+    /** As the settings list them, the most visible first: the first four are on the first page. */
+    static final String[] ALL = { NONE, ConsoleVideo.SHADER_FILM, ConsoleVideo.SHADER_NEON, ConsoleVideo.SHADER_POCKET,
+                                  ConsoleVideo.SHADER_SCANLINES, ConsoleVideo.SHADER_CRT, ConsoleVideo.SHADER_LCD,
                                   ConsoleVideo.SHADER_SHARP, ConsoleVideo.SHADER_FXAA, ConsoleVideo.SHADER_CAS };
 
     /** Those a game of console c is drawn with: an Xbox game has no pixel grid (fb_present_sdl.c). */
@@ -88,8 +89,58 @@ final class FilterPictures {
             break;
         default:
             linear(u, v, o);
+            float[] m = matrix(filter);
+            if (m != null)
+                colours(o, m);
             break;
         }
+    }
+
+    private static final float[] FILM = { 0.213f, 0.715f, 0.072f, 0, 0.213f, 0.715f, 0.072f, 0, 0.213f, 0.715f, 0.072f, 0 },
+                                 NEON = { 1.6f, 0, 0.5f, 0, 0, 0.7f, 0.6f, 0, 0.5f, 0, 2, 0 },
+                                 POCKET = { 0.2f, 0.4f, 0.1f, 0.05f, 0.3f, 0.8f, 0.2f, 0.12f, 0.1f, 0.3f, 0.1f, 0.04f };
+
+    /** The colour filters' (present_shaders.c XR_COLOURS), null for the others. */
+    static float[] matrix(String filter) {
+        return ConsoleVideo.SHADER_FILM.equals(filter) ? FILM : ConsoleVideo.SHADER_NEON.equals(filter) ? NEON
+             : ConsoleVideo.SHADER_POCKET.equals(filter) ? POCKET : null;
+    }
+
+    /** One colour through the matrix, in linear light. */
+    static void colours(float[] o, float[] m) {
+        double r = light(o[0]), g = light(o[1]), b = light(o[2]);
+        for (int i = 0; i < 3; i++) {
+            double l = Math.max(0, Math.min(1, m[4 * i] * r + m[4 * i + 1] * g + m[4 * i + 2] * b + m[4 * i + 3]));
+            o[i] = (float)(l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055);
+        }
+    }
+
+    /** A whole picture through a colour filter, for the page of settings; b itself for the others. */
+    static android.graphics.Bitmap through(android.graphics.Bitmap b, String filter) {
+        float[] m = matrix(filter);
+        if (m == null || b == null)
+            return b;
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        float[] c = new float[3];
+        int was = 0, is = 0;
+        for (int i = 0; i < px.length; i++) {
+            if (i == 0 || px[i] != was) {   // a run of one colour is worked out once
+                was = px[i];
+                c[0] = (was >> 16 & 255) / 255f;
+                c[1] = (was >> 8 & 255) / 255f;
+                c[2] = (was & 255) / 255f;
+                colours(c, m);
+                is = was & 0xFF000000 | channel(c[0]) << 16 | channel(c[1]) << 8 | channel(c[2]);
+            }
+            px[i] = is;
+        }
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+
+    private static double light(float c) {
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
     }
 
     private static float clamp(float v) {
