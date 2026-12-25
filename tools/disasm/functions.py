@@ -1992,6 +1992,8 @@ class FunctionDetector:
             if start < target < upper and target > max_target:
                 max_target = target
 
+        get_table = self.engine.jump_tables.get
+        get_insn = self.engine.get_instruction
         while addr < upper:
             # An embedded switch table is data sitting on the fall-through
             # path. engine.resync_jump_tables() removed the instructions the
@@ -1999,14 +2001,14 @@ class FunctionDetector:
             # step over the table and carry on with the real code after it.
             # Without this the function ends at its own switch and loses the
             # epilogue, which is how callers of memcpy lost esi/edi.
-            tbl_end = self.engine.jump_tables.get(addr)
+            tbl_end = get_table(addr)
             if tbl_end is not None and tbl_end <= upper:
                 if tbl_end > max_addr:
                     max_addr = tbl_end
                 addr = tbl_end
                 continue
 
-            insn = self.engine.get_instruction(addr)
+            insn = get_insn(addr)
             if insn is None:
                 break
 
@@ -2026,8 +2028,8 @@ class FunctionDetector:
             # `upper` is already clamped to the next known function start, so a
             # target inside these bounds is internal rather than a tail call.
             # is_jump and is_cond_jump are mutually exclusive; is_branch is both.
-            if insn.is_branch and insn.jump_target is not None:
-                target = insn.jump_target
+            target = insn.jump_target
+            if target is not None and (insn.is_jump or insn.is_cond_jump):
                 if start <= target < upper and target > max_target:
                     # This jump goes forward within bounds, extend
                     max_target = target
@@ -2063,8 +2065,8 @@ class FunctionDetector:
             # (Yu-Gi-Oh's `push [esp+4]; call ExitThread; int3`): only there,
             # a call to the same target followed by code goes on, and the
             # max_target guard below still runs past any branch over it.
-            noreturn = self._is_noreturn_call(insn)
-            if insn.is_ret or noreturn or (insn.is_jump and not insn.is_cond_jump):
+            if (insn.is_ret or (insn.is_jump and not insn.is_cond_jump)
+                    or self._is_noreturn_call(insn)):
                 # Stop only once we have decoded *past* every internal branch
                 # target. A target is an address that must be inside the
                 # function, so landing exactly on it is not coverage -- the
@@ -2076,13 +2078,13 @@ class FunctionDetector:
                 # lifted as a separate function and the jump to it became a
                 # tail call that returned without running the epilogue --
                 # leaking the whole 28-byte frame on every call.
-                if insn.end_address > max_target:
+                if end > max_target:
                     break
                 # There might be more code after (jumped over)
-                addr = insn.end_address
+                addr = end
                 continue
 
-            addr = insn.end_address
+            addr = end
 
         return max_addr
 

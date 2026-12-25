@@ -72,6 +72,7 @@ class BinaryImage:
     _section_by_name: Dict[str, SectionInfo] = field(default_factory=dict, repr=False)
     _thunk_to_import: Dict[int, KernelImport] = field(default_factory=dict, repr=False)
     _va_index: Optional[tuple] = field(default=None, repr=False, compare=False)
+    _section_data: Dict[tuple, bytes] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self):
         self._section_by_name = {s.name: s for s in self.sections}
@@ -158,13 +159,21 @@ class BinaryImage:
         Code sections get just enough of the fill to finish an instruction
         that starts in the file bytes (an x86 instruction is at most 15
         bytes); more would hand the sweeps zeros to decode as code.
+
+        Kept once made: the probes ask for it a hundred thousand times on a
+        large title, a copy of megabytes each time.
         """
+        key = (section.raw_addr, section.raw_size, section.virtual_size, section.executable)
+        data = self._section_data.get(key)
+        if data is not None:
+            return data
         data = self.raw_data[section.raw_addr:section.raw_addr + section.raw_size]
         # A BSS-only section (no file bytes) has nothing to finish.
         if (section.executable and section.raw_size > 0
                 and section.virtual_size > section.raw_size):
             data += bytes(min(section.virtual_size - section.raw_size,
                               MAX_INSN_LEN - 1))
+        self._section_data[key] = data
         return data
 
     def get_kernel_import_at_thunk(self, thunk_addr: int) -> Optional[KernelImport]:
