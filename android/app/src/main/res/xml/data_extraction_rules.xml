@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+: allowBackup="false" stops cloud backups but not a device-to-device transfer. The frame generation
      shader cache (files/lsfg: shaders taken from the player's own Lossless.dll, docs/technical/framegen.md) and the
-     custom Vulkan drivers (files/vk_drivers, VkDrivers.java) never leave the device. -->
+     custom Vulkan drivers (files/vk_drivers, VkDrivers.java), and the pictures of the player's games (files/souvenirs,
+     Album.java) never leave the device. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="lsfg/" />
         <exclude domain="file" path="vk_drivers/" />
+        <exclude domain="file" path="souvenirs/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="lsfg/" />
         <exclude domain="file" path="vk_drivers/" />
+        <exclude domain="file" path="souvenirs/" />
     </device-transfer>
 </data-extraction-rules>

@@ -3,11 +3,14 @@ package fr.adserver.xrecomp;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
+import java.io.File;
+import android.graphics.Bitmap;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
@@ -869,5 +872,135 @@ public class GalleryTest {
         for (int i = 0; i < 12; i++)
             a.step(16, 10);
         assertTrue(a.still());
+    }
+
+    // ---- Souvenirs ---------------------------------------------------------------------------------------------------
+
+    private static Bitmap plain(int color) {
+        Bitmap b = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888);
+        b.eraseColor(color);
+        return b;
+    }
+
+    private void waitForPictures() throws Exception {
+        for (Thread t : Thread.getAllStackTraces().keySet())
+            if (t.getName().equals("souvenirs"))
+                t.join(5000);
+        idle(20);
+    }
+
+    @Test
+    public void souvenirs() throws Exception {
+        for (String lang : new String[] { "en", "fr" }) {
+            TestSupport.device(lang + "-w1240dp-h1080dp-land-mdpi");
+            game.key = "5852010" + ("en".equals(lang) ? "0" : "1");
+            Album a = new Album(app.getFilesDir(), game.key);
+            game.open = true;   // paused: it does not take one at once
+            Gallery g = only(SouvenirsPanel.KIND);
+            shot(g, "souvenirs-none-" + lang);
+            host.removeView(g);
+            game.open = false;
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < 6; i++)
+                assertNotNull(a.add(GamePageTest.scene(640, 480, 40 * i), now - (6 - i) * 60_000L - (i < 2 ? 3 * 86_400_000L : 0)));
+            g = only(SouvenirsPanel.KIND);
+            PanelTesting t = new PanelTesting(g);
+            waitForPictures();
+            shot(g, "souvenirs-last-" + lang);
+            t.press(1, new float[] { 400, 500 });
+            t.move(1, new float[] { 800, 500 });
+            t.lift(1);
+            waitForPictures();
+            shot(g, "souvenirs-" + lang);
+            t.tap(new float[] { 900, 250 });
+            shot(g, "souvenirs-one-" + lang);
+            t.tap(new float[] { 330, 970 });
+            assertEquals("deleted", 5, a.pictures().size());
+            t.tap(new float[] { 620, 500 });
+            waitForPictures();
+            shot(g, "souvenirs-options-" + lang);
+            t.tap(new float[] { 910, 970 });
+            assertEquals("asked first", 5, a.pictures().size());
+            shot(g, "souvenirs-sure-" + lang);
+            t.tap(new float[] { 910, 970 });
+            assertEquals(0, a.pictures().size());
+            int frames = game.frames;
+            idle(5000);
+            assertEquals("not another one at once", frames, game.frames);
+            host.removeView(g);
+        }
+    }
+
+    /** One when it opens in a running game, then one every five minutes; dimmed too; none when off, paused or gone. */
+    @Test
+    public void souvenirsAreTaken() throws Exception {
+        game.key = "58520102";
+        Album a = new Album(app.getFilesDir(), game.key);
+        Gallery g = only(SouvenirsPanel.KIND);
+        SouvenirsPanel p = (SouvenirsPanel)((ModuleView)g.shown()).module();
+        PanelTesting t = new PanelTesting(g);
+        idle(2100);
+        assertEquals(1, a.pictures().size());
+        assertEquals(1, p.count());
+        int frames = game.frames;
+        idle(5000);
+        assertEquals("not again so soon", frames, game.frames);
+        File f = a.pictures().get(0);
+        File old = new File(f.getParentFile(), (Album.when(f) - SouvenirsPanel.EVERY_MS) + ".jpg");
+        assertTrue(f.renameTo(old));
+        t.tap(new float[] { 620, 500 });
+        t.tap(new float[] { 330, 970 });
+        assertFalse(p.takes());
+        assertEquals("off", GameStore.readSmall(app, SouvenirsPanel.TAKE_FILE));
+        host.removeView(g);
+        g = only(SouvenirsPanel.KIND);
+        idle(3000);
+        assertEquals("off, and kept", frames, game.frames);
+        GameStore.writeSmall(app, SouvenirsPanel.TAKE_FILE, "on");
+        host.removeView(g);
+        game.open = true;
+        g = only(SouvenirsPanel.KIND);
+        idle(3000);
+        assertEquals("paused", frames, game.frames);
+        game.open = false;
+        idle(2100);
+        assertEquals(frames + 1, game.frames);
+        g.go(0);
+        for (File x : a.pictures())
+            assertTrue(x.delete());
+        idle(3000);
+        assertEquals("gone", frames + 1, game.frames);
+        g.go(1);
+        ((PanelView)g.shown()).tickNow();
+        idle(310_000);
+        assertTrue(((PanelView)g.shown()).isDimmed());
+        frames = game.frames;
+        for (File x : a.pictures())
+            assertTrue(x.delete());
+        host.removeView(g);
+    }
+
+    @Test
+    public void theAlbumsLimits() throws Exception {
+        Album a = new Album(app.getFilesDir(), "58520103"), b = new Album(app.getFilesDir(), "58520104");
+        for (int i = 1; i <= Album.EACH_GAME + 3; i++)
+            a.add(plain(0xFF336699), i * 1000L);
+        assertEquals(Album.EACH_GAME, a.pictures().size());
+        assertEquals("the oldest went", 4000L, Album.when(a.pictures().get(0)));
+        b.add(plain(0xFF336699), 500L);
+        long each = a.pictures().get(0).length();
+        a.trim(Album.EACH_GAME, 10 * each, Long.MAX_VALUE);
+        assertEquals(10, a.pictures().size());
+        assertEquals("another game's stay", 1, b.pictures().size());
+        a.trim(Album.EACH_GAME, Long.MAX_VALUE, 5 * each);
+        assertEquals("all games: the oldest of any", 0, b.pictures().size());
+        assertEquals(5, a.pictures().size());
+        a.clear();
+        assertEquals(0, a.pictures().size());
+        int[] black = Album.sign(plain(0xFF000000)), scene = Album.sign(GamePageTest.scene(640, 480, 250));
+        assertFalse(Album.worth(black, null));
+        assertTrue(Album.worth(scene, null));
+        assertFalse("the same again", Album.worth(scene, scene));
+        assertEquals(480, Album.small(Bitmap.createBitmap(1280, 960, Bitmap.Config.ARGB_8888)).getHeight());
     }
 }

@@ -52,7 +52,8 @@ final class ModuleView extends PanelView {
     /** Runs or rests, as things are now. */
     private void follow() {
         PanelBudget.Level l = budget.level();
-        boolean run = isAttachedToWindow() && l != PanelBudget.Level.OFF && !game.menuOpen() && !isDimmed();
+        boolean run = isAttachedToWindow() && l != PanelBudget.Level.OFF && !game.menuOpen()
+                      && !(isDimmed() && module.restsDimmed());
         if (l != shown) {
             shown = l;
             invalidate();

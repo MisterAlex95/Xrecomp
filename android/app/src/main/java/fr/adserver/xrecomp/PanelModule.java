@@ -56,6 +56,11 @@ abstract class PanelModule {
         return true;
     }
 
+    /** Whether its steps stop while the screen is dimmed. */
+    boolean restsDimmed() {
+        return true;
+    }
+
     /** How far down from the top edge a swipe changes the panel. */
     float strip() {
         return Gallery.STRIP;
