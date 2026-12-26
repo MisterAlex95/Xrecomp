@@ -322,4 +322,14 @@ public class NewUiTest {
             Theme.newUi = was;
         }
     }
+
+    /** The large before / after picture has no caption under it: the second screen shows it down to its bottom edge. */
+    @Test
+    public void theLargePictureHasNoCaptionUnderIt() {
+        CompareView v = new CompareView(org.robolectric.RuntimeEnvironment.getApplication());
+        v.layout(0, 0, 800, 500);
+        assertEquals(500 - CompareView.CAPTION_H, v.pictureHeight());
+        v.setHead("Sample Game");
+        assertEquals(500, v.pictureHeight());
+    }
 }

@@ -161,9 +161,14 @@ final class CompareView extends View {
         setMeasuredDimension(w, h + CAPTION_H);
     }
 
+    /** The picture without the caption under it; the large one has its caption over it. */
+    int pictureHeight() {
+        return getHeight() - (head != null ? 0 : CAPTION_H);
+    }
+
     @Override
     protected void onDraw(Canvas c) {
-        float w = getWidth(), h = getHeight() - (head != null ? 0 : CAPTION_H);
+        float w = getWidth(), h = pictureHeight();
         box.set(0, 0, w, h);
         clip.reset();
         clip.addRoundRect(box, Theme.ROW_RADIUS, Theme.ROW_RADIUS, Path.Direction.CW);
