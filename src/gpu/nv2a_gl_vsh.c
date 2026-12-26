@@ -595,7 +595,7 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
 }
 
 /* The declarations of a Vulkan shader: those of a GL one, given their places. */
-static void emit_io_vk(Sb *b, const Nv2aGlVshInfo *info, uint64_t formats)
+static void emit_io_vk(Sb *b, const Nv2aGlVshInfo *info, uint64_t formats, const char *flat)
 {
     uint32_t k;
 
@@ -611,8 +611,8 @@ static void emit_io_vk(Sb *b, const Nv2aGlVshInfo *info, uint64_t formats)
                : (f & 3u) == NV2A_GL_VSH_IN_SNORM || (!(f & 3u) && (f & NV2A_GL_VSH_IN_SHORT)) ? "ivec4" : "vec4",
                f ? 'i' : 'v', k);
     }
-    sb(b, "layout(location = 0) out vec4 v_d0;\nlayout(location = 1) out vec4 v_d1;\n"
-          "layout(location = 2) out float v_fog;\n");
+    sb(b, "layout(location = 0) %sout vec4 v_d0;\nlayout(location = 1) %sout vec4 v_d1;\n"
+          "layout(location = 2) out float v_fog;\n", flat, flat);
     for (k = 0; k < 4; k++)
         sb(b, "layout(location = %u) out vec4 v_t%u;\n", 3 + k, k);
 }
@@ -624,6 +624,7 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
                        uint64_t formats, Nv2aGlVshInfo *info_out)
 {
     const int vk = (flags & NV2A_GL_VSH_VULKAN) != 0;
+    const char *flat = flags & NV2A_GL_VSH_FLAT ? "flat " : "";
     uint32_t k;
 
     if (info.relative || !info.c_n) {
@@ -631,7 +632,7 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
         info.c_n = info.relative ? 192 : 1;
     }
     if (vk)
-        emit_io_vk(&b, &info, formats);
+        emit_io_vk(&b, &info, formats, flat);
     else
         sb(&b, "uniform vec4 c[192];\n");
     for (k = 0; k < 16 && !vk; k++) {
@@ -651,8 +652,8 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
     } else if (!vk) {
         sb(&b, "uniform vec4 u_vp;\nuniform vec4 u_xf;\nuniform float u_psize;\n"
                "uniform vec4 u_fog;\n%s", k_fog);
-        sb(&b, "out vec4 v_d0;\nout vec4 v_d1;\nout float v_fog;\n"
-               "out vec4 v_t0;\nout vec4 v_t1;\nout vec4 v_t2;\nout vec4 v_t3;\n");
+        sb(&b, "%sout vec4 v_d0;\n%sout vec4 v_d1;\nout float v_fog;\n"
+               "out vec4 v_t0;\nout vec4 v_t1;\nout vec4 v_t2;\nout vec4 v_t3;\n", flat, flat);
     }
     sb(&b, "%s", k_helpers);
     sb(&b, "void main() {\n");

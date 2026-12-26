@@ -120,6 +120,17 @@ def test_a_quick_reboot_keeps_one_clock():
     assert device.monotonic(playing(10)) == playing(10)
 
 
+def test_a_desktop_run_keeps_one_clock_over_a_quick_reboot(tmp_path):
+    from tools.compat.__main__ import boot
+    exe = tmp_path / "title"
+    exe.write_text("#!/bin/sh\n"
+                   "for ms in 1000 2000 1000 2000; do echo \"{\\\"ms\\\":$ms}\" >> \"$RECOMP_STATUS\"; done\n")
+    exe.chmod(0o755)
+    status, _, exit_info, _, _ = boot(str(exe), str(tmp_path), 20)
+    assert exit_info == ("exit", 0)
+    assert [s["ms"] for s in status] == [1000, 2000, 3000, 4000]
+
+
 def test_report_and_matrix_read_a_device_file(tmp_path):
     desktop = {"source": "Smoke", "title_id": "58424101", "stage": "boots", "blocker": "no flip", "xdk": 5849,
                "toolkit": "aaa", "time": "2026-11-10T00:00:00Z"}

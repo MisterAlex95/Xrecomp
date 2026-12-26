@@ -369,6 +369,10 @@ typedef struct {
      * from every program's. A back end that does not build such shaders
      * returns 0 (the executor then transforms on the CPU). */
     const Nv2aFfpKey *ffp;
+    /* NV2A_BACKEND_CAP_FLAT_* only: 1, SET_SHADE_MODE is flat. Both colours of
+     * a primitive are those of its provoking vertex; `hash` differs from the
+     * same program's smooth batches. */
+    uint32_t        flat;
 } Nv2aProgramBatch;
 
 /* Nv2aBatch.prim: what vertices[] / Nv2aProgramBatch.indices list. */
@@ -426,6 +430,12 @@ typedef struct {
  * The executor then answers a report a title spins on lazily by default
  * (RECOMP_GPU_ZPASS=lazy, nv2a_pb_exec.c "Visibility reports"). */
 #define NV2A_BACKEND_CAP_ZPASS_ANY 0x40u
+/* With CAP_PROGRAM: flat-shaded batches come too (Nv2aProgramBatch.flat), the
+ * vertex that gives the colour first in each triangle and segment (Vulkan's
+ * order) or last (OpenGL's). One of the two; without them the executor
+ * transforms such a batch itself. */
+#define NV2A_BACKEND_CAP_FLAT_FIRST 0x80u
+#define NV2A_BACKEND_CAP_FLAT_LAST  0x100u
 
 typedef struct {
     /* flags: CLEAR_SURFACE bits (Z 0x1, stencil 0x2, colour 0xF0).
@@ -502,6 +512,10 @@ void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
 /* The bytes a row of the display mode the title set (AvSetDisplayMode): how
  * the executor tells the frame from the title's other render targets. */
 void nv2a_pb_set_display_pitch(uint32_t pitch);
+
+/* The guest address that mode scans out, as the CPU sees it: a frame drawn
+ * there is the one shown, whatever else is drawn before the flip. */
+void nv2a_pb_set_display_address(uint32_t va);
 
 /* The surface a flip presents (FLIP_STALL): the biggest colour surface drawn
  * since the previous flip among those the display can show (linear, the

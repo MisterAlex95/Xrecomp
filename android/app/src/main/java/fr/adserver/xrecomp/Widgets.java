@@ -24,6 +24,7 @@ import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
@@ -70,6 +71,97 @@ final class Widgets {
         float room = Math.max(0, avail - p.measureText("…"));
         int n = p.breakText(s, true, room, null);
         return n <= 0 ? "…" : s.substring(0, n).trim() + "…";
+    }
+
+    /** p narrowed (to 80 % at most) so that s holds in avail pixels; s, cut when it still does not. Undo: setTextScaleX(1). */
+    static String squeeze(String s, Paint p, float avail) {
+        p.setTextScaleX(1);
+        for (int k = 98; k >= 80 && p.measureText(s) > avail; k -= 2)   // step by step: hinted widths are not linear
+            p.setTextScaleX(k / 100f);
+        return fit(s, p, avail);
+    }
+
+    /** A list that fades out, in the new interface, at an end it goes on past, instead of cutting a line of text in two.
+     * Its rows draw over its padding (setClipToPadding(false)): the fade ends at the view's edge, not at the padding's. */
+    static class FadingScroll extends android.widget.ScrollView {
+        FadingScroll(Context c) {
+            super(c);
+            setVerticalFadingEdgeEnabled(Theme.newUi);
+            setFadingEdgeLength(64);
+        }
+
+        @Override
+        protected boolean isPaddingOffsetRequired() {
+            return true;
+        }
+
+        @Override
+        protected int getTopPaddingOffset() {
+            return -getPaddingTop();
+        }
+
+        @Override
+        protected int getBottomPaddingOffset() {
+            return getPaddingBottom();
+        }
+    }
+
+    /** A column of text that is never cut at the bottom, in the new interface: its text narrows its size, step by step
+     * down to MIN, until the column holds in the height it is given. */
+    static final class FitColumn extends android.widget.LinearLayout {
+        private static final float STEP = 0.96f, MIN = 0.72f;
+
+        FitColumn(Context c) {
+            super(c);
+            setOrientation(VERTICAL);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int room = MeasureSpec.getSize(hs);
+            if (Theme.newUi && MeasureSpec.getMode(hs) != MeasureSpec.UNSPECIFIED && room > 0) {
+                int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                super.onMeasure(ws, free);
+                for (float k = STEP; k >= MIN && getMeasuredHeight() > room; k *= STEP) {
+                    for (int i = 0; i < getChildCount(); i++)
+                        if (getChildAt(i) instanceof TextView) {
+                            TextView t = (TextView)getChildAt(i);
+                            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * STEP);
+                        }
+                    super.onMeasure(ws, free);
+                }
+            }
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    /** The footer's line: one line, or, in the new interface, two smaller ones when it does not hold in one. */
+    static final class NoteText extends TextView {
+        private boolean two;
+
+        NoteText(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int room = MeasureSpec.getSize(ws) - getCompoundPaddingLeft() - getCompoundPaddingRight();
+            if (Theme.newUi && MeasureSpec.getMode(ws) != MeasureSpec.UNSPECIFIED && (two || getMaxLines() == 1)) {
+                lines(false);
+                if (getPaint().measureText(getText().toString()) > room)
+                    lines(true);
+            }
+            super.onMeasure(ws, hs);
+        }
+
+        private void lines(boolean twice) {
+            if (two == twice)
+                return;
+            two = twice;
+            setSingleLine(!twice);
+            setMaxLines(twice ? 2 : 1);
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, twice ? Theme.T_HINT : Theme.T_BODY);
+        }
     }
 
     private static int blend(int a, int b, float t) {
@@ -247,7 +339,8 @@ final class Widgets {
         private void drawCover(Canvas c, float w, float h) {
             c.save();
             c.clipRect(coverR);
-            poster.fill(c, coverR, cover, coverHue, coverText);
+            // On a square stage the title and its buttons run over the poster's initials: the bands alone there.
+            poster.fill(c, coverR, cover, coverHue, !Theme.portrait && w < 1.3f * h ? "" : coverText);
             c.restore();
             RectF r = coverR;
             paint.setShader(coverSide);
@@ -827,9 +920,9 @@ final class Widgets {
                 float size = badgeP.getTextSize(), widest = 0;
                 for (String s : title.split(" "))
                     widest = Math.max(widest, badgeP.measureText(s));
-                if (widest > w - 8)
-                    badgeP.setTextSize(size * Math.max(0.8f, (w - 8) / widest));
-                String[] l = twoLines(title, badgeP, w - 6);
+                if (widest > w - 24)      // clear of the frame
+                    badgeP.setTextSize(size * Math.max(0.75f, (w - 24) / widest));
+                String[] l = twoLines(title, badgeP, w - 16);
                 float all = 40 + 8 + (l[1] == null ? 1 : 2) * line, y = (h - all) / 2;
                 drawIcon(c, cardIcon, w / 2, y + 20, 40, iconP);
                 y += 48 - fm.ascent;
@@ -998,12 +1091,10 @@ final class Widgets {
             bottom -= sh;
             String v = tile == TILE_DOOR ? title : tileValue != null ? tileValue : value == null ? "" : value;
             bigP.setColor(dim ? Theme.TEXT_FAINT : blend(Theme.TEXT, Theme.ACCENT, tickT));
-            bigP.setTextScaleX(1);
-            bigP.setTextScaleX(Math.max(0.8f, Math.min(1, (w - 2 * x + 10) / Math.max(1, bigP.measureText(v)))));
-            c.drawText(fit(v, bigP, w - 2 * x + 24), x, bottom, bigP);
+            c.drawText(squeeze(v, bigP, w - 2 * x), x, bottom, bigP);
             bigP.setTextScaleX(1);
             if (tile == TILE_DOOR) {
-                drawIcon(c, cardIcon, x + 22, 46, 44, iconP);
+                drawIcon(c, cardIcon, h < 190 ? w - x - 18 : x + 22, h < 190 ? 40 : 46, h < 190 ? 36 : 44, iconP);   // a low tile: beside its words
                 return;
             }
             subP.setColor(dim ? Theme.TEXT_FAINT : Theme.TEXT_DIM);
@@ -1276,6 +1367,21 @@ final class Widgets {
             String ti = fit(title, titleP, avail);
             Paint.FontMetrics tf = titleP.getFontMetrics();
             if (subtitle == null || subtitle.isEmpty()) {
+                if (Theme.newUi && !ti.equals(title)) {   // a question longer than its row: whole, over two lines
+                    float size = titleP.getTextSize();
+                    titleP.setTextSize(size * 0.84f);
+                    String[] l = twoLines(title, titleP, avail);
+                    Paint.FontMetrics lf = titleP.getFontMetrics();
+                    float line = (lf.descent - lf.ascent) * 0.95f, y = h / 2 - (lf.ascent + lf.descent) / 2;
+                    if (l[1] == null) {
+                        c.drawText(l[0], x, y, titleP);
+                    } else {
+                        c.drawText(l[0], x, y - line / 2, titleP);
+                        c.drawText(l[1], x, y + line / 2, titleP);
+                    }
+                    titleP.setTextSize(size);
+                    return;
+                }
                 c.drawText(ti, x, h / 2 - (tf.ascent + tf.descent) / 2, titleP);
                 return;
             }
@@ -1293,11 +1399,19 @@ final class Widgets {
          * (« This game ») counts too: it sits left of the value, or after it under the label when stacked.
          */
         private boolean stacked(float x, float right) {
-            if (cycler == null || (subtitle != null && !subtitle.isEmpty()))
+            if (subtitle != null && !subtitle.isEmpty())
+                return false;
+            boolean tagged = badge != null && !badge.isEmpty();
+            if (cycler == null && (!Theme.newUi || tagged))   // a row that opens something, with its state: as a setting
                 return false;
             float col = Math.max(valueP.measureText(value), valueReserve);
-            float tag = badge != null && !badge.isEmpty() ? badgeP.measureText(badge) + Theme.S2 : 0;
-            return titleP.measureText(title) > right - 2 * (ARROW + ARROW_GAP) - col - tag - Theme.S4 - x;
+            float tag = tagged ? badgeP.measureText(badge) + Theme.S2 : 0;
+            return titleP.measureText(title) > right - arrowRoom() - col - tag - Theme.S4 - x;
+        }
+
+        /** What a setting's two arrows take at the right edge; a row that is not one has none. */
+        private float arrowRoom() {
+            return cycler != null ? 2 * (ARROW + ARROW_GAP) : 0;
         }
 
         boolean stackedForTest() {
@@ -1309,8 +1423,7 @@ final class Widgets {
          * focused.
          */
         private void drawStacked(Canvas c, float x, float right, float h, float t) {
-            float arrows = 2 * (ARROW + ARROW_GAP);
-            float avail = Math.max(10, right - arrows - x);
+            float avail = Math.max(10, right - arrowRoom() - x);
             Paint.FontMetrics tf = titleP.getFontMetrics(), vf = valueP.getFontMetrics();
             float titleH = -tf.ascent, valueH = -vf.ascent, gap = Theme.S1 / 2f;
             float top = (h - (titleH + gap + valueH + vf.descent)) / 2;
@@ -1329,6 +1442,8 @@ final class Widgets {
                 badgeP.setColor(dim ? Theme.TEXT_FAINT : badgeColor);
                 c.drawText(fit(badge, badgeP, Math.max(0, x + avail - bx)), bx, vy, badgeP);
             }
+            if (cycler == null)
+                return;
             float cy = h / 2, lx = right - ARROW - ARROW_GAP - ARROW;
             if (t > 0.01f && !dim) {
                 chevP.setColor(Theme.alpha(Theme.ACCENT, t));
@@ -2588,7 +2703,11 @@ final class Widgets {
             r.set(bx + (bw - scw) / 2, by + (bh - sch) / 2, bx + (bw + scw) / 2, by + (bh + sch) / 2);
             c.drawRoundRect(r, 14, 14, screenP);
             c.drawRoundRect(r, 14, 14, ctlLine);
-            String scr = fit(lab(10), scrP, r.width() - 24);
+            String scr = lab(10);
+            int colon = scr.indexOf(':');       // « Retour : menu »: the button alone when not all of it holds
+            if (colon > 0 && scrP.measureText(scr) > r.width() - 12)
+                scr = scr.substring(0, colon).trim();
+            scr = squeeze(scr, scrP, r.width() - 12);
             c.drawText(scr, r.centerX() - scrP.measureText(scr) / 2, r.centerY() + 8, scrP);
             float side = (bw - scw) / 2, lcx = bx + side / 2, rcx = bx + bw - side / 2;
             // left: stick above, D-pad below; right: face buttons above, stick below

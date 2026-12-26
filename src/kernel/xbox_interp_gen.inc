@@ -4508,7 +4508,7 @@ static int gen_exec_0f(XRun *x)
             { /* minss */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
                 RecompXmm XM = *gen_xmm(c, d->rm), XM0 = XM;
-                XR.f[0] = (XR.f[0] < XM.f[0] ? XR.f[0] : XM.f[0]);
+                XR.f[0] = recomp_minss(XR.f[0], XM.f[0]);
                 if (memcmp(&XM, &XM0, sizeof XM)) *gen_xmm(c, d->rm) = XM;
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
@@ -4518,7 +4518,7 @@ static int gen_exec_0f(XRun *x)
         if (d->mod != 3) {
             { /* minss */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
-                XR.f[0] = (XR.f[0] < MEMF(_ea) ? XR.f[0] : MEMF(_ea));
+                XR.f[0] = recomp_minss(XR.f[0], MEMF(_ea));
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
             }
@@ -4552,7 +4552,7 @@ static int gen_exec_0f(XRun *x)
             { /* maxss */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
                 RecompXmm XM = *gen_xmm(c, d->rm), XM0 = XM;
-                XR.f[0] = (XR.f[0] > XM.f[0] ? XR.f[0] : XM.f[0]);
+                XR.f[0] = recomp_maxss(XR.f[0], XM.f[0]);
                 if (memcmp(&XM, &XM0, sizeof XM)) *gen_xmm(c, d->rm) = XM;
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
@@ -4562,7 +4562,7 @@ static int gen_exec_0f(XRun *x)
         if (d->mod != 3) {
             { /* maxss */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
-                XR.f[0] = (XR.f[0] > MEMF(_ea) ? XR.f[0] : MEMF(_ea));
+                XR.f[0] = recomp_maxss(XR.f[0], MEMF(_ea));
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
             }
@@ -5499,7 +5499,7 @@ static int gen_exec_0f(XRun *x)
             { /* minsd */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
                 RecompXmm XM = *gen_xmm(c, d->rm), XM0 = XM;
-                XR.d[0] = (XR.d[0] < XM.d[0] ? XR.d[0] : XM.d[0]);
+                XR.d[0] = recomp_minsd(XR.d[0], XM.d[0]);
                 if (memcmp(&XM, &XM0, sizeof XM)) *gen_xmm(c, d->rm) = XM;
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
@@ -5509,7 +5509,7 @@ static int gen_exec_0f(XRun *x)
         if (d->mod != 3) {
             { /* minsd */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
-                XR.d[0] = (XR.d[0] < MEMD(_ea) ? XR.d[0] : MEMD(_ea));
+                XR.d[0] = recomp_minsd(XR.d[0], MEMD(_ea));
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
             }
@@ -5543,7 +5543,7 @@ static int gen_exec_0f(XRun *x)
             { /* maxsd */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
                 RecompXmm XM = *gen_xmm(c, d->rm), XM0 = XM;
-                XR.d[0] = (XR.d[0] > XM.d[0] ? XR.d[0] : XM.d[0]);
+                XR.d[0] = recomp_maxsd(XR.d[0], XM.d[0]);
                 if (memcmp(&XM, &XM0, sizeof XM)) *gen_xmm(c, d->rm) = XM;
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
@@ -5553,7 +5553,7 @@ static int gen_exec_0f(XRun *x)
         if (d->mod != 3) {
             { /* maxsd */
                 RecompXmm XR = *gen_xmm(c, d->reg), XR0 = XR;
-                XR.d[0] = (XR.d[0] > MEMD(_ea) ? XR.d[0] : MEMD(_ea));
+                XR.d[0] = recomp_maxsd(XR.d[0], MEMD(_ea));
                 if (memcmp(&XR, &XR0, sizeof XR)) *gen_xmm(c, d->reg) = XR;
                 return 1;
             }

@@ -186,7 +186,7 @@ static void room(void)
 uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *info)
 {
     uint64_t h = (pb->hash ^ (formats * 0xC2B2AE3D27D4EB4Full)) | 1;
-    uint32_t at;
+    uint32_t at, flags = NV2A_GL_VSH_VULKAN | (pb->flat ? NV2A_GL_VSH_FLAT : 0u);
 
     host_vk_maker_open();
     room();
@@ -198,9 +198,9 @@ uint32_t nv_vk_vsh(const Nv2aProgramBatch *pb, uint64_t formats, Nv2aGlVshInfo *
         s_vsh[at].count = pb->ins_count;
         s_vsh[at].formats = formats;
         s_nvsh++;
-        s_vsh[at].ok = (pb->ffp ? nv2a_gl_vsh_ffp_body(pb->ffp, NV2A_GL_VSH_VULKAN, formats, s_text, TEXT_CAP,
+        s_vsh[at].ok = (pb->ffp ? nv2a_gl_vsh_ffp_body(pb->ffp, flags, formats, s_text, TEXT_CAP,
                                                        &s_vsh[at].info)
-                                : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, NV2A_GL_VSH_VULKAN, formats, s_text,
+                                : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, flags, formats, s_text,
                                                        TEXT_CAP, &s_vsh[at].info)) != 0;
         if (s_vsh[at].ok)
             s_vsh[at].code = host_vk_code(s_text, 0);

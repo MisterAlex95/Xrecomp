@@ -252,6 +252,36 @@ int host_vk_done(uint64_t serial)
 }
 
 int host_vk_dead(void) { return s_dead; }
+
+void host_vk_settle(void)
+{
+    int i;
+
+    for (i = 0; i < SLOTS && !s_dead; i++) {      /* a slot's leftovers go when its turn comes again */
+        (void)host_vk_cmd();
+        (void)host_vk_submit();
+    }
+}
+
+static int s_short, s_fail;
+
+int host_vk_short(void)
+{
+    int r = s_short;
+    s_short = 0;
+    return r;
+}
+
+void host_vk_fail_memory(int n) { s_fail = n; }
+
+/* vkAllocateMemory's last word: 0 is remembered for host_vk_short. */
+static int mem_got(int ok)
+{
+    s_short |= !ok;
+    return ok;
+}
+
+static int mem_refused(void) { return s_fail > 0 && s_fail-- ? !mem_got(0) : 0; }
 int host_vk_errors(void) { return s_validate ? s_errors : -1; }
 
 /* ---- memory -------------------------------------------------------------- */
@@ -348,7 +378,7 @@ static int mem_alloc(const VkMemoryRequirements *req, HostVkMem *m)
 
     memset(m, 0, sizeof *m);
     m->block = -1;
-    if (t < 0)
+    if (t < 0 || mem_refused())
         return 0;
     for (b = 0; req->size <= BLOCK_MAX_PIECE && b < MAX_BLOCKS; b++) {
         if (!s_block[b].mem) {
@@ -369,7 +399,7 @@ static int mem_alloc(const VkMemoryRequirements *req, HostVkMem *m)
         s_block[spare].mem = VK_NULL_HANDLE;
         ai.allocationSize = req->size;
     }
-    return vk.AllocateMemory(vk.device, &ai, NULL, &m->mem) == VK_SUCCESS;
+    return mem_got(vk.AllocateMemory(vk.device, &ai, NULL, &m->mem) == VK_SUCCESS);
 }
 
 static void mem_free(const HostVkMem *m)
@@ -426,7 +456,7 @@ static int buf_make(HostVkBuf *b, size_t size, VkBufferUsageFlags usage, VkMemor
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | (like & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), like);
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = (uint32_t)t;
-    if (t < 0 || vk.AllocateMemory(vk.device, &ai, NULL, &b->mem) != VK_SUCCESS
+    if (t < 0 || mem_refused() || !mem_got(vk.AllocateMemory(vk.device, &ai, NULL, &b->mem) == VK_SUCCESS)
         || vk.BindBufferMemory(vk.device, b->buf, b->mem, 0) != VK_SUCCESS
         || vk.MapMemory(vk.device, b->mem, 0, VK_WHOLE_SIZE, 0, &map) != VK_SUCCESS) {
         vk.DestroyBuffer(vk.device, b->buf, NULL);
@@ -833,6 +863,8 @@ static int instance_make(PFN_vkGetInstanceProcAddr gipa, char *why, size_t n)
             (PFN_vkDestroyDebugUtilsMessengerEXT)gipa(vk.instance, "vkDestroyDebugUtilsMessengerEXT");
         if (mk)
             mk(vk.instance, &mi, NULL, &s_messenger);
+        fprintf(stderr, "  [GPUVK] validation %s\n", s_messenger ? "on: silence means no fault found"
+                                                              : "layer loaded, but it cannot report here");
     }
     return 1;
 }
@@ -1051,7 +1083,7 @@ static int self_test(char *why, size_t n)
 
 static int start_with(PFN_vkGetInstanceProcAddr gipa, char *why, size_t n)
 {
-    s_dead = 0;
+    s_dead = s_short = s_fail = 0;
     if (instance_make(gipa, why, n) && device_make(why, n) && self_test(why, n))
         return 1;
     host_vk_close();

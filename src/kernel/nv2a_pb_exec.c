@@ -829,6 +829,27 @@ static uint32_t s_display_pitch;
 
 void nv2a_pb_set_display_pitch(uint32_t pitch) { s_display_pitch = pitch; }
 
+/* Where that mode scans out, resolved; 0: none yet. */
+static uint32_t s_display_fb;
+
+void nv2a_pb_set_display_address(uint32_t va) { s_display_fb = va; }
+
+static uint32_t dma_resolve(uint32_t offset);
+
+/* The surface held for the flip is a whole frame at the address the display
+ * was pointed at. Nothing drawn elsewhere takes its place: Psychonauts copies
+ * its scene there first, then runs its glow through surfaces of the frame's
+ * own pitch and size, or taller, and one of those was shown instead. Another
+ * buffer of the title's (drawn in a flip of its own) goes by rank and size. */
+static int held_is_display(void)
+{
+    return s_display_fb && s_display_pitch && s_gpu.drawn_pitch == s_display_pitch
+        && !((s_gpu.drawn_format >> 12) & 0xF)
+        && s_gpu.drawn_w * s_gpu.drawn_bpp >= s_display_pitch
+        && s_gpu.drawn_h * 8 >= s_gpu.drawn_w * 3      /* a field's 240 lines and up */
+        && dma_resolve(s_gpu.drawn_offset) == s_display_fb;
+}
+
 /* How likely a surface is the one a flip shows, before its size counts. The
  * display scans rows, so a swizzled surface is never on screen (0), and a
  * frame has the display mode's pitch, times the width its anti-aliasing
@@ -866,6 +887,9 @@ static void note_drawn(void)
      * left to count, its 768x768 surface became "the surface drawn" and the
      * flip presented colour offset 0 by luck of the size check below. */
     if (!surface_color_valid(1))
+        return;
+    if (!s_gpu.drawn_stale && s_gpu.drawn_offset && s_gpu.color_offset != s_gpu.drawn_offset
+        && held_is_display())
         return;
     rank = frame_rank(s_gpu.format, s_gpu.pitch);
     held = frame_rank(s_gpu.drawn_format, s_gpu.drawn_pitch);
@@ -4674,7 +4698,12 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
                 continue;
             /* w1 is opposite a, w2 opposite b, w0 opposite c. */
             l0 = w1 * T->inv_area; l1 = w2 * T->inv_area; l2 = w0 * T->inv_area;
-            z = l0 * a[2] + l1 * b[2] + l2 * c[2];
+            /* From one corner: a flat triangle then has exactly its depth on
+             * every pixel, where a sum of the three weights (1 give or take a
+             * rounding) had a different one on each. Two passes over the same
+             * plane cut differently fought for it (Burnout 3's video: a tenth
+             * of its pixels black). */
+            z = a[2] + l1 * (b[2] - a[2]) + l2 * (c[2] - a[2]);
             {
                 float *zp = T->zb ? &T->zb[(size_t)y * NV_ZBUF_W + x] : NULL;
                 int shade = (s_gpu.color_mask & 0x01010101u) || s_gpu.alpha_test;
@@ -6268,6 +6297,36 @@ static int raw_batch_ok(uint32_t streams, uint32_t n, uint32_t *lo, uint32_t *hi
     return 1;
 }
 
+/* Can the back end draw this flat-shaded batch? The colour of a primitive is
+ * its provoking vertex's, and the back end takes it from one corner of each
+ * triangle, so that vertex must be in every triangle of the primitive: the
+ * first triangle of a quad has not the quad's last vertex. */
+static int backend_draws_flat(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("RECOMP_GPU_FLAT");
+        on = !(e && *e == '0');
+    }
+    return on && (s_backend->caps & (NV2A_BACKEND_CAP_FLAT_FIRST | NV2A_BACKEND_CAP_FLAT_LAST))
+           && (s_gpu.prim != NV_PRIM_QUADS || flat_first());
+}
+
+/* Turn the n vertices of a primitive at v (a triangle, or a segment) until the
+ * one that gives the flat colour, pv, is where the back end reads it. A turned
+ * triangle keeps its winding. */
+static void flat_turn(uint16_t *v, uint32_t n, uint16_t pv)
+{
+    uint32_t at = s_backend->caps & NV2A_BACKEND_CAP_FLAT_LAST ? n - 1 : 0, k;
+
+    for (k = 0; k < n && v[at] != pv; k++) {
+        uint16_t first = v[0];
+        memmove(v, v + 1, (n - 1) * sizeof *v);
+        v[n - 1] = first;
+    }
+}
+
 static int raster_batch_backend_program(void)
 {
     Nv2aProgramBatch pb;
@@ -6280,12 +6339,13 @@ static int raster_batch_backend_program(void)
     uint32_t inputs, streams = 0, nstream = 0, n = s_gpu.idx_count, rows = 0;
     uint32_t i, a, t = 0, lo = 0, hi = 0;
     static int no_rc = -1;
-    int raw, ffp = !batch_uses_program();
+    int raw, ffp = !batch_uses_program(), flat = batch_is_flat(), pv1 = flat && flat_first();
 
     if (!s_backend || !s_backend->draw_program
         || (s_backend->caps & (NV2A_BACKEND_CAP_PROGRAM | NV2A_BACKEND_CAP_PIXEL))
                != (NV2A_BACKEND_CAP_PROGRAM | NV2A_BACKEND_CAP_PIXEL)
-        || !(ffp ? gpu_ffp_enabled() : gpu_vsh_enabled()))
+        || !(ffp ? gpu_ffp_enabled() : gpu_vsh_enabled())
+        || (flat && !backend_draws_flat()))
         return 0;
     memset(&pb, 0, sizeof pb);
     if (prim_is_point_line(s_gpu.prim) && !backend_points_lines())
@@ -6340,6 +6400,11 @@ static int raster_batch_backend_program(void)
         for (j = 0; j < sizeof s_ffpk; j++)
             pb.hash = (pb.hash ^ k[j]) * 0x100000001B3ull;
         pb.hash |= 1;
+    }
+
+    if (flat) {                         /* another shader for the same program */
+        pb.flat = 1;
+        pb.hash = (pb.hash * 0x9E3779B97F4A7C15ull) | 1;
     }
 
     /* RECOMP_GPU_VBO: no gather, the back end reads the arrays itself;
@@ -6397,37 +6462,45 @@ retry:
     }
 
 gathered:
-    /* Triangles, as raster_batch_program emits them. */
-#define PV_TRI(x, y, z) do { s_pv.tris[t++] = s_pv.slot[x]; s_pv.tris[t++] = s_pv.slot[y]; \
-                             s_pv.tris[t++] = s_pv.slot[z]; } while (0)
+    /* Triangles, as raster_batch_program emits them; first and last are the
+     * primitive's provoking vertices, for a flat batch. */
+#define PV_TRI(x, y, z, first, last) do { \
+        s_pv.tris[t] = s_pv.slot[x]; s_pv.tris[t + 1] = s_pv.slot[y]; s_pv.tris[t + 2] = s_pv.slot[z]; \
+        if (flat) flat_turn(s_pv.tris + t, 3, s_pv.slot[pv1 ? (first) : (last)]); \
+        t += 3; } while (0)
     switch (s_gpu.prim) {
     case NV_PRIM_TRIANGLES:                 /* already in order */
         t = n / 3 * 3;
         memcpy(s_pv.tris, s_pv.slot, t * sizeof *s_pv.tris);
+        for (i = 0; flat && i < t; i += 3)
+            flat_turn(s_pv.tris + i, 3, s_pv.slot[pv1 ? i : i + 2]);
         break;
     case NV_PRIM_TRIANGLE_STRIP: {
         uint32_t odd = strip_alt_winding() ? 1 : 0;
         for (i = 0; i + 2 < n; i++) {
             uint32_t s = i & odd;           /* 1: this one's first two swapped */
-            PV_TRI(i + s, i + 1 - s, i + 2);
+            PV_TRI(i + s, i + 1 - s, i + 2, i, i + 2);
         }
         break;
     }
     case NV_PRIM_TRIANGLE_FAN:
+        for (i = 1; i + 1 < n; i++)
+            PV_TRI(0, i, i + 1, i, i + 1);
+        break;
     case NV_PRIM_POLYGON:
         for (i = 1; i + 1 < n; i++)
-            PV_TRI(0, i, i + 1);
+            PV_TRI(0, i, i + 1, 0, 0);
         break;
     case NV_PRIM_QUADS:
         for (i = 0; i + 3 < n; i += 4) {
-            PV_TRI(i, i + 1, i + 2);
-            PV_TRI(i, i + 2, i + 3);
+            PV_TRI(i, i + 1, i + 2, i, i);          /* first only: backend_draws_flat */
+            PV_TRI(i, i + 2, i + 3, i, i);
         }
         break;
     case NV_PRIM_QUAD_STRIP:
         for (i = 0; i + 3 < n; i += 2) {
-            PV_TRI(i, i + 1, i + 3);
-            PV_TRI(i, i + 3, i + 2);
+            PV_TRI(i, i + 1, i + 3, i, i + 3);
+            PV_TRI(i, i + 3, i + 2, i, i + 3);
         }
         break;
     case NV_PRIM_POINTS:                    /* backend_points_lines() only */
@@ -6440,6 +6513,8 @@ gathered:
             line_segment(s_gpu.prim, n, k, &sa, &sb);
             s_pv.tris[t++] = s_pv.slot[sa];
             s_pv.tris[t++] = s_pv.slot[sb];
+            if (flat)
+                flat_turn(s_pv.tris + t - 2, 2, s_pv.slot[pv1 ? sa : sb]);
         }
         break;
     }
@@ -6527,12 +6602,11 @@ static void raster_batch(void)
                            : prim_is_point_line(s_gpu.prim) ? 2u : 3u))
         return;
     if (batch_uses_program() || batch_is_ffp()) {
-        /* Flat-shaded batches are transformed here, where a primitive's
-         * vertices can be given its colour; the back end draws the result.
-         * ponytail: `flat` varyings would keep them on the GPU, for a second
-         * vertex shader per program; do that if a title spends time here. */
-        if ((batch_uses_program() || gpu_ffp_enabled()) && !batch_is_flat()
-            && raster_batch_backend_program())
+        /* A flat-shaded batch goes to a back end that shades flat itself
+         * (NV2A_BACKEND_CAP_FLAT_*); else it is transformed here, where a
+         * primitive's vertices can be given its colour, and the back end
+         * draws the result. GTA San Andreas draws its whole 3D scene flat. */
+        if ((batch_uses_program() || gpu_ffp_enabled()) && raster_batch_backend_program())
             return;
         raster_batch_program();
         return;

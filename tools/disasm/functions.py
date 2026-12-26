@@ -286,6 +286,17 @@ class FunctionDetector:
                    if b.start in self._candidates and a.start < b.start]
             if not cut:
                 break
+            called = self._called_from_other_bodies(cut)
+            dropped = [a for a, b in self.overlapping_bodies()
+                       if b in cut and self._is_run_of_data(a, b, called)]
+            if dropped:
+                for a in dropped:
+                    del self._candidates[a.start]
+                    self._alias_entries.pop(a.start, None)
+                self.functions.clear()
+                self._build_functions(sections)
+                self._build_alias_entries()
+                continue
             for b in cut:
                 del self._candidates[b.start]
                 demoted.append(b.start)
@@ -311,6 +322,38 @@ class FunctionDetector:
             print(f"  {len(demoted)} function start(s) inside an instruction of "
                   f"the body before them made aliases: {shown}{more}")
         return len(demoted)
+
+    def _called_from_other_bodies(self, funcs) -> Set[int]:
+        """Those of `funcs`' starts that a body names in a direct call, their
+        own neighbour before them aside."""
+        wanted = {f.start for f in funcs}
+        bodies = sorted((f.start, f.end) for f in self.functions.values()
+                        if f.detection_method != ALIAS_METHOD)
+        starts = [b[0] for b in bodies]
+        found = set()
+        for insn in self.engine.instructions.values():
+            target = insn.call_target
+            if target not in wanted or target in found:
+                continue
+            i = bisect.bisect_right(starts, insn.address) - 1
+            if (i >= 0 and insn.address < bodies[i][1]
+                    and not starts[i] < target < bodies[i][1]):
+                found.add(target)
+        return found
+
+    def _is_run_of_data(self, a: Function, b: Function, called) -> bool:
+        """Is `a`, whose last instruction runs into `b`, data taken for code?
+
+        Some bytes after a switch's tables pass for the start of a function.
+        Decoded, they run into the real one behind them without ever ending.
+        That one is on a 16-byte boundary and called; `a` is neither.
+        """
+        if b.start not in called or b.start % 16 or a.start % 16 == 0:
+            return False
+        if self._called_from_other_bodies([a]):
+            return False
+        return not any(i.is_ret or (i.is_jump and not i.is_cond_jump)
+                       for i in self.engine.get_instructions_in_range(a.start, b.start))
 
     def overlapping_bodies(self) -> List[Tuple[Function, Function]]:
         """Pairs of non-alias bodies that share bytes, in address order."""
@@ -1992,6 +2035,15 @@ class FunctionDetector:
             if start < target < upper and target > max_target:
                 max_target = target
 
+        # The end of the last switch tables that nothing goes past. The walk
+        # goes on behind them, since a compiler may put tables in the middle of
+        # a function (GTA San Andreas), but often they are the end: then the
+        # byte index tables there decode as code, up to the next function and
+        # into it.
+        finished = None
+
+        get_table = self.engine.jump_tables.get
+        get_insn = self.engine.get_instruction
         while addr < upper:
             # An embedded switch table is data sitting on the fall-through
             # path. engine.resync_jump_tables() removed the instructions the
@@ -1999,14 +2051,14 @@ class FunctionDetector:
             # step over the table and carry on with the real code after it.
             # Without this the function ends at its own switch and loses the
             # epilogue, which is how callers of memcpy lost esi/edi.
-            tbl_end = self.engine.jump_tables.get(addr)
+            tbl_end = get_table(addr)
             if tbl_end is not None and tbl_end <= upper:
                 if tbl_end > max_addr:
                     max_addr = tbl_end
                 addr = tbl_end
                 continue
 
-            insn = self.engine.get_instruction(addr)
+            insn = get_insn(addr)
             if insn is None:
                 break
 
@@ -2026,8 +2078,8 @@ class FunctionDetector:
             # `upper` is already clamped to the next known function start, so a
             # target inside these bounds is internal rather than a tail call.
             # is_jump and is_cond_jump are mutually exclusive; is_branch is both.
-            if insn.is_branch and insn.jump_target is not None:
-                target = insn.jump_target
+            target = insn.jump_target
+            if target is not None and (insn.is_jump or insn.is_cond_jump):
                 if start <= target < upper and target > max_target:
                     # This jump goes forward within bounds, extend
                     max_target = target
@@ -2052,6 +2104,10 @@ class FunctionDetector:
                 if skipped is not None:
                     if skipped > max_addr:
                         max_addr = skipped
+                    # Nothing seen so far goes past the tables: the body may
+                    # well be finished here (see `finished` below).
+                    if max_target < skipped:
+                        finished = skipped
                     addr = skipped
                     continue
 
@@ -2063,8 +2119,8 @@ class FunctionDetector:
             # (Yu-Gi-Oh's `push [esp+4]; call ExitThread; int3`): only there,
             # a call to the same target followed by code goes on, and the
             # max_target guard below still runs past any branch over it.
-            noreturn = self._is_noreturn_call(insn)
-            if insn.is_ret or noreturn or (insn.is_jump and not insn.is_cond_jump):
+            if (insn.is_ret or (insn.is_jump and not insn.is_cond_jump)
+                    or self._is_noreturn_call(insn)):
                 # Stop only once we have decoded *past* every internal branch
                 # target. A target is an address that must be inside the
                 # function, so landing exactly on it is not coverage -- the
@@ -2076,14 +2132,22 @@ class FunctionDetector:
                 # lifted as a separate function and the jump to it became a
                 # tail call that returned without running the epilogue --
                 # leaking the whole 28-byte frame on every call.
-                if insn.end_address > max_target:
+                if end > max_target:
                     break
                 # There might be more code after (jumped over)
-                addr = insn.end_address
+                addr = end
                 continue
 
-            addr = insn.end_address
+            addr = end
 
+        # The walk ran into the middle of the next function, and a call names
+        # that one: what came after the tables was data. Kept, it had the next
+        # function demoted to an alias and cut with it (Ninja Gaiden's
+        # sub_001E86A0, 53 callers, became its first 6 bytes).
+        if (finished is not None and next_func is not None
+                and max_addr > next_func
+                and self._candidates.get(next_func, (0, ""))[1] == "call_target"):
+            return finished
         return max_addr
 
     def _table_after(self, addr: int, upper: int) -> Optional[int]:

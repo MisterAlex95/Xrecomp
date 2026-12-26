@@ -27,4 +27,16 @@ static inline uint64_t host_hash4(const uint8_t *p, size_t n)
     return h0 ^ (h1 * 31u) ^ (h2 * 961u) ^ (h3 * 29791u);
 }
 
+/* What host_probe4 reads of n bytes. */
+static inline size_t host_probe4_bytes(size_t n) { return n <= 1024 ? n : 768; }
+
+/* A cheap second look at bytes already hashed this frame: all of a short range, the start, the middle and the end of
+ * a long one. A title that puts other vertices in a buffer changes its first ones. */
+static inline uint64_t host_probe4(const uint8_t *p, size_t n)
+{
+    if (n <= 1024)
+        return host_hash4(p, n);
+    return host_hash4(p, 256) ^ host_hash4(p + n / 2 - 128, 256) * 31u ^ host_hash4(p + n - 256, 256) * 961u;
+}
+
 #endif

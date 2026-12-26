@@ -312,7 +312,7 @@
 
     <!-- Accueil (le héros façon console) -->
     <string name="CHIP_RUNNING">En cours</string>
-    <string name="HOME_LEAD_READY">En jeu, Retour ouvre le menu du jeu (réglages, quitter). Les sauvegardes restent sur l\'appareil.</string>
+    <string name="HOME_LEAD_READY">En jeu, Retour ouvre le menu (réglages, quitter). Vos sauvegardes restent ici.</string>
     <string name="HOME_LEAD_PREPARE">Préparé une fois, ici sur l\'appareil, à partir de votre copie : ensuite Jouer démarre tout de suite.</string>
     <string name="HOME_LEAD_PREPARING">Préparation de votre jeu. Vous pouvez quitter l\'application : elle continue en arrière-plan.</string>
     <string name="HOME_LEAD_FAILED">La préparation s\'est arrêtée sur une erreur. Voyez pourquoi, puis reprenez là où elle s\'est arrêtée.</string>

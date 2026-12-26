@@ -28,7 +28,7 @@ static unsigned s_period_ms = 1000;
 
 /* One writer each (executor, audio, USB, kernel threads): plain counters,
  * read once a second; a torn read is one stale number. */
-static volatile uint64_t s_flips, s_frames, s_audio_samples, s_pad_reads, s_threads;
+static volatile uint64_t s_flips, s_frames, s_audio_samples, s_pad_reads, s_threads, s_video;
 static volatile uint32_t s_hash, s_lit;
 static const char *volatile s_net;      /* a literal, or NULL: no NIC touched */
 
@@ -160,6 +160,8 @@ void recomp_status_write_now(void)
             (unsigned long long)s_frames, s_hash, s_lit ? 1u : 0u,
             (unsigned long long)(s_audio_samples / 48u), (unsigned long long)s_pad_reads,
             (unsigned long long)s_threads, recomp_discovery_written(), recomp_discovery_seeds());
+    if (s_video)
+        fprintf(s_file, ",\"video\":%llu", (unsigned long long)s_video);
     {   /* the interpreter (XBA-303): instructions run, addresses with no lifted code */
         XboxInterpStats is;
         memset(&is, 0, sizeof is);
@@ -294,6 +296,12 @@ void recomp_status_pad_read(void)
         s_pad_reads++;
 }
 
+void recomp_status_video(void)
+{
+    if (s_on)
+        s_video++;
+}
+
 void recomp_status_thread_started(void)
 {
     if (s_on)
@@ -311,7 +319,7 @@ void recomp_status_reset(void)
         fclose(s_file);
     s_file = NULL;
     s_on = 0;
-    s_flips = s_frames = s_audio_samples = s_pad_reads = s_threads = 0;
+    s_flips = s_frames = s_audio_samples = s_pad_reads = s_threads = s_video = 0;
     s_hash = s_lit = 0;
     s_ngaps = s_nunmod = 0;
     s_net = NULL;

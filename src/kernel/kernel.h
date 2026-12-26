@@ -753,6 +753,11 @@ NTSTATUS __stdcall xbox_NtOpenFile(
     PXBOX_OBJECT_ATTRIBUTES ObjectAttributes, PXBOX_IO_STATUS_BLOCK IoStatusBlock,
     ULONG ShareAccess, ULONG OpenOptions);
 
+/* While `keep` is set, this thread's reads and writes at an explicit offset
+ * leave the handle's current position alone: NT moves it for a synchronous
+ * handle only. */
+void xbox_FileIoKeepPosition(int keep);
+
 NTSTATUS __stdcall xbox_NtReadFile(
     HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
     PXBOX_IO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length,
@@ -889,6 +894,7 @@ int      xbox_GuestCpuWaiting(void);            /* threads queued for it */
  * relaxed load in lifted code (templates/runtime/recomp_types.h), the
  * Interlocked calls here. */
 extern int32_t g_xbox_guest_cpu_preempt;
+extern int32_t g_xbox_guest_cpu_yields;    /* the title's code has the back-edge check */
 typedef struct {
     long turns;         /* turns ended by a hand-off or by another thread taking the CPU */
     long releases;      /* kernel calls that let go (soft) */

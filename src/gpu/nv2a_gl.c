@@ -2709,6 +2709,8 @@ static GlVsh *vsh_get(const Nv2aProgramBatch *pb, uint64_t fmt)
     uint64_t h = (pb->hash ^ (fmt * 0xC2B2AE3D27D4EB4Full)) | 1;
     uint32_t i, slot = (uint32_t)h & (NV_GL_MAX_VSH - 1);
     GlVsh *v = NULL;
+    const uint32_t flags = NV2A_GL_VSH_RENDER | (NV2A_GL_ES ? 0u : NV2A_GL_VSH_CLIP_DISTANCE)
+                           | (pb->flat ? NV2A_GL_VSH_FLAT : 0u);
 
     for (i = 0; i < NV_GL_MAX_VSH; i++) {
         GlVsh *c = &s_vsh[(slot + i) & (NV_GL_MAX_VSH - 1)];
@@ -2727,14 +2729,8 @@ static GlVsh *vsh_get(const Nv2aProgramBatch *pb, uint64_t fmt)
     v->hash = h;
     v->count = pb->ins_count;
     v->fmt = fmt;
-    if (!(pb->ffp
-          ? nv2a_gl_vsh_ffp_body(pb->ffp, NV2A_GL_ES ? NV2A_GL_VSH_RENDER
-                                                     : NV2A_GL_VSH_RENDER | NV2A_GL_VSH_CLIP_DISTANCE,
-                                 fmt, body, sizeof body, NULL)
-          : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count,
-                                 NV2A_GL_ES ? NV2A_GL_VSH_RENDER
-                                            : NV2A_GL_VSH_RENDER | NV2A_GL_VSH_CLIP_DISTANCE,
-                                 fmt, body, sizeof body, NULL))
+    if (!(pb->ffp ? nv2a_gl_vsh_ffp_body(pb->ffp, flags, fmt, body, sizeof body, NULL)
+                  : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, flags, fmt, body, sizeof body, NULL))
         || !(v->src = strdup(body))) {
         v->failed = 1;
         return NULL;
@@ -5028,8 +5024,10 @@ static GLuint s_pvao, s_pvbo, s_pebo;
  *   validity the bytes are hashed again the first time a buffer is used in
  *            a frame, and re-uploaded when they changed. A buffer created or
  *            changed this frame is hashed at every use: a ring of dynamic
- *            vertices rewritten within the frame is caught. A static buffer
- *            rewritten mid-frame is caught at the next frame.
+ *            vertices rewritten within the frame is caught. A static one is
+ *            only probed (host_probe4) after its first use: Morrowind's title
+ *            draws a background, then rewrites the same bytes for its text,
+ *            so the background alone had made the range static.
  *   bounds   NV_GL_MAX_VB buffers or NV_GL_VB_BYTES bytes, then the buffers
  *            not used lately go, with the vertex arrays that name them
  *            (geom_make_room); all of them only when the last two frames
@@ -5044,7 +5042,7 @@ static GLuint s_pvao, s_pvbo, s_pebo;
 typedef struct {
     uint32_t va, len, stride;       /* len 0: empty slot */
     GLuint buf;
-    uint64_t hash;
+    uint64_t hash, probe;           /* of the bytes uploaded: vb_hash, host_probe4 */
     uint32_t checked;               /* s_frame + 1 of the last hash, 0 never */
     uint32_t uploaded;              /* s_frame + 1 of the last upload */
     uint32_t used;                  /* s_frame of the last batch */
@@ -5099,6 +5097,13 @@ static uint64_t vb_hash(const uint8_t *p, size_t n)
     s_st.hash_vtx_b += n;
     host_tally(HOST_COUNT_HASHED_BYTES, n);
     return host_hash4(p, n);
+}
+
+static uint64_t vb_probe(const uint8_t *p, size_t n)
+{
+    s_st.hash_vtx_b += host_probe4_bytes(n);
+    host_tally(HOST_COUNT_HASHED_BYTES, host_probe4_bytes(n));
+    return host_probe4(p, n);
 }
 
 static void vao_drop_all(void)
@@ -5326,13 +5331,14 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
         }
         if (c->va == va && c->len == len && c->stride == stride) {
             /* Stable (hashed equal in a frame after its upload) and already
-             * checked this frame: trust it. */
-            if (c->checked != s_frame + 1 || c->uploaded == s_frame + 1) {
+             * checked this frame: a probe is enough. */
+            if (c->checked != s_frame + 1 || c->uploaded == s_frame + 1 || vb_probe(src, len) != c->probe) {
                 uint64_t hh = vb_hash(src, len);
                 if (hh != c->hash) {
                     sh_array_buffer(c->buf);
                     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)len, src, GL_DYNAMIC_DRAW);
                     c->hash = hh;
+                    c->probe = vb_probe(src, len);
                     c->uploaded = s_frame + 1;
                     s_st.vbo_changed++;
                     s_st.vbo_kb += len >> 10;
@@ -5359,6 +5365,7 @@ static GLuint vb_get(uint32_t va, uint32_t len, uint32_t stride)
     e->stride = stride;
     e->used = s_frame;
     e->hash = vb_hash(src, len);
+    e->probe = vb_probe(src, len);
     e->checked = e->uploaded = s_frame + 1;
     glGenBuffers(1, &e->buf);
     sh_array_buffer(e->buf);
@@ -5553,6 +5560,7 @@ static int gl_draw_program(const Nv2aSurface *s, const Nv2aBatch *b)
         return 1;                   /* skipped: drawn by nobody */
     nv2a_gl_shader_key(ps, rs, kind, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;
+    key.flat = pb->flat;
     if (key.bump_src[1] | key.bump_src[2] | key.bump_src[3])
         s_st.bump_draws++;
     p = prog_get(&key, vsh);
@@ -6562,7 +6570,7 @@ static void gl_state(int op)
 static Nv2aBackend s_backend = {
     gl_clear, gl_draw, gl_flip,
     NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_CULL | NV2A_BACKEND_CAP_PROGRAM
-        | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME
+        | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME | NV2A_BACKEND_CAP_FLAT_LAST
         | (NV2A_GL_ES ? NV2A_BACKEND_CAP_ZPASS_ANY : 0u),   /* GL_ANY_SAMPLES_PASSED */
     gl_zpass_read, gl_zpass_end, gl_zpass_resolve, gl_draw_program, gl_zpass_flush,
     gl_state

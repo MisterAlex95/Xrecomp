@@ -573,6 +573,12 @@ public class LauncherLibraryTest {
         a.forceFocusForTest();
         idle(300);
         TestSupport.screenshot(a.getWindow().getDecorView(), "library-storage");
+        menuRow(a, app.getString(R.string.SAVES_IMPORT)).requestFocus();
+        idle(50);
+        assertEquals("A opens this row", app.getString(R.string.HINT_CHOOSE), a.hintsForTest().get(0).labelForTest());
+        menuRow(a, app.getString(R.string.LIB_ST_PACK)).requestFocus();
+        idle(50);
+        assertEquals("A deletes this one", app.getString(R.string.LIB_ST_HINT_DELETE), a.hintsForTest().get(0).labelForTest());
 
         File pack = Pack.packDir(app.getFilesDir(), "4D530004");
         menuRow(a, app.getString(R.string.LIB_ST_PACK)).performClick();

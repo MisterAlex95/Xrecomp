@@ -247,4 +247,89 @@ public class NewUiTest {
             assertTrue(GamePalette.contrast(t[GamePalette.ACCENT], t[GamePalette.ACCENT_FACE]) >= 4.5);
         }
     }
+
+    /** A value a little too long for its tile is narrowed, not cut; a much longer one is cut inside the tile. */
+    @Test
+    public void squeezeStaysInside() {
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setTextSize(34);
+        float full = p.measureText("Comme Android");
+        assertEquals("Comme Android", Widgets.squeeze("Comme Android", p, full * 0.9f));
+        assertTrue(p.measureText("Comme Android") <= full * 0.9f);
+        String cut = Widgets.squeeze("Comme Android", p, full * 0.4f);
+        assertTrue(cut.endsWith("\u2026") && p.measureText(cut) <= full * 0.4f);
+        assertEquals("Oui", Widgets.squeeze("Oui", p, full));
+        assertEquals(1, p.getTextScaleX(), 0);
+    }
+
+    /** A long help text narrows its size until its column holds in its height; a short one keeps it. */
+    @Test
+    public void aLongHelpTextHoldsInItsColumn() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 60; i++)
+            text.append("Lissage des contours. ");
+        assertTrue("a long text is not cut", helpHeight(text.toString(), 640, true) <= 640);
+        assertEquals("a short one keeps its size", 26f, helpSize, 0.01f);
+    }
+
+    private float helpSize;
+
+    private int helpHeight(String longText, int room, boolean alsoShort) {
+        android.content.Context c = org.robolectric.RuntimeEnvironment.getApplication();
+        boolean was = Theme.newUi;
+        Theme.newUi = true;
+        try {
+            int ws = android.view.View.MeasureSpec.makeMeasureSpec(560, android.view.View.MeasureSpec.EXACTLY);
+            int hs = android.view.View.MeasureSpec.makeMeasureSpec(room, android.view.View.MeasureSpec.EXACTLY);
+            android.widget.TextView[] t = new android.widget.TextView[2];
+            for (int i = 0; i < 2; i++) {
+                Widgets.FitColumn col = new Widgets.FitColumn(c);
+                t[i] = Theme.text(c, 26, Theme.REGULAR, Theme.TEXT_DIM, i == 0 ? longText : "Court.");
+                col.addView(t[i], new android.widget.LinearLayout.LayoutParams(-1, -2));
+                col.measure(ws, hs);
+            }
+            helpSize = t[1].getTextSize();
+            assertTrue("smaller than the size it was given", t[0].getTextSize() < 26);
+            return t[0].getLayout().getHeight();
+        } finally {
+            Theme.newUi = was;
+        }
+    }
+
+    /** A footer note too long for one line takes two smaller ones; the next, shorter, goes back to one. */
+    @Test
+    public void aLongFooterNoteTakesTwoLines() {
+        android.content.Context c = org.robolectric.RuntimeEnvironment.getApplication();
+        boolean was = Theme.newUi;
+        Theme.newUi = true;
+        try {
+            android.widget.TextView n = Theme.oneLine(Theme.styled(new Widgets.NoteText(c), Theme.T_BODY, Theme.REGULAR,
+                                                                   Theme.TEXT_DIM));
+            String full = "Enregistr\u00e9. Appliqu\u00e9 au prochain lancement du jeu.";
+            int ws = android.view.View.MeasureSpec.makeMeasureSpec((int)(n.getPaint().measureText(full) * 0.7f),
+                                                                   android.view.View.MeasureSpec.AT_MOST);
+            int hs = android.view.View.MeasureSpec.makeMeasureSpec(96, android.view.View.MeasureSpec.EXACTLY);
+            n.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-2, -1));
+            n.setText(full);
+            n.measure(ws, hs);
+            assertEquals(2, n.getLineCount());
+            assertEquals("not cut", 0, n.getLayout().getEllipsisCount(1));
+            n.setText("Oui");
+            n.measure(ws, hs);
+            assertEquals(1, n.getLineCount());
+            assertEquals(Theme.T_BODY, n.getTextSize(), 0.01f);
+        } finally {
+            Theme.newUi = was;
+        }
+    }
+
+    /** The large before / after picture has no caption under it: the second screen shows it down to its bottom edge. */
+    @Test
+    public void theLargePictureHasNoCaptionUnderIt() {
+        CompareView v = new CompareView(org.robolectric.RuntimeEnvironment.getApplication());
+        v.layout(0, 0, 800, 500);
+        assertEquals(500 - CompareView.CAPTION_H, v.pictureHeight());
+        v.setHead("Sample Game");
+        assertEquals(500, v.pictureHeight());
+    }
 }

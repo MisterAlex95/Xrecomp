@@ -54,6 +54,18 @@ def test_the_batch_translator_defaults_to_bare_edges():
     assert sig.parameters["back_edge_yield"].default is False
 
 
+def test_the_dispatch_file_says_its_loops_yield(tmp_path):
+    """The runtime turns the guest CPU lock on by itself (macOS) only for such code (kernel_guest_cpu.c)."""
+    from tools.recomp.translator import BatchTranslator
+
+    for on in (False, True):
+        t = object.__new__(BatchTranslator)
+        t.back_edge_yield = on
+        out = tmp_path / f"dispatch{on}.c"
+        t._write_dispatch_table([(BASE, "f", None)], str(out), "recomp_funcs.h")
+        assert ("g_xbox_guest_cpu_yields = 1;" in out.read_text()) == on
+
+
 # +0 L0: dec ecx ; +1 jz J (+6) ; +3 cmp eax, 1 ; +6 J: jne L0 ; +8 ret
 # J's predecessors disagree (a dec's flags and a cmp), so its jne reads a
 # per-edge variable; the jne is a back edge.

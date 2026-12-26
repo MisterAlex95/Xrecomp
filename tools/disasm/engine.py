@@ -1267,8 +1267,8 @@ class DisasmEngine:
                 offset = addr - section.virtual_addr
                 if offset < 0 or offset >= len(data):
                     return False
-                decoded = next(self._cs.disasm(data[offset:], addr, count=1),
-                               None)
+                decoded = next(self._cs.disasm(data[offset:offset + MAX_INSN_LEN],
+                                               addr, count=1), None)
                 if decoded is None:
                     return False  # undecodable: not code
                 mnemonic = decoded.mnemonic.lower()
@@ -1295,6 +1295,7 @@ class DisasmEngine:
         visited_starts: Set[int] = set()
 
         in_bounds = ranges.contains_fn(section_bounds)
+        get_insn = self.instructions.get
 
         while worklist:
             addr = worklist.pop()
@@ -1309,7 +1310,7 @@ class DisasmEngine:
                 if not in_bounds(addr):
                     break
 
-                insn = self.instructions.get(addr)
+                insn = get_insn(addr)
                 if insn is None:
                     # Tried calling decode_at here to realign, on the theory
                     # that descent was being truncated by the same out-of-phase
@@ -1329,12 +1330,12 @@ class DisasmEngine:
 
                 # Follow call targets (but continue past the call)
                 if insn.is_call and insn.call_target is not None:
-                    if in_bounds(insn.call_target) and insn.call_target not in visited_starts:
+                    if insn.call_target not in visited_starts and in_bounds(insn.call_target):
                         worklist.append(insn.call_target)
 
                 # Follow conditional jump targets (and continue fall-through)
                 if insn.is_cond_jump and insn.jump_target is not None:
-                    if in_bounds(insn.jump_target) and insn.jump_target not in visited_starts:
+                    if insn.jump_target not in visited_starts and in_bounds(insn.jump_target):
                         worklist.append(insn.jump_target)
 
                 # Unconditional jump: follow target, stop linear walk
@@ -1347,7 +1348,7 @@ class DisasmEngine:
                 if insn.is_ret:
                     break
 
-                addr = insn.end_address
+                addr += insn.size
 
         return reachable
 

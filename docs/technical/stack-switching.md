@@ -93,14 +93,42 @@ discovery file as a `stack_switch` entry, so the compatibility matrix and the ap
 Log lines: `[STACK] context N: new guest stack at esp ..., starts at ... (switch at ...; K started)` for the first four
 and then every power of two.
 
+## Coroutines made of setjmp / longjmp
+
+Psychonauts runs each Lua script on a stack of its own, with no switching function and no `ret` to switch at:
+
+```c
+resume(co): copy = co->buf;                 // what the coroutine left there
+            if (setjmp(co->buf) == 0) {     // the way back
+                if (co is new) { back = co->buf; esp = co->top; run(co); longjmp(back); }
+                longjmp(copy); }
+yield(co):  copy = co->buf;  if (setjmp(co->buf) == 0) longjmp(copy);
+```
+
+**Starting one.** The esp load is from the function's own frame (`mov esp, [ebp-0Ch]`), like the `__except` block's
+`mov esp, [ebp-18h]`. `stack_entry_sites` (lifter) takes it for another stack only in a function that calls the CRT's
+setjmp, and only when something other than esp is stored in that slot and esp never is. The rest of the function has
+to run on a host stack of its own while this frame stays for the longjmp back, so after the load the function calls
+`recomp_stack_switch_here`: it starts a context that **enters the same function again**, whose entry
+(`recomp_stack_switch_entered`) jumps to the label after the load with the same ebp. If the function returns on the new
+stack instead of jumping, the frame that started it returns. An esp inside the function's own frame is no other stack:
+it goes on in place. A context that starts at the top of a stack where another one started takes its place: the guest
+is about to write over that one.
+
+**Going back and forth.** A guest `longjmp` is a native one, to the buffer taken at the guest `setjmp`
+(`recomp_setjmp_slot`, `recomp_guest_longjmp` in `xbox_memory_layout.c`). The guest jumps through *copies* of its
+buffers, and one buffer is armed by both sides in turn, so a slot is found by what the buffer holds (esp and ebp), then
+by its address. Each slot names the context it was armed on: when that is another one, `recomp_stack_switch_jump` parks
+the running side, runs that context, and the native jump is made there, on its own stack. A slot dies when its frame
+does: a setjmp or a landing at an esp above it on the same guest stack.
+
+The prepare log says `stack switch: sub_... goes on on another stack at 0x... (setjmp coroutine)`.
+
 ## Limits
 
-- **setjmp / longjmp.** A guest `longjmp` is a native `longjmp` to the buffer taken at the guest `setjmp`
-  (`recomp_setjmp_slot`, `recomp_guest_longjmp` in `xbox_memory_layout.c`). A native longjmp is only valid on the host
-  stack that armed the buffer, so each slot names its context (`recomp_stack_context()`): a jump to a buffer armed on
-  another guest stack is refused, with `[STACK] longjmp to jmp_buf ... armed on host stack A from host stack B`, and
-  the guest's own longjmp runs instead (as for a buffer with no native counterpart: it moves esp but leaves the C
-  frames). A jump only drops the inner buffers of its own context; the others' frames are still alive, parked.
+- **setjmp / longjmp** across guest stacks works as long as the context that armed the buffer is parked (above). When
+  it was dropped, or the host has no stack switch, the guest's own longjmp runs instead, as for a buffer with no native
+  counterpart: it moves esp but leaves the C frames.
 - **SEH resumption must not cross host stacks either.** Resuming into a lifted function after an exception (XBA-112:
   a `_setjmp` anchor per EH frame, `longjmp` to it) is the same native longjmp and has the same limit: an exception
   raised on one guest stack whose handler frame lives on another (a handler registered by the fiber's creator, reached
@@ -139,6 +167,8 @@ and then every power of two.
   rounds), copy-stack twins (Fable's shape; then twins alike over their first 64 bytes), a body returning into an exit routine, a switch with nowhere to go
   (recorded), another host thread; `RECOMP_STACK_SWITCH=0`; and `RECOMP_STACK_SWITCH_WHOLE=0`, under which the
   twins alike over their first 64 bytes are mixed up (checked as such). x86-64 and arm64 (qemu).
+- `tests/setjmp_coroutine`: 70 coroutines made of setjmp in turn, yielding from under several frames, ending and starting
+  again on the same stacks; one that starts another; a return from the new stack; a jump through a copy of a buffer.
 - `tools/recomp/test_stack_switch.py`: what is a switch and what is not, what the lifter emits.
 - `tools/compat/test_e2e.py::test_two_coroutines_switch_stacks` (`XBA_E2E=1`): a synthetic XBE of ours with two
   coroutines, through the whole pipeline -- the prepare marks the switch, the runtime starts the second coroutine, the

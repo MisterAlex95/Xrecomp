@@ -15,6 +15,8 @@ off after every call. The same shape here, on a synthetic XBE of our own:
     a start that splits the body;
   - a call target inside an instruction (no seed involved) is demoted to an
     alias, so the body before it keeps its tail;
+  - but a called function behind a switch's tables stays one, when the body
+    before it only ran into it by decoding those tables;
   - no two output bodies overlap, on every synthetic title (an analysis
     error otherwise, OverlappingBodies).
 """
@@ -190,3 +192,38 @@ def test_seed_on_a_boundary_inside_a_body_is_an_alias(tmp_path):
     assert funcs[seed]["detection_method"] == "tail_jump_alias"
     assert funcs[seed]["end"] == clean[build]["end"]
     assert "1 seed(s) inside a detected body kept as alias entries" in log
+
+
+def switch_tail_title(tail="0808080808080805"):
+    """`pick` ends on a jump back, its switch tables behind it, then bytes no
+    dword table owns (an index table) whose last one, 05, is `add eax, imm32`:
+    decoded, it takes the first bytes of `next`, which `entry` calls. The shape
+    of Ninja Gaiden's sub_001E6D30 and sub_001E86A0; no game bytes."""
+    t = Title()
+    x = t.section(".text")
+    x.label("entry").hex("6a01").call("pick").call("next").hex("ebfe")
+    x.align(16)
+    x.label("pick").hex("55 8bec 8b4508")         # push ebp / mov ebp, esp / mov eax, [ebp+8]
+    x.hex("83f803 77").rel8("out")                # cmp eax, 3 / ja out
+    x.hex("ff2485").abs("table")                  # jmp [eax*4 + table]
+    x.label("c0").hex("b80a000000 eb").rel8("out")
+    x.label("out").hex("5d c20400")               # pop ebp / ret 4
+    x.label("c1").hex("b80b000000 eb").rel8("out")
+    x.label("c2").hex("b80c000000 eb").rel8("out")
+    x.label("c3").hex("b80d000000 eb").rel8("out")
+    x.align(4)
+    x.label("table").abs("c0").abs("c1").abs("c2").abs("c3")
+    x.hex(tail)
+    x.label("next").hex("b848120000 83e801 75fb c3")  # mov eax, n / sub eax, 1 / jnz / ret
+    x.align(16)
+    return t
+
+
+def test_function_behind_switch_tables_is_not_demoted(tmp_path):
+    t = switch_tail_title()
+    funcs, log = analyse(t, tmp_path)
+    pick, nxt = funcs[t.va("pick")], funcs[t.va("next")]
+    assert nxt["detection_method"] == "call_target", log
+    assert int(nxt["end"], 16) == t.va("next") + 11
+    assert int(pick["end"], 16) == t.va("table") + 16
+    assert "made aliases" not in log

@@ -15,6 +15,7 @@
 #include "usb_gamepad.h"
 #include "usb_hotplug.h"
 #include "../platform/host_time.h"
+#include "../platform/host_trap.h"
 #include "../input/xinput_xbox.h"   /* xbox_InputSetState: rumble */
 #include "../kernel/xbox_dev_state.h"  /* save states (XBA-248) */
 
@@ -159,6 +160,8 @@ static void wr32(uint32_t va, uint32_t v);
  * Four is close enough to a real frame to stop losing that race and still
  * cheap -- this thread does nothing but read a few guest dwords per pass. */
 #define OHCI_TICK_MS            4u
+/* Added to a pass once the title has left the controller stopped for 1500. */
+#define OHCI_IDLE_MS            16u
 
 typedef struct {
     uint32_t base;                      /* Xbox VA of the register block   */
@@ -1729,6 +1732,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
      * what killed the process here, two interrupts in, with no fault report
      * because the fault was in the runtime rather than in the title. */
     unsigned waited = 0;
+    uint64_t born_ns = xbox_HostNowNs();
     int plugged = 0;
     uint32_t last_status = 0;
     unsigned repeats = 0;
@@ -1774,8 +1778,14 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
         /* Operational is HCFS == 10b in bits 7:6. Interrupting a controller
          * the driver has not started yet is not a test of anything. */
         if ((control & 0xC0u) != 0x80u) {
-            if (++waited > 1500)              /* 30 s and it never started */
-                break;
+            /* However long it takes: a title may show its logos, or load for
+             * a while on a slow device, before it calls XInitDevices. This
+             * thread used to end after 1500 passes, 6 s, and the title then
+             * had no pad for the rest of the session. */
+            if (waited < 1500)
+                waited++;
+            else
+                Sleep(OHCI_IDLE_MS);
             continue;
         }
         /* A pad that stopped reporting, said once. Input dying mid-session
@@ -1866,7 +1876,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
             if (ev > 0 && !plugged) {
                 plugged = 1;
                 fprintf(stderr, "  [OHCI0] operational after %u ms; device "
-                                "arriving on port %u\n", waited * 20, port_of(pad) + 1);
+                                "arriving on port %u\n",
+                        (unsigned)((xbox_HostNowNs() - born_ns) / 1000000u), port_of(pad) + 1);
                 fflush(stderr);
             }
         }
@@ -2054,8 +2065,8 @@ void xbox_OhciInit(void)
         for (i = 0; i < 2; i++) {
             DWORD old_protect;
             LPVOID at = (LPVOID)((uintptr_t)off + s_hc[i].base);
-            if (!VirtualProtect(at, XBOX_OHCI_SIZE, PAGE_NOACCESS,
-                                &old_protect)) {
+            if (!VirtualProtect(at, host_trap_bytes(XBOX_OHCI_SIZE),
+                                PAGE_NOACCESS, &old_protect)) {
                 s_enabled = 0;
                 fprintf(stderr, "  OHCI: cannot trap 0x%08X (error %lu); "
                                 "disabled\n", s_hc[i].base,

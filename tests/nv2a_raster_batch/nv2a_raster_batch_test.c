@@ -381,6 +381,46 @@ static int vsh_pool_case(void)
     return 0;
 }
 
+/* A flat plane has one depth. Drawn as one quad, then again cut into others
+ * with DEPTH_FUNC EQUAL, every pixel passes. Interpolated as a sum of three
+ * weights the depth moved by a rounding from pixel to pixel, and a tenth of
+ * Burnout 3's video lost to the plane under it. */
+static int flat_depth_case(void)
+{
+    static const float depth[3] = { 0.3f, 0.77f, 12345.7f };
+    int k, i, bad, drawn;
+
+    for (k = 0; k < 3; k++) {
+        int n = 6;
+        uint32_t v;
+        qx0[0] = 0; qy0[0] = 0; qx1[0] = W; qy1[0] = H; qc[0] = colour(5);
+        for (i = 1; i < n; i++) {                 /* five uneven columns */
+            qx0[i] = (i - 1) * 53; qx1[i] = i == n - 1 ? W : i * 53;
+            qy0[i] = 0; qy1[i] = H; qc[i] = colour(5 + i);
+        }
+        emit_quads(0, n);
+        for (v = 0; v < (uint32_t)n * 6u; v++)
+            memcpy(s_mem + POS_AT + 12u * v + 8, &depth[k], 4);
+        clear_surface();
+        m(0x0214, 0x7C000u);                      /* SURFACE_ZETA_OFFSET */
+        m(0x030C, 1);                             /* DEPTH_TEST_ENABLE */
+        m(0x035C, 1);                             /* DEPTH_MASK */
+        m(0x0354, 0x207);                         /* DEPTH_FUNC: ALWAYS */
+        draw_quads(0, 1);
+        m(0x0354, 0x202);                         /* EQUAL */
+        draw_quads(1, n);
+        m(0x030C, 0);
+        bad = verify(n, &drawn);
+        printf("flat plane at z = %g drawn twice: %d of %d pixels lost\n",
+               depth[k], bad, drawn);
+        if (bad) {
+            printf("FAIL -- the depth of a flat plane is not flat\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
     static const float I[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
@@ -496,6 +536,9 @@ int main(void)
         return 1;
     }
 
+    s_stage = "a flat plane drawn twice";
+    if (flat_depth_case())
+        return 1;
     if (vsh_pool_case())
         return 1;
     /* ── the near plane is SET_CLIP_MIN, not c[59].z ────────────────────

@@ -744,6 +744,8 @@ jmp_buf *recomp_seh_anchor(uint32_t reg, uint32_t ebp, const recomp_seh_desc *d)
 void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t entry_ret,
                              uint32_t ret_imm, uint32_t site);
 void recomp_stack_switch_unhandled(uint32_t site);
+int recomp_stack_switch_here(uint32_t func, uint32_t site, uint32_t saved_esp);
+uint32_t recomp_stack_switch_entered(uint32_t func);
 uint32_t recomp_stack_context(void);
 
 /* EFLAGS.DF, and the signed step the string instructions take because of it.
@@ -819,6 +821,16 @@ uint64_t xbox_ReadDtr(int which);
 void     xbox_WriteDtr(int which, uint64_t value);
 /* A read of [reg + 0x600808], the NV2A's scanline: the register is brought up to this moment first. Returns va. */
 uint32_t xbox_NvRasterAt(uint32_t va);
+/* An APU register (0xFE800000 - 0xFE82FFFF) whose address the lifter knows:
+ * the register model called at once, where a plain access is a host fault that
+ * the runtime decodes. size: 1, 2 or 4 bytes. */
+uint32_t recomp_apu_read(uint32_t va, unsigned size);
+void     recomp_apu_write(uint32_t va, uint32_t value, unsigned size);
+/* A store through a pointer in a function that holds an APU register's address. */
+#define RECOMP_APU_ST32(va, value) do { \
+    uint32_t _apu_va = (uint32_t)(va), _apu_v = (uint32_t)(value); \
+    if (_apu_va - 0xFE800000u < 0x30000u) recomp_apu_write(_apu_va, _apu_v, 4); \
+    else MEM32(_apu_va) = _apu_v; } while (0)
 
 /* A branch the generated code expects never to take: the divide error below,
  * and other faults the CPU would raise. */
@@ -1770,6 +1782,21 @@ static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
  * immediate, MSVC rejects _mm_shuffle_ps with a variable one, and the
  * lifter's literal lands here through a function parameter -- the
  * same reason PSHUFW kept its lane loop. */
+/* MINSS/MAXSS, MINSD/MAXSD: the second operand when the two are equal or
+ * unordered, which is what the C says. clang on arm64 does not keep to it when
+ * it can see that operand is zero (a register just xorps'd): it makes
+ * fminnm/fmaxnm of it, -0 for min(-0, +0) and a NaN for a signalling one. The
+ * operand is hidden from it there; no instruction added. */
+#if defined(__aarch64__) && defined(__GNUC__)
+#define RECOMP_SSE_SECOND(b) __asm__("" : "+w"(b))
+#else
+#define RECOMP_SSE_SECOND(b) ((void)0)
+#endif
+static inline float recomp_minss(float a, float b) { RECOMP_SSE_SECOND(b); return a < b ? a : b; }
+static inline float recomp_maxss(float a, float b) { RECOMP_SSE_SECOND(b); return a > b ? a : b; }
+static inline double recomp_minsd(double a, double b) { RECOMP_SSE_SECOND(b); return a < b ? a : b; }
+static inline double recomp_maxsd(double a, double b) { RECOMP_SSE_SECOND(b); return a > b ? a : b; }
+
 /* These instructions deliberately approximate and treat denormals as zero.
  * Exact division changes Newton refinement and zero-mask idioms. Kept out
  * of the branch below: the scalar .ss forms are lifter output in their own
@@ -1934,8 +1961,19 @@ RECOMP_XMM_NEON_F(XMM_ADD, vaddq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_SUB, vsubq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_MUL, vmulq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_DIV, vdivq_f32(x, y))
-RECOMP_XMM_NEON_F(XMM_MIN, vbslq_f32(vcltq_f32(x, y), x, y))
-RECOMP_XMM_NEON_F(XMM_MAX, vbslq_f32(vcgtq_f32(x, y), x, y))
+/* The compare's mask, hidden from the optimiser: with a constant operand
+ * (minps against a register just zeroed by xorps) clang turns the compare
+ * and select into fminnm/fmaxnm, which gives -0 for min(-0, +0) and a NaN
+ * for a signalling one, where the x86 gives its second operand. No
+ * instruction added. */
+static inline uint32x4_t recomp_xn_mask(uint32x4_t m) {
+#if defined(__GNUC__)
+    __asm__("" : "+w"(m));
+#endif
+    return m;
+}
+RECOMP_XMM_NEON_F(XMM_MIN, vbslq_f32(recomp_xn_mask(vcltq_f32(x, y)), x, y))
+RECOMP_XMM_NEON_F(XMM_MAX, vbslq_f32(recomp_xn_mask(vcgtq_f32(x, y)), x, y))
 
 RECOMP_XMM_NEON_U(XMM_AND,  vandq_u32(ux, uy))
 RECOMP_XMM_NEON_U(XMM_OR,   vorrq_u32(ux, uy))
@@ -2505,6 +2543,7 @@ extern volatile uint64_t g_icall_guard_misses;
 #define RECOMP_LOAD_RELAXED32(p) __atomic_load_n((p), __ATOMIC_RELAXED)
 #endif
 extern int32_t g_xbox_guest_cpu_preempt;
+extern int32_t g_xbox_guest_cpu_yields;   /* this code has the check: kernel_guest_cpu.c */
 void xbox_GuestCpuPreempt(uint32_t va);
 #define RECOMP_BACK_EDGE(va) \
     do { if (RECOMP_LOAD_RELAXED32(&g_xbox_guest_cpu_preempt)) \

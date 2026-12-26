@@ -976,7 +976,7 @@ public class LauncherActivity extends Activity {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottomLeft = rowLayout();
         bottomLeft.setGravity(Gravity.CENTER_VERTICAL);
-        note = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
+        note = Theme.oneLine(Theme.styled(new Widgets.NoteText(this), Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
         note.setGravity(Gravity.CENTER_VERTICAL);
         noteDot = new ShapeDrawable(new OvalShape());
         noteDot.setBounds(0, 0, 14, 14);
@@ -1785,7 +1785,7 @@ public class LauncherActivity extends Activity {
      */
     private LinearLayout listTemplate() {
         LinearLayout h = new Widgets.ListSplit(this, LIST_W, DESC_MIN_W);
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new Widgets.FadingScroll(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
         scroll.setClipChildren(false);
@@ -1796,7 +1796,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(LIST_W, MATCH);
         sl.leftMargin = -Theme.ROW_INSET;
         h.addView(scroll, sl);
-        desc = column();
+        desc = new Widgets.FitColumn(this);
         desc.setPadding(0, Theme.S3, 0, 0);
         LinearLayout.LayoutParams dl = lp(0, MATCH, 1);
         dl.leftMargin = DESC_GAP;
@@ -1829,6 +1829,7 @@ public class LauncherActivity extends Activity {
 
     /** The description column: text, and an extra paragraph in its colour (a warning, a path), either may be null. */
     private void describe(String text, String extra, int extraColor) {
+        storageHint(R.string.HINT_CHOOSE);
         if (mosaicSays) {
             explain(text, extra, extraColor);
             String said = text == null ? "" : text.replace("\n\n", " ");
@@ -6087,7 +6088,7 @@ public class LauncherActivity extends Activity {
             Widgets.PillButton retry = pill(buttons, Icon.RESET,
                                             getString(cancelled ? R.string.PREPARE_RESUME : R.string.PREPARE_RETRY),
                                             true, this::startPrepare);
-            pill(buttons, Icon.COPY, getString(R.string.SHARE_LOG), false, this::shareLog);
+            pill(buttons, Icon.SHARE, getString(R.string.SHARE_LOG), false, this::shareLog);
             if (PrepareProtocol.FAILED.equals(s.state) && CrashReport.available(this)) {   // not a queued one
                 pill(buttons, null, getString(R.string.REPORT_BUTTON), false, this::reportPrepare);
                 autoReportPrepare();
@@ -6098,7 +6099,7 @@ public class LauncherActivity extends Activity {
             if (Theme.newUi && companion != null) {   // the bottom screen: what went wrong, and the way on
                 pageTiles.clear();
                 companion.prepareLine(null);
-                pageTiles.add(new PagePanel.Tile(Icon.COPY, getString(R.string.SHARE_LOG), null, () -> fromPanel(this::shareLog)));
+                pageTiles.add(new PagePanel.Tile(Icon.SHARE, getString(R.string.SHARE_LOG), null, () -> fromPanel(this::shareLog)));
                 pageTiles.add(new PagePanel.Tile(Icon.BACK, getString(R.string.HINT_BACK), null, () -> fromPanel(this::back)));
                 companionPage(prepTid() == null ? title : prepTid(), retry);
                 companion.home(title, getString(cancelled ? R.string.PREPARE_CANCELLED_HEAD : R.string.PREPARE_FAILED_HEAD),
@@ -10662,7 +10663,7 @@ public class LauncherActivity extends Activity {
             describe(getString(R.string.LIB_ST_FOOTER));
         }
         storageMeasureLater(all);
-        addHint("A", R.string.LIB_ST_HINT_DELETE, this::clickFocused);
+        addHint("A", R.string.HINT_CHOOSE, this::clickFocused);   // a stored thing says Delete (storageRow)
         addHint("B", R.string.HINT_BACK, this::back);
         if (gameRunning())
             setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
@@ -10735,8 +10736,15 @@ public class LauncherActivity extends Activity {
             String extra = saves ? getString(R.string.LIB_ST_SAVES_FOOTER) : TextUtils.join("\n", paths);
             describe(r.description + (saves && !paths.isEmpty() ? "\n\n" + TextUtils.join("\n", paths) : ""),
                      extra, saves ? Theme.WARN : Theme.TEXT_DIM);
+            storageHint(R.string.LIB_ST_HINT_DELETE);
         });
         return r;
+    }
+
+    /** What A does on the focused row of Storage: opens or moves saves, or deletes a stored thing. */
+    private void storageHint(int label) {
+        if (screen == Screen.STORAGE && hints.getChildCount() > 0)
+            ((Widgets.Hint)hints.getChildAt(0)).setLabel(getString(label));
     }
 
     /** The sizes of items not measured yet, on a worker (an imported copy can be gigabytes), then a refresh. */

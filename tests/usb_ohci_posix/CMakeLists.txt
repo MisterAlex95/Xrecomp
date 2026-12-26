@@ -40,3 +40,6 @@ set_tests_properties(usb_ohci_posix_no_tib PROPERTIES SKIP_RETURN_CODE 77
 add_test(NAME usb_ohci_posix_state COMMAND usb_ohci_posix_test ${TEST_XBE} state)
 set_tests_properties(usb_ohci_posix_state PROPERTIES SKIP_RETURN_CODE 77
                      ENVIRONMENT RECOMP_USB_PADS=1)
+# A title that starts its USB driver late still finds the controller thread.
+add_test(NAME usb_ohci_posix_late COMMAND usb_ohci_posix_test ${TEST_XBE} late)
+set_tests_properties(usb_ohci_posix_late PROPERTIES SKIP_RETURN_CODE 77)

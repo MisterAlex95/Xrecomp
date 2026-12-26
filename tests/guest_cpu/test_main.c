@@ -657,6 +657,26 @@ static void dispatch_call(void)
     set_lock("0");
 }
 
+/* No RECOMP_GUEST_LOCK: on only on macOS, and only for code whose loops hand
+ * the CPU over (lifted with --back-edge-yield). */
+static void default_for_yielding_code(void)
+{
+#if defined(__APPLE__)
+    int want = 1;
+#else
+    int want = 0;
+#endif
+    g_xbox_guest_cpu_yields = 0;
+    set_lock(NULL);
+    check(!xbox_GuestCpuOn(), "default: off for code that does not yield");
+    g_xbox_guest_cpu_yields = 1;
+    set_lock(NULL);
+    check(xbox_GuestCpuOn() == want, "default: on on macOS for code that does");
+    set_lock("0");
+    check(!xbox_GuestCpuOn(), "default: RECOMP_GUEST_LOCK=0 turns it off");
+    g_xbox_guest_cpu_yields = 0;
+}
+
 int main(void)
 {
     HANDLE wd;
@@ -673,6 +693,7 @@ int main(void)
 
     printf("guest_cpu\n");
     switched_off();
+    default_for_yielding_code();
     exclusion();
     fifo();
     kernel_call();

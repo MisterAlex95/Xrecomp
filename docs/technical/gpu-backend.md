@@ -1673,7 +1673,10 @@ way the N64's Vulkan renderer does, `n64_vk_driver.h`), else the system's, makes
 a device, clears a small picture on it and reads it back. If anything of that
 fails, the reason is logged (`[GPUVK] Vulkan cannot be used: ...`) and OpenGL is
 installed. A device lost later is noticed at the flip: OpenGL takes the next
-frame, and what only the lost device held is gone.
+frame, and what only the lost device held is gone. When GPU memory runs out, the
+surfaces go to guest memory at the flip, everything is freed and the next frames
+make again what they need; the fourth time within 1800 frames of the one before,
+OpenGL goes on from guest memory (`nv2a-vk-short`).
 
 **What is kept in GPU memory, and when it moves.** As in `nv2a_gl.c`: one image
 per colour surface address, seeded from guest memory, read back on demand, with

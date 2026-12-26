@@ -53,6 +53,7 @@
 #define NV2A_GL_VSH_CAPTURE        0x1u
 #define NV2A_GL_VSH_CLIP_DISTANCE  0x2u   /* RENDER only */
 #define NV2A_GL_VSH_VULKAN         0x4u   /* RENDER only */
+#define NV2A_GL_VSH_FLAT           0x8u   /* RENDER only: v_d0 and v_d1 are `flat` (Nv2aGlShaderKey.flat) */
 
 typedef struct {
     uint32_t inputs;        /* bit k: the program reads v[k] */

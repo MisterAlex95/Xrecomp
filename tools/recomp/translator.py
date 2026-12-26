@@ -31,7 +31,7 @@ from .lifter import (Lifter, lift_basic_block, block_flag_out_state,
                      detect_seh_helpers,
                      _RESULT_SNAPSHOT_SETTERS, _as_addr_set,
                      detect_setjmp_helpers, _func_ident, _operand_width,
-                     publish_flags, stack_switch_sites, ret_cleanup, _rotate_sets_of,
+                     publish_flags, stack_switch_sites, stack_entry_sites, ret_cleanup, _rotate_sets_of,
                      _is_rep_compare)
 
 
@@ -635,6 +635,64 @@ def _mark_poll_loops(bb, stmts):
             out[i] = stmt.replace(goto, "{ " + hook + goto + " }", 1)
             return out
     return stmts
+
+
+# A register of the APU at a constant address: _fmt_mem writes it as the signed
+# number, or in hex when the operand is an address of the image's or a moffs. Up to 0xFE82FFFF the runtime traps the accesses (a host fault each,
+# microseconds); above lie the DSPs' memories, plain RAM.
+_APU_REG = re.compile(r"(?<![A-Za-z0-9_&])MEM(8|16|32)\((-\d+|0xFE8[0-2][0-9A-F]{4}u?)\)")
+_APU_REG_WRITE = re.compile(r"MEM(8|16|32)\((-\d+|0xFE8[0-2][0-9A-F]{4}u?)\) = ([^;]*);")
+# A store through a pointer, in a function that holds an APU register's address.
+_APU_PTR_WRITE = re.compile(r"MEM32\((e(?:ax|bx|cx|dx|si|di)(?: \+ -?(?:0x)?[0-9A-Fa-f]+)?)\) = ([^;]*);(\s*(?:/\*.*\*/)?)$")
+
+
+def _apu_va(text):
+    return int(text.rstrip("u"), 0) & 0xFFFFFFFF
+
+
+def _holds_apu_address(instructions):
+    """Whether the function has a register of the APU's address as a value (a
+    pointer it walks: DirectSound writes a voice's fifteen filter words so)."""
+    return any(op.type == "imm" and 0xFE800000 <= op.imm & 0xFFFFFFFF < 0xFE830000
+               for insn in instructions if insn.mnemonic in ("mov", "push", "add", "lea")
+               for op in insn.operands)
+
+
+def _apu_pointer(stmt):
+    """A 32-bit store through a register, checked for an APU register first."""
+    m = _APU_PTR_WRITE.match(stmt)
+    return f"RECOMP_APU_ST32({m[1]}, {m[2]});{m[3]}" if m else stmt
+
+
+def _direct_apu(stmt):
+    """`stmt` with its accesses to APU registers at constant addresses made calls
+    of the runtime (recomp_apu_read / recomp_apu_write) instead of loads and
+    stores that fault. DirectSound's register code is all of this shape. A
+    statement of any other shape is left as it is: the trap serves it."""
+    code, sep, note = stmt.partition("/*")
+    if "MEM" not in code or not any(0xFE800000 <= _apu_va(a) < 0xFE830000
+                                    for _, a in _APU_REG.findall(code)):
+        return stmt
+
+    def read(m):
+        va = _apu_va(m[2])
+        if not 0xFE800000 <= va < 0xFE830000:
+            return m[0]
+        return f"recomp_apu_read(0x{va:08X}u, {int(m[1]) // 8})"
+
+    head = ""
+    w = _APU_REG_WRITE.match(code)
+    if w:
+        va = _apu_va(w[2])
+        value = _APU_REG.sub(read, w[3])
+        if 0xFE800000 <= va < 0xFE830000:
+            head = f"recomp_apu_write(0x{va:08X}u, (uint32_t)({value}), {int(w[1]) // 8});"
+        else:
+            head = f"MEM{w[1]}({w[2]}) = {value};"
+        code = code[w.end():]
+    if re.search(r"MEM(?:8|16|32)\((?:-\d+|0xFE8[0-2][0-9A-F]{4}u?)\)\s*(?:=(?!=)|\+\+|--|[-+*/&|^]=|<<=|>>=)|(?:\+\+|--)MEM", code):
+        return stmt
+    return head + _APU_REG.sub(read, code) + sep + note
 
 
 class FunctionTranslator:
@@ -3409,9 +3467,12 @@ class FunctionTranslator:
         # Esp loads that leave for another stack, a fiber or coroutine switch
         # (XBA-101). Set before anything lifts, so no other function inherits
         # them; their locals are declared with the others below.
+        apu_pointer = _holds_apu_address(instructions)
         switch_sites = stack_switch_sites(instructions)
         self.lifter.stack_switch_sites = frozenset(switch_sites)
         self.lifter.stack_switch_carried = any(i.is_ret for i in instructions)
+        entry_sites = stack_entry_sites(instructions, self.lifter.SETJMP_FN)
+        self.lifter.stack_entry_sites = frozenset(entry_sites)
         self.lifter.ret_cleanup = ret_cleanup(instructions)
         if not blocks:
             return None
@@ -3810,6 +3871,20 @@ class FunctionTranslator:
         if frame_type == "fpo_leaf" and "ebp" in used_regs and not has_prologue:
             lines.append(f"    ebp = g_seh_ebp; /* fpo_leaf: inherit caller's frame */")
 
+        # A function that goes on on another stack after an esp load is
+        # entered again there, on a host stack of its own, at that load
+        # (Lifter._lift_stack_entry, recomp_stack_switch.h).
+        if entry_sites:
+            lines.append("    uint32_t _ss_from = 0, _ss_in = recomp_stack_switch_entered(0x%08Xu); "
+                         "/* coroutines made of setjmp */" % start)
+            lines.append("    (void)_ss_from;")
+            lines.append("    if (_ss_in) ebp = g_ebp;")
+            for a in entry_sites:
+                lines.append(f"    if (_ss_in == 0x{a:08X}u) goto _ss_in_{a:08X};")
+            sites = ", ".join(f"0x{a:08X}" for a in entry_sites)
+            print(f"  stack switch: {name} goes on on another stack at {sites} (setjmp coroutine)",
+                  file=sys.stderr)
+
         lines.append(f"")
 
         # Generate code for each basic block
@@ -3967,7 +4042,8 @@ class FunctionTranslator:
 
             first = len(lines)
             for stmt in stmts:
-                lines.append(f"    {stmt}")
+                stmt = _direct_apu(stmt)
+                lines.append(f"    {_apu_pointer(stmt) if apu_pointer else stmt}")
             last = bb.instructions[-1] if bb.instructions else None
             block_lines[bb.start] = (first, len(lines),
                                      bool(last and (last.is_branch or last.is_ret)))
@@ -4186,7 +4262,7 @@ class FunctionTranslator:
         base_flags = lifter.CALL_SITE_HOST_WAIT
         if not has_ebp:
             base_flags |= lifter.CALL_SITE_NO_EBP
-        if lifter.stack_switch_sites:
+        if lifter.stack_switch_sites or lifter.stack_entry_sites:
             base_flags |= lifter.CALL_SITE_STACK_SWITCH
         if getattr(lifter, "seh_anchor_after", None) is not None:
             base_flags |= lifter.CALL_SITE_SEH_ANCHOR
@@ -4240,7 +4316,7 @@ class FunctionTranslator:
 
     _BLOCK_RE = re.compile(r"^loc_([0-9A-F]{8}): ;")
     _GOTO_RE = re.compile(r"goto loc_([0-9A-F]{8});")
-    _LABEL_DEF_RE = re.compile(r"\b((?:loc|_rs|_rh)_[0-9A-F]{8})(?=: )")
+    _LABEL_DEF_RE = re.compile(r"\b((?:loc|_rs|_rh|_ss_in)_[0-9A-F]{8})(?=: )")
 
     def _resume_loops(self, start, body, waits):
         """Where each resume entry goes in (XBA-250), keeping every loop of the
@@ -4641,6 +4717,8 @@ class BatchTranslator:
 
     entry_stubs = False     # --entry-stubs; see translate_batch_split
     seh_anchors = True      # --no-seh-anchors turns it off (XBA-112)
+
+    back_edge_yield = False     # --back-edge-yield
 
     def __init__(self, xbe_path, func_json_path, labels_json_path=None,
                  identified_json_path=None, abi_json_path=None,
@@ -5480,6 +5558,17 @@ class BatchTranslator:
             "static size_t g_flat_overrides = 0;   /* slots holding a manual override */",
             f"recomp_flat_dispatch_t g_recomp_flat = {{ NULL, 0x{flat_base:08X}u, 0u, 0u }};",
             "",
+            *([
+                "/* Lifted with --back-edge-yield: the runtime may run one guest",
+                " * thread at a time (kernel_guest_cpu.c). */",
+                "#if defined(__GNUC__)",
+                "__attribute__((constructor)) static void recomp_say_yields(void)",
+                "{",
+                "    g_xbox_guest_cpu_yields = 1;",
+                "}",
+                "#endif",
+                "",
+            ] if self.back_edge_yield else []),
             "/* ----------------------------------------------------------------",
             " * Call sites (XBA-247): return VA, function VA, flags (Lifter",
             " * CALL_SITE_*, kernel_park.h XBOX_CALL_SITE_*), sorted by return",

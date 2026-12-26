@@ -336,7 +336,7 @@ def find_xbe(source, work):
             with Xiso(src) as iso:
                 e = iso.find("default.xbe")
                 if e is None:
-                    raise SystemExit("%s: no default.xbe in the image" % src)
+                    raise SystemExit("%s: %s" % (src, iso.why_no_xbe()))
                 # Whole or not there: a run killed part way must not leave a short default.xbe that
                 # every later run takes for the extracted one.
                 part = dest + ".part"
@@ -920,7 +920,11 @@ def desktop(a):
     from tools.xmv import find_api
     xmv_bind = find_api.prepare_bind(xbe, an, log=note)
     xmv_key = find_api.bind_key(xmv_bind)
-    if same and stamp.get("lift") and os.listdir(gen) and stamp.get("xmv_bind", "") == xmv_key:
+    # The guest CPU lock's preemption points (kernel_guest_cpu.c): macOS cannot pin the title's threads to one core.
+    yields = os.environ.get("RECOMP_GUEST_LOCK", "") == "1" or (
+        sys.platform == "darwin" and os.environ.get("RECOMP_GUEST_LOCK", "") != "0")
+    if (same and stamp.get("lift") and os.listdir(gen) and stamp.get("xmv_bind", "") == xmv_key
+            and bool(stamp.get("back_edge_yield")) == yields):
         note("up to date", 100)
     else:
         # Lift into a fresh folder, then keep the files that did not change
@@ -939,6 +943,8 @@ def desktop(a):
             cmd += ["--exclude-manual", os.path.join(proj, "src", "title", fn)]
         if xmv_bind:
             cmd += ["--xmv-bind", xmv_bind]
+        if yields:
+            cmd += ["--back-edge-yield"]
         progress(2, "lifting")
         log_at = os.path.getsize(log) if os.path.exists(log) else 0
         t = run(cmd, log, tick=(2, 98, "lifting", 100))
@@ -957,6 +963,7 @@ def desktop(a):
         # The executable no longer matches the lift until a build succeeds (--check).
         stamp["lift"], stamp["built"] = True, False
         stamp["xmv_bind"] = xmv_key
+        stamp["back_edge_yield"] = yields
         if health is not None:
             stamp["lift_health"] = health
         with open(stamp_path, "w") as f:

@@ -86,7 +86,7 @@ final class ExplainPanel extends BoardPanel {
             drawn = compare.afterForTest();
             float s = W / compare.getWidth();
             c.save();
-            c.translate(0, PIC_H - (compare.getHeight() - CompareView.CAPTION_H) * s);
+            c.translate(0, PIC_H - compare.pictureHeight() * s);     // its bottom edge, and the names there, on ours
             c.scale(s, s);
             compare.draw(c);
             c.restore();

@@ -39,6 +39,10 @@
  * the address no longer answers; the capture restored, and the same report
  * comes back from the same address, with the same registers.
  *
+ * With the argument "late" (another CTest entry): the title leaves the
+ * controller stopped for ten seconds, and its thread is still there to serve
+ * it. It used to end after six, for the rest of the session.
+ *
  * A host without a trapped-MMIO decoder (anything but POSIX arm64 or Linux
  * x86-64 here) keeps the model off by design; the test checks that it says
  * so and exits 77.
@@ -635,6 +639,15 @@ int main(int argc, char **argv)
         volatile uint32_t *hc1 = (volatile uint32_t *)(s_base + XBOX_OHCI1_BASE);
         uint32_t v;
         uint64_t q;
+
+        if (argc > 2 && !strcmp(argv[2], "late")) {
+            Sleep(10000);
+            check(xbox_OhciHoldControllerForTest(1),
+                  "ten seconds stopped: the controller thread still waits", NULL);
+            xbox_OhciHoldControllerForTest(0);
+            printf("\n%d failure(s)\n", failures);
+            return failures ? 1 : 0;
+        }
 
         check(xbox_OhciOwnsAddress(XBOX_OHCI0_BASE)
               && xbox_OhciOwnsAddress(XBOX_OHCI1_BASE + 0x54),

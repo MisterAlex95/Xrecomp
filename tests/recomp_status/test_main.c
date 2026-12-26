@@ -120,6 +120,14 @@ int main(void)
 
     CHECK(strstr(l, "apu_dsp") == NULL);    /* no APU yet: no field */
 
+    /* Overlay film frames: no field until there is one, and no flip. */
+    CHECK(strstr(l, "\"video\"") == NULL);
+    recomp_status_video();
+    recomp_status_video();
+    recomp_status_write_now();
+    l = last_line(path);
+    CHECK(field(l, "video") == 2 && field(l, "flips") == 9);
+
     /* The APU's DSP report (XBA-122) rides on the line as an object. */
     recomp_status_apu_dsp("{\"cmds\":7,\"stalls\":0}");
     recomp_status_write_now();

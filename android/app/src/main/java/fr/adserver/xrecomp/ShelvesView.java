@@ -540,17 +540,17 @@ final class ShelvesView extends View {
         Paint.FontMetrics fm = nameP.getFontMetrics();
         float base = y + H + 6 - fm.ascent;
         nameP.setColor(on ? Theme.TEXT_BRIGHT : Theme.TEXT);
-        c.drawText(Widgets.fit(e.title(), nameP, W), x, base, nameP);
+        c.drawText(Widgets.squeeze(e.title(), nameP, W), x, base, nameP);   // narrowed a little before it is cut
+        nameP.setTextScaleX(1);
         int col = LibraryScreen.chipColor(e);
         float cy = base + fm.descent + 19;
         mark(c, fillP, LibraryShelves.state(e), x + 13, cy, 12, col);
         stateP.setColor(ink(col));
         fm = stateP.getFontMetrics();
         String state = LibraryScreen.chipText(getContext(), e);
-        stateP.setTextScaleX(1);
-        stateP.setTextScaleX(Math.max(0.86f, Math.min(1, (W - 36) / stateP.measureText(state))));   // a little narrower
-        c.drawText(Widgets.fit(state, stateP, W - 34), x + 36,
+        c.drawText(Widgets.squeeze(state, stateP, W - 34), x + 36,
                    cy - (fm.ascent + fm.descent) / 2, stateP);
+        stateP.setTextScaleX(1);
         if (layer >= 0)
             c.restoreToCount(layer);
     }

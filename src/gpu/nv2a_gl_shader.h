@@ -79,6 +79,10 @@ typedef struct {
      * that computes a dot. Zero for every other stage. */
     uint32_t dep_src[4];
     uint32_t dot_map[4];
+    /* A flat-shaded vertex-program batch (Nv2aProgramBatch.flat): v_d0 and
+     * v_d1 are `flat`, as its vertex shader's (NV2A_GL_VSH_FLAT). Set by the
+     * caller, as point_sprite. */
+    uint32_t flat;
 } Nv2aGlShaderKey;
 
 enum {

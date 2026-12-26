@@ -41,6 +41,27 @@ void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t e
  * the function). Records it once in the discovery file and the log. */
 void recomp_stack_switch_unhandled(uint32_t site);
 
+/* Coroutines made of setjmp / longjmp (stack-switching.md « Coroutines made of
+ * setjmp / longjmp »): a function that arms a jmp_buf, loads esp and goes on on
+ * the new stack, with no ret to switch at.
+ *
+ * recomp_stack_switch_here: called right after such a load, g_esp on the new
+ * stack, g_ebp the function's frame. Starts a context that enters `func` again
+ * at `site`, and suspends this one. 0: no other stack, go on in place. 1: the
+ * function returned on the other side: return too. A longjmp back to this
+ * context never comes back here. saved_esp: esp before the load.
+ *
+ * recomp_stack_switch_entered: at the top of such a function: the site to go
+ * to (its ebp is g_ebp), or 0 for an ordinary call.
+ *
+ * recomp_stack_switch_jump: run context `ctx` of this thread, which calls
+ * land(arg) on its own host stack: a native longjmp is valid there. The
+ * running one is suspended; saved_esp is the esp it leaves. 0, nothing done,
+ * when no such context is suspended; land NULL only asks. */
+int recomp_stack_switch_here(uint32_t func, uint32_t site, uint32_t saved_esp);
+uint32_t recomp_stack_switch_entered(uint32_t func);
+int recomp_stack_switch_jump(uint32_t ctx, void (*land)(void *), void *arg, uint32_t saved_esp);
+
 /* The host context the calling thread runs on: 0 on the thread's own stack,
  * otherwise a number unique for the process's life. A native longjmp is only
  * valid to a buffer armed in the same context (docs/technical/stack-switching.md

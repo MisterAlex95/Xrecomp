@@ -75,6 +75,12 @@ int host_vk_open(const char *who, char *why, size_t n);
 void host_vk_close(void);
 /* The device was lost, or a submit failed: nothing works any more. */
 int host_vk_dead(void);
+/* 1 when an allocation of GPU memory failed since the last call. */
+int host_vk_short(void);
+/* Everything freed so far is given back to the driver now: waits for the GPU. No pass may be open. */
+void host_vk_settle(void);
+/* Test aid: the next n allocations fail. */
+void host_vk_fail_memory(int n);
 /* Errors the validation layer reported (-1: it is not on). */
 int host_vk_errors(void);
 

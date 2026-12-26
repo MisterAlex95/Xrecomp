@@ -486,7 +486,7 @@ final class GameMenu {
 
         // The rows overflow sideways (their focus plates reach into the margin) but never up or down: a scrolled list
         // stays between the page title and the hints instead of running over them.
-        scroll = new ScrollView(activity) {
+        scroll = new Widgets.FadingScroll(activity) {
             @Override
             protected void dispatchDraw(android.graphics.Canvas c) {
                 c.save();
