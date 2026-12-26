@@ -4523,11 +4523,11 @@ class Lifter:
         if m in ("minss", "minsd"):
             if nops >= 2:
                 a, b = _sse_read(ops[0]), _sse_read(ops[1])
-                return [_sse_write(ops[0], f"({a} < {b} ? {a} : {b})") + f" /* {m} */"]
+                return [_sse_write(ops[0], f"recomp_{m}({a}, {b})") + f" /* {m} */"]
         if m in ("maxss", "maxsd"):
             if nops >= 2:
                 a, b = _sse_read(ops[0]), _sse_read(ops[1])
-                return [_sse_write(ops[0], f"({a} > {b} ? {a} : {b})") + f" /* {m} */"]
+                return [_sse_write(ops[0], f"recomp_{m}({a}, {b})") + f" /* {m} */"]
 
         # ── Packed arithmetic ──
         # These used to emit a bare comment, so a matrix concatenation built

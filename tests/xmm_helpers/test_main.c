@@ -337,6 +337,43 @@ static int check_min_max_nan_rule(void) {
     return bad;
 }
 
+/* The same against a register the code has just zeroed (xorps x, x; minps y,
+ * x): the compiler sees the constant, and clang on arm64 made fminnm/fmaxnm
+ * of the compare and select, -0 for min(-0, +0). */
+static int check_min_max_against_zero(void) {
+    int bad = 0; unsigned x, lane;
+    for (x = 0; x < POOL_N; x++) {
+        RecompXmm a, nmin, nmax;
+        float f;
+        uint32_t wmin, wmax;
+        for (lane = 0; lane < 4; lane++) a.u[lane] = pool[x];
+        memcpy(&f, &pool[x], 4);
+        wmin = f < 0.0f ? pool[x] : 0u;    /* integers: no float select to rewrite */
+        wmax = f > 0.0f ? pool[x] : 0u;
+        nmin = XMM_MIN(a, XMM_ZERO());
+        nmax = XMM_MAX(a, XMM_ZERO());
+        {   /* and the scalar forms the lifter writes */
+            float smin = recomp_minss(f, 0.0f), smax = recomp_maxss(f, 0.0f);
+            uint32_t umin, umax;
+            memcpy(&umin, &smin, 4); memcpy(&umax, &smax, 4);
+            checks += 2;
+            if (umin != wmin || umax != wmax) {
+                if (++bad <= 5)
+                    printf("FAIL minss/maxss with zero, %08x: %08x/%08x\n", pool[x], umin, umax);
+            }
+        }
+        for (lane = 0; lane < 4; lane++) {
+            checks += 2;
+            if (nmin.u[lane] != wmin || nmax.u[lane] != wmax) {
+                if (++bad <= 5)
+                    printf("FAIL min/max with zero, %08x: %08x/%08x, expected %08x/%08x\n",
+                           pool[x], nmin.u[lane], nmax.u[lane], wmin, wmax);
+            }
+        }
+    }
+    return bad;
+}
+
 int main(void) {
     int bad = check_nan_truth_table();
     CHECK2(REF_ADD, XMM_ADD);
@@ -362,6 +399,8 @@ int main(void) {
     CHECK2(REF_UNPACK_HIGH, XMM_UNPACK_HIGH);
     failures += bad;
     bad = check_min_max_nan_rule();
+    failures += bad;
+    bad = check_min_max_against_zero();
     failures += bad;
 
     /* The full predicate switch: every code, random registers, plus the

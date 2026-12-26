@@ -1775,6 +1775,21 @@ static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
  * immediate, MSVC rejects _mm_shuffle_ps with a variable one, and the
  * lifter's literal lands here through a function parameter -- the
  * same reason PSHUFW kept its lane loop. */
+/* MINSS/MAXSS, MINSD/MAXSD: the second operand when the two are equal or
+ * unordered, which is what the C says. clang on arm64 does not keep to it when
+ * it can see that operand is zero (a register just xorps'd): it makes
+ * fminnm/fmaxnm of it, -0 for min(-0, +0) and a NaN for a signalling one. The
+ * operand is hidden from it there; no instruction added. */
+#if defined(__aarch64__) && defined(__GNUC__)
+#define RECOMP_SSE_SECOND(b) __asm__("" : "+w"(b))
+#else
+#define RECOMP_SSE_SECOND(b) ((void)0)
+#endif
+static inline float recomp_minss(float a, float b) { RECOMP_SSE_SECOND(b); return a < b ? a : b; }
+static inline float recomp_maxss(float a, float b) { RECOMP_SSE_SECOND(b); return a > b ? a : b; }
+static inline double recomp_minsd(double a, double b) { RECOMP_SSE_SECOND(b); return a < b ? a : b; }
+static inline double recomp_maxsd(double a, double b) { RECOMP_SSE_SECOND(b); return a > b ? a : b; }
+
 /* These instructions deliberately approximate and treat denormals as zero.
  * Exact division changes Newton refinement and zero-mask idioms. Kept out
  * of the branch below: the scalar .ss forms are lifter output in their own
@@ -1939,8 +1954,19 @@ RECOMP_XMM_NEON_F(XMM_ADD, vaddq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_SUB, vsubq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_MUL, vmulq_f32(x, y))
 RECOMP_XMM_NEON_F(XMM_DIV, vdivq_f32(x, y))
-RECOMP_XMM_NEON_F(XMM_MIN, vbslq_f32(vcltq_f32(x, y), x, y))
-RECOMP_XMM_NEON_F(XMM_MAX, vbslq_f32(vcgtq_f32(x, y), x, y))
+/* The compare's mask, hidden from the optimiser: with a constant operand
+ * (minps against a register just zeroed by xorps) clang turns the compare
+ * and select into fminnm/fmaxnm, which gives -0 for min(-0, +0) and a NaN
+ * for a signalling one, where the x86 gives its second operand. No
+ * instruction added. */
+static inline uint32x4_t recomp_xn_mask(uint32x4_t m) {
+#if defined(__GNUC__)
+    __asm__("" : "+w"(m));
+#endif
+    return m;
+}
+RECOMP_XMM_NEON_F(XMM_MIN, vbslq_f32(recomp_xn_mask(vcltq_f32(x, y)), x, y))
+RECOMP_XMM_NEON_F(XMM_MAX, vbslq_f32(recomp_xn_mask(vcgtq_f32(x, y)), x, y))
 
 RECOMP_XMM_NEON_U(XMM_AND,  vandq_u32(ux, uy))
 RECOMP_XMM_NEON_U(XMM_OR,   vorrq_u32(ux, uy))
@@ -2510,6 +2536,7 @@ extern volatile uint64_t g_icall_guard_misses;
 #define RECOMP_LOAD_RELAXED32(p) __atomic_load_n((p), __ATOMIC_RELAXED)
 #endif
 extern int32_t g_xbox_guest_cpu_preempt;
+extern int32_t g_xbox_guest_cpu_yields;   /* this code has the check: kernel_guest_cpu.c */
 void xbox_GuestCpuPreempt(uint32_t va);
 #define RECOMP_BACK_EDGE(va) \
     do { if (RECOMP_LOAD_RELAXED32(&g_xbox_guest_cpu_preempt)) \
