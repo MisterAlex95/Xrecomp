@@ -2,7 +2,7 @@
 <!-- The new interface (docs/android/app-shell.md « The new interface ») -->
 <resources>
     <string name="PLAY_READY">Prêt</string>
-    <string name="PLAY_READY_UNTRIED">Prêt · pas encore essayé</string>
+    <string name="PLAY_READY_UNTRIED">Prêt · jamais essayé</string>
     <string name="PLAY_PREPARING">En préparation</string>
     <string name="PLAY_TO_PREPARE">À préparer</string>
     <string name="PLAY_BOOTS_ONLY">Démarre seulement</string>
