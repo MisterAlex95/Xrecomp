@@ -7512,10 +7512,10 @@ void nv2a_pb_exec_walk_begin(void)
  *
  * Independent of RECOMP_FLIP_PACING (the flip hold, guest vblank clock),
  * which still applies after. Only under RECOMP_PACING=off (or with
- * RECOMP_GPU_FPS_CAP set): RECOMP_PACING=auto, the default, picks the rate
+ * RECOMP_GPU_FPS_CAP above 0): RECOMP_PACING=auto, the default, picks the rate
  * itself (pacing_auto below). Default 60 on macOS and Android, off elsewhere
  * (a back end a game project registers may present with vsync itself);
- * 0 = off. */
+ * 0 = off, under RECOMP_PACING=off; else the title's ask (pacing_env_mode). */
 static int s_cap_value = -1;             /* gpu_fps_cap's, once computed */
 static int s_cap_pre_fg;                 /* the cap before frame generation lowered it */
 static int pacing_auto(void);
@@ -7714,15 +7714,19 @@ static uint64_t pacing_align_slot(uint64_t slot, uint64_t period, uint64_t now)
 
 /* What the switches ask for: 0 the fixed cap (RECOMP_PACING=off or 0, or
  * RECOMP_GPU_FPS_CAP set), 1 auto (unset, auto, anything else), 2 ask.
+ * RECOMP_GPU_FPS_CAP=0 takes our cap away, not the console's: ask, a title's
+ * swaps still wait for the vblanks they name. At 168 fps Beyond Good & Evil,
+ * whose clock steps at least 10 ms a frame, ran at twice its speed. Only with
+ * RECOMP_PACING=off as well is there no limit at all.
  * Reads only the environment: the presenter asks it too, before the guest
  * starts (nv2a_pb_exec_pacing_auto_wanted). */
 static int pacing_env_mode(void)
 {
     const char *e = getenv("RECOMP_PACING"), *c = getenv("RECOMP_GPU_FPS_CAP");
-    if (c && *c)
-        return 0;
     if (e && (!strcmp(e, "off") || !strcmp(e, "0")))
         return 0;
+    if (c && *c)
+        return atoi(c) > 0 ? 0 : 2;
     return e && !strcmp(e, "ask") ? 2 : 1;
 }
 
@@ -7745,7 +7749,9 @@ static int pacing_auto(void)
                               l && *l ? (*l != '0') : -1, mode == 1);
             pacing_align_init();
             fprintf(stderr, "  [GPU] pacing %s%s: the title's presentation interval%s; display %u Hz\n",
-                    mode == 2 ? "ask" : "auto", e && *e ? "" : " (default; RECOMP_PACING=off: the fixed cap)",
+                    mode == 2 ? "ask" : "auto",
+                    c && *c ? " (RECOMP_GPU_FPS_CAP=0: no cap but the title's own; RECOMP_PACING=off as well: none)"
+                    : e && *e ? "" : " (default; RECOMP_PACING=off: the fixed cap)",
                     s_pacer.adaptive ? ", then the highest even rate the host sustains" : "",
                     frame_pacing_display(&s_pacer));
         } else if (c && *c) {

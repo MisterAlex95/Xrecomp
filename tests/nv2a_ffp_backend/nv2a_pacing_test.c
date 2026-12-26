@@ -12,6 +12,9 @@
  *               divided, no sleep (the title would run in slow motion at 30)
  *     capwins   RECOMP_GPU_FPS_CAP=60 set (a profile, the launcher): 20 ms
  *               IMMEDIATE frames are not divided, as before auto
+ *     capoff    RECOMP_GPU_FPS_CAP=0 (the launcher's Off): 5 ms frames, ONE,
+ *               still 60 fps, the console's own limit; 20 ms ones not divided
+ *     nocap     the same with RECOMP_PACING=off: 5 ms frames, never held
  *     pal       10 ms frames, ONE, 50 Hz vblanks: 50 fps
  *     cpu       no back end (the CPU rasteriser): 20 ms IMMEDIATE: 30 fps
  *     align     20 ms IMMEDIATE (30 fps) with a display grid published at a
@@ -169,9 +172,9 @@ int main(int argc, char **argv)
     const char *c = argc > 1 ? argv[1] : "fast";
     double period;
 
-    if (!strcmp(c, "off") || !strcmp(c, "fgoff"))
+    if (!strcmp(c, "off") || !strcmp(c, "fgoff") || !strcmp(c, "nocap"))
         setenv_("RECOMP_PACING", "off");
-    else if (strcmp(c, "default") != 0 && strncmp(c, "fg", 2) != 0)
+    else if (strcmp(c, "default") != 0 && strcmp(c, "capoff") != 0 && strncmp(c, "fg", 2) != 0)
         setenv_("RECOMP_PACING", "auto");
     setenv_("RECOMP_DISPLAY_HZ", "60");
 #ifdef XBOXRECOMP_LSFG
@@ -181,6 +184,8 @@ int main(int argc, char **argv)
 #endif
     if (!strcmp(c, "capwins"))
         setenv_("RECOMP_GPU_FPS_CAP", "60");
+    if (!strcmp(c, "capoff") || !strcmp(c, "nocap"))
+        setenv_("RECOMP_GPU_FPS_CAP", "0");
     if (!strcmp(c, "pal"))
         s_vblank_hz = 50;
     nv2a_pb_exec_method(0, 0x0208, 0x0008);
@@ -209,6 +214,14 @@ int main(int argc, char **argv)
     } else if (!strcmp(c, "capwins")) {
         period = run(20 * MS, IV_IMMEDIATE, 10, 0);
         CHECK(period > 19.9 && period < 20.1);
+    } else if (!strcmp(c, "capoff")) {
+        period = run(5 * MS, IV_ONE, 10, SEC / 60 - 5 * MS);
+        CHECK(period > 16.4 && period < 16.9);
+        period = run(20 * MS, IV_IMMEDIATE, 10, 0);
+        CHECK(period > 19.9 && period < 20.1);
+    } else if (!strcmp(c, "nocap")) {
+        period = run(5 * MS, IV_ONE, 5, 0);
+        CHECK(period > 4.9 && period < 5.1);
     } else if (!strcmp(c, "align") || !strcmp(c, "alignoff")) {
         /* 60 Hz grid; the schedule starts at the first flip (20 ms in), the
          * grid's edge 7.3 ms later: the presents would sit at 0.37 of a

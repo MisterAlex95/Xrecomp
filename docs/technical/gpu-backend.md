@@ -551,7 +551,7 @@ thread, back to back on a shared machine (load 13–15):
 
 | | fps | executor on CPU | of which yield polling | process (top) |
 |---|---|---|---|---|
-| `RECOMP_GPU_FPS_CAP=0` | 143–240 | 96 % | 60 % | 146 % |
+| `RECOMP_GPU_FPS_CAP=0` (today with `RECOMP_PACING=off`) | 143–240 | 96 % | 60 % | 146 % |
 | default (60) | 59.8 (quiet machine), 40 under load | 54 % | 36 % | 98 % |
 
 Draw work drops from 36 % to 18 % of a core. The rest is the ack loop's
@@ -616,7 +616,11 @@ header-only); the executor feeds it the swaps and the flips
   100) is judged free and divided, which puts it in slow motion.
 - **What wins.** A set `RECOMP_GPU_FPS_CAP` (the launcher's Frame cap 30 /
   60 / Off, or a profile's `env_default`) turns auto off and keeps the
-  fixed cap (`[GPU] pacing auto off: RECOMP_GPU_FPS_CAP=... wins`).
+  fixed cap (`[GPU] pacing auto off: RECOMP_GPU_FPS_CAP=... wins`). Except
+  Off (`0`): that is `ask`, since a console swap never beat the vblanks it
+  named, and titles count on it (Beyond Good & Evil's clock steps at least
+  10 ms a frame: at 168 fps it ran 1.9 times too fast). No limit at all, for
+  measurements, takes `RECOMP_PACING=off` too.
   Unlike the fixed cap, auto also paces the CPU rasteriser (Burnout 3's
   `RECOMP_FLIP_PACING=1` on the desktop rasteriser was removed for it).
   `RECOMP_PACING=ask` keeps the ask and never divides.
@@ -1913,8 +1917,8 @@ On the Thor with a fresh install of the APK built from this branch, Settings
    `shader compile failed`, `link failed` or `GL error` lines.
 3. Title screen: the picture is complete; `[GPU] ... fps` reads about 60 and
    `[GPU] frame cap 60: waits ...` appears every report.
-4. Settings › Frame cap: Off. Title screen fps now well above 60 (Mac: 200+);
-   back to 60. Then 30: about 30 fps.
+4. Settings › Frame cap: Off. Title screen fps still about 60 (the title's own
+   rate); back to 60. Then 30: about 30 fps.
 5. Start, AutoSave, Oakvale: picture and fps (in-world GL is slow before
    G2/G3: expect a few fps); repeat once with `RECOMP_GPU_ZPASS=always` in
    recomp.cfg once deferred reports land.
