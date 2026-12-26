@@ -33,6 +33,13 @@
  *         the wait before the next one (PACING_PROBE_NS up to
  *         PACING_PROBE_MAX_NS). A 17 ms scene thus stays at 30 instead of
  *         flapping between 30 and 60.
+ *     A title that paces itself is left alone: one that asks for 60 and
+ *     waits for every second vblank on its own (a 30 fps limiter: GTA San
+ *     Andreas, Halo) shows a steady 33.3 ms whatever the host could do. Its
+ *     frames miss the 60 fps slot, and with the margin 33.3 ms no longer
+ *     fits 30, so it was divided to 20. After a stretch the host really was
+ *     too slow for, its own wait hides the room to go back up, so its ask is
+ *     probed, with the same growing waits.
  *     The schedule is absolute, so the presents are evenly paced: a steady
  *     30 rather than a rate wandering between 20 and 40.
  *
@@ -114,6 +121,7 @@ typedef struct {
     uint32_t rate;              /* fps the flips are paced at, 0 before the first */
     uint32_t probe_from;        /* the rate a step up left, 0: none under test */
     uint64_t probe_t, backoff_ns, retry_t;
+    int self_paced;             /* a window at its ask showed it pacing itself */
 
     /* The lock verdict. */
     uint64_t first_flip_ns, lock_t0;
@@ -262,6 +270,21 @@ static inline uint32_t frame_pacing_p90(FramePacer *p)
     return n ? a[(n * 9u) / 10u < n ? (n * 9u) / 10u : n - 1u] : 0u;
 }
 
+/* The window's frames keep to two or more vblanks each: the median within
+ * 3 % of a multiple of the vblank period, one frame in ten later at most.
+ * After frame_pacing_p90, which sorts them. */
+static inline int frame_pacing_self_paced(const FramePacer *p, uint32_t p90)
+{
+    uint32_t n = p->n < PACING_MAX_SAMPLES ? p->n : PACING_MAX_SAMPLES, mid = n ? p->cost_us[n / 2] : 0u, k, t;
+
+    for (k = 2; p->ask_iv && p->vblank_hz / k >= PACING_MIN_FPS; k++) {
+        t = 1000000u * k / p->vblank_hz;
+        if (mid * 100ull >= t * 97ull && mid * 100ull <= t * 103ull && p90 * 100ull <= t * 120ull)
+            return 1;
+    }
+    return 0;
+}
+
 static inline void frame_pacing_judge_lock(FramePacer *p, uint64_t now_ns, int missed, uint32_t iv)
 {
     if (p->locked || p->lock_force >= 0)
@@ -312,6 +335,11 @@ static inline void frame_pacing_eval(FramePacer *p, uint64_t now_ns)
     }
     if (miss_pct > PACING_MISS_PCT) {
         p->up_streak = 0;
+        if (frame_pacing_self_paced(p, p90)) {  /* even already, and not for want of speed */
+            p->down_streak = 0;
+            p->self_paced = 1;
+            return;
+        }
         if (++p->down_streak < PACING_DOWN_EVALS)
             return;
         p->down_streak = 0;
@@ -326,11 +354,20 @@ static inline void frame_pacing_eval(FramePacer *p, uint64_t now_ns)
                 p->backoff_ns = PACING_PROBE_MAX_NS;
             p->retry_t = now_ns + p->backoff_ns;
             p->probe_from = 0;
+        } else if (p->self_paced) {
+            p->retry_t = now_ns + PACING_PROBE_NS;
         }
         frame_pacing_set(p, target, "frames miss their slot: lower even rate");
         return;
     }
     p->down_streak = 0;
+    if (p->self_paced && r < frame_pacing_ask(p) && now_ns >= p->retry_t) {
+        p->up_streak = 0;
+        p->probe_from = r;
+        p->probe_t = now_ns;
+        frame_pacing_set(p, frame_pacing_ask(p), "the title paces itself: its own rate again");
+        return;
+    }
     up = frame_pacing_step(p, r, 1);
     if (p->missed * 50u > p->n || up == r              /* over 2 % missed: no room */
             || (uint64_t)p90 * 1000u * 100u > (1000000000ull / up) * PACING_UP_ROOM_PCT) {

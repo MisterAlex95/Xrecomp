@@ -228,6 +228,17 @@ static void c30(double t, uint32_t i, uint64_t *cpu, uint64_t *gpu)
 
 /* ── Unit checks of the pieces ───────────────────────────────────────────── */
 
+/* A title that asks for 60 and flips at every second vblank by itself, 1 ms of jitter; for two seconds the host is slow. */
+static void cself(double t, uint32_t i, uint64_t *cpu, uint64_t *gpu)
+{
+    double T = 1.0 / 30, d = (floor(t / T + 0.5) + 1) * T - t + (frand() - 0.5) * 0.001;
+    (void)i; *cpu = 0; *gpu = (uint64_t)(d * SEC);
+}
+static void cself_slow(double t, uint32_t i, uint64_t *cpu, uint64_t *gpu)
+{
+    if (t >= 60 && t < 62) { *cpu = 0; *gpu = 42 * MS; } else cself(t, i, cpu, gpu);
+}
+
 static void units(void)
 {
     FramePacer p;
@@ -431,6 +442,21 @@ int main(void)
         Sim s = {"30 ms, ONE, PAL 50 Hz", 60, 50, -1, 1, IV_ONE, c30, 80};
         r = run(&s, 55, NULL, 0);
         CHECK(r.rate == 25 && r.changes_after == 0);
+    }
+    /* A 30 fps limiter in a title that asks for 60: judged free, but never divided (it went to 20). */
+    {
+        Sim s = {"self-paced 33.3 ms, ONE", 60, 60, -1, 1, IV_ONE, cself, 90};
+        r = run(&s, 1, NULL, 0);
+        CHECK(r.locked == -1 && r.rate == 60 && r.changes_after == 0);
+        CHECK(fabs(r.mean_ms - 33.33) < 0.3);
+    }
+    /* A slow stretch takes it down; it is back at its own pace soon after. */
+    {
+        Sim s = {"self-paced, 2 s of 42 ms", 60, 60, -1, 1, IV_ONE, cself_slow, 100};
+        static const uint32_t m[] = {60, 20, 60};
+        r = run(&s, 75, m, 3);
+        CHECK(r.t_rate[1] > 60 && r.t_rate[2] > 0 && r.t_rate[2] < 66);
+        CHECK(r.rate == 60 && r.changes_after == 0 && fabs(r.mean_ms - 33.33) < 0.3);
     }
     /* A 120 Hz panel (AYN Thor): a fixed interval keeps the vblank's
      * divisors (20 ms ONE: 30, every 4th refresh); IMMEDIATE goes up to the
