@@ -237,6 +237,10 @@ instead of the frame, without the menu labels it adds to the frame.
 A whole frame at the address `AvSetDisplayMode` named (`held_is_display`) keeps its place whatever is drawn
 after it: Psychonauts copies its scene there first and then runs its glow through surfaces of the same shape.
 
+A flip can come before the frame is in the display's buffer (`flip_before_copy`): Soulcalibur II now and then flips
+between its 640x825 scene and the copy that shrinks it. The console goes on scanning out the frame before, so nothing is
+shown for that flip and the window keeps its picture.
+
 ## Index Width
 
 The index list was `uint16_t` and held 4096 entries, but `DRAW_ARRAYS` starts

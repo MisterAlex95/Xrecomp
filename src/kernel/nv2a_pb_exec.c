@@ -842,13 +842,40 @@ static uint32_t dma_resolve(uint32_t offset);
  * its scene there first, then runs its glow through surfaces of the frame's
  * own pitch and size, or taller, and one of those was shown instead. Another
  * buffer of the title's (drawn in a flip of its own) goes by rank and size. */
+static int is_display(uint32_t offset, uint32_t format, uint32_t pitch, uint32_t bpp, uint32_t w,
+                      uint32_t h)
+{
+    return s_display_fb && s_display_pitch && pitch == s_display_pitch && !((format >> 12) & 0xF)
+        && w * bpp >= s_display_pitch
+        && h * 8 >= w * 3                  /* a field's 240 lines and up */
+        && dma_resolve(offset) == s_display_fb;
+}
+
 static int held_is_display(void)
 {
-    return s_display_fb && s_display_pitch && s_gpu.drawn_pitch == s_display_pitch
-        && !((s_gpu.drawn_format >> 12) & 0xF)
-        && s_gpu.drawn_w * s_gpu.drawn_bpp >= s_display_pitch
-        && s_gpu.drawn_h * 8 >= s_gpu.drawn_w * 3      /* a field's 240 lines and up */
-        && dma_resolve(s_gpu.drawn_offset) == s_display_fb;
+    return is_display(s_gpu.drawn_offset, s_gpu.drawn_format, s_gpu.drawn_pitch, s_gpu.drawn_bpp,
+                      s_gpu.drawn_w, s_gpu.drawn_h);
+}
+
+/* The last flip showed the display's own buffer, and its size then; 0: another. */
+static uint32_t s_shown_w, s_shown_h;
+
+/* A flip that comes before the frame is in the display's buffer: only a
+ * surface the display cannot scan out was drawn (anti-aliased, or reaching
+ * past the frame the last flip showed), and the buffer it goes to next is
+ * bound. Soulcalibur II flips now and then between its 640x825 scene and the
+ * copy that shrinks it into the display's buffer; the scene was shown, one
+ * frame squashed among whole ones. The console goes on scanning out the frame
+ * before it, so the window keeps its picture. A swap chain's other buffer has
+ * the frame's own size and is not concerned. */
+static int flip_before_copy(void)
+{
+    return s_shown_h && s_gpu.drawn_offset && !s_gpu.drawn_stale && !held_is_display()
+        && s_gpu.color_offset && dma_resolve(s_gpu.color_offset) == s_display_fb
+        && s_gpu.pitch == s_display_pitch && !((s_gpu.format >> 12) & 0xF)
+        && (((s_gpu.drawn_format >> 12) & 0xF)
+            || s_gpu.drawn_x + s_gpu.drawn_w > s_shown_w
+            || s_gpu.drawn_y + s_gpu.drawn_h > s_shown_h);
 }
 
 /* How likely a surface is the one a flip shows, before its size counts. The
@@ -895,6 +922,8 @@ static void note_drawn(void)
     rank = frame_rank(s_gpu.format, s_gpu.pitch);
     held = frame_rank(s_gpu.drawn_format, s_gpu.drawn_pitch);
     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
+        && !is_display(s_gpu.color_offset, s_gpu.format, s_gpu.pitch, surface_bpp(), s_gpu.clip_w,
+                       s_gpu.clip_h)       /* a scene taller than the screen, then its copy there */
         && (rank < held || (rank == held
             && frame_size(s_gpu.format, s_gpu.clip_w, s_gpu.clip_h)
                < frame_size(s_gpu.drawn_format, s_gpu.drawn_w, s_gpu.drawn_h))))
@@ -8612,7 +8641,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             /* XBA-240: under fast-forward one flip in `speed` is shown (the
              * read-back and the window's present are what a skipped one
              * saves); a dump still takes every frame. */
-            int show = s_flip_dumping || s_dump_at_flip || xbox_GuestClockShowFrame();
+            int early = flip_before_copy();
+            int show = s_flip_dumping || s_dump_at_flip || (!early && xbox_GuestClockShowFrame());
             uint32_t done = drawn ? s_gpu.drawn_offset : s_gpu.color_offset;
             memset(&now, 0, sizeof now);
             now.va = done ? dma_resolve(done) : 0;
@@ -8624,6 +8654,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             now.w = drawn ? s_gpu.drawn_w : s_gpu.clip_w;
             now.h = drawn ? s_gpu.drawn_h : s_gpu.clip_h;
             ready = now;
+            if (!early) {
+                int display = held_is_display();
+                s_shown_w = display ? now.x + now.w : 0;
+                s_shown_h = display ? now.y + now.h : 0;
+            }
             if (!show) {
                 have = 0;
             } else if (s_backend_present) {
@@ -8658,7 +8693,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              * here, rather than letting the window read guest memory on its
              * own clock, is what stops it showing a surface the rasteriser
              * is still writing. */
-            {
+            if (!early) {                 /* else its draws count with the copy's */
                 extern void xbox_FramebufferWindowFrameStats(uint32_t);
                 extern void xbox_FramebufferWindowFrameTris(uint32_t);
                 static uint32_t draws_at_flip;
@@ -8669,7 +8704,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             }
             /* The compat runner's view of the frame (recomp_status.h). */
             if (!show)
-                ;                         /* a fast-forward flip not shown */
+                ;                         /* a flip not shown (fast-forward, or before its copy) */
             else if (have && s_backend_present && ready.host_px)
                 recomp_status_frame(ready.host_px, ready.host_w, ready.host_h, ready.host_pitch, 4);
             else if (have)

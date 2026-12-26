@@ -7,6 +7,8 @@
  *   - a frame and an anti-aliased scene of its size, in either order: the frame;
  *   - a frame at the address the display was pointed at, then a surface of its
  *     pitch and size, or taller: the frame; a part of one there: the other;
+ *   - a flip between a scene the display cannot scan and its copy into the
+ *     display's buffer: nothing, the window keeps its picture;
  *   - before a display mode is set: linear before swizzled, then the biggest;
  *   - only a swizzled surface drawn: that one, there is nothing else. */
 #include <stddef.h>
@@ -90,6 +92,15 @@ static void draw(uint32_t va, uint32_t format, uint32_t pitch, uint32_t w, uint3
     }
 }
 
+static void bind(uint32_t va, uint32_t format, uint32_t pitch, uint32_t w, uint32_t h)
+{
+    method(0x0208, format);
+    method(0x0200, w << 16);
+    method(0x0204, h << 16);
+    method(0x020C, pitch);
+    method(0x0210, va);
+}
+
 static void flip(const char *what, uint32_t va, uint32_t w, uint32_t h)
 {
     memset(&s_shown, 0, sizeof s_shown);
@@ -151,6 +162,24 @@ int main(void)
     draw(FRAME, LINEAR, 2560, 320, 100);
     draw(TARGET, LINEAR, 2560, 640, 480);
     flip("the other buffer after a part of the first", TARGET, 640, 480);
+
+    /* A flip between the scene and its copy into the display's buffer (bound, not drawn yet). */
+    draw(TARGET, LINEAR, 2560, 640, 825);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    flip("a taller scene and its copy", FRAME, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 825);
+    bind(FRAME, LINEAR, 2560, 640, 480);
+    flip("before the copy: nothing new", 0, 0, 0);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    flip("the copy, in the next flip", FRAME, 640, 480);
+    draw(TARGET, AA_2X1, 5120, 640, 480);
+    bind(FRAME, LINEAR, 2560, 640, 480);
+    flip("before an anti-aliased scene's copy: nothing new", 0, 0, 0);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    flip("that copy", FRAME, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 480);
+    bind(FRAME, LINEAR, 2560, 640, 480);
+    flip("a swap chain's other buffer, the first one bound again", TARGET, 640, 480);
 
     if (!s_fail)
         puts("NV2A presented surface: ok");
