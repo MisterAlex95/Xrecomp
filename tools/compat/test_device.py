@@ -106,6 +106,15 @@ def test_prepare_failed_and_not_booted(tmp_path):
     assert r["blocker"] == "not booted: the game's files are not in the app"
 
 
+def test_an_image_that_could_not_be_prepared_keeps_the_run(tmp_path):
+    """The run that launched the image is graded; the blocker names the image and why."""
+    work, sp, lg = _files(tmp_path, playing(40), "", IDENT)
+    r = _grade(tmp_path, "--work", str(work), "--status", str(sp), "--exit", "exit:0", "--run-s", "44",
+               "--presses", "8000", "--image-failed", "game.xbe: COMPILE_FAILED")[-1]
+    assert r["stage"] == "responsive"
+    assert r["blocker"] == "launches another XBE that could not be prepared: game.xbe: COMPILE_FAILED"
+
+
 def test_field_cannot_replace_the_grade(tmp_path):
     work, sp, _ = _files(tmp_path, playing(30), "", IDENT)
     r = _grade(tmp_path, "--work", str(work), "--status", str(sp), "--run-s", "30", "--presses", "8000",

@@ -123,6 +123,14 @@ class CheckPlatform implements CheckDriver.Platform {
         } catch (IOException e) {
             Log.w(TAG, "check: cannot switch the game caches to " + t.tid, e);
         }
+        if (t.image.isEmpty()) {
+            dropImage(t);   // what a run before the check left: this one starts default.xbe
+        } else {
+            String img = PendingImage.beforeLaunch(LibraryCheck.workDir(filesDir(), t.tid),
+                                                   Pack.packDir(filesDir(), t.tid), GameTheme.saveDir(c));
+            if (img != null)
+                Log.i(TAG, "check: " + t.tid + " goes on in " + img);
+        }
         try {   // the exit that follows is this run's (XBA-74), not an older one
             SelfHeal.launched(LibraryCheck.workDir(filesDir(), t.tid), now);
         } catch (IOException e) {
@@ -130,6 +138,13 @@ class CheckPlatform implements CheckDriver.Platform {
         }
         c.startActivity(new Intent(c, ShellActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+    }
+
+    @Override
+    public void dropImage(LibraryCheck.Title t) {
+        File work = LibraryCheck.workDir(filesDir(), t.tid);
+        if (PendingImage.pending(work) != null)
+            PendingImage.drop(work, GameTheme.saveDir(c));
     }
 
     @Override
@@ -309,6 +324,10 @@ class CheckPlatform implements CheckDriver.Platform {
             a.add(String.format(Locale.ROOT, "%.1f", g.runS));
             a.add("--sustain");
             a.add(String.valueOf(g.sustain));
+            if (g.imageFailed != null) {
+                a.add("--image-failed");
+                a.add(g.imageFailed);
+            }
         }
         for (String f : fields) {
             a.add("--field");

@@ -28,6 +28,10 @@ import java.util.List;
  * screen), the device reports a severe thermal status (a running Prepare goes on with fewer compile jobs, XBA-128;
  * nothing new starts until it cooled down),
  * or the battery runs low while not charging.
+ *
+ * <p>A title whose default.xbe launches another image of its disc that is not prepared yet (XBA-82, PendingImage) ends
+ * its boot there: the check prepares that image and boots again, into it, for a whole run, which is the one graded.
+ * When the image cannot be prepared, the first run is graded, the blocker saying why.
  */
 final class CheckDriver {
     static final String TAG = "xboxrecomp";
@@ -51,6 +55,8 @@ final class CheckDriver {
     static final int MAX_PREPARE_ATTEMPTS = 3;
     /** Boots interrupted by the player leaving before the title is graded as it is. */
     static final int MAX_BOOT_ATTEMPTS = 3;
+    /** Images one title may have prepared in a check. */
+    static final int MAX_IMAGES = 3;
 
     /** How a game process ended, as the system tells it (ApplicationExitInfo), in tools.compat grade's words. */
     static final class Exit {
@@ -73,6 +79,8 @@ final class CheckDriver {
         int sustain = LibraryCheck.SUSTAIN;
         /** Set for a Prepare that failed (« CODE: msg ») or a title not booted (why). */
         String prepareFailed, notBooted;
+        /** Set when the image the run launched could not be prepared (« IMAGE: why »); the run is graded. */
+        String imageFailed;
         long prepareMs = -1, peakKb;
     }
 
@@ -98,7 +106,10 @@ final class CheckDriver {
         /** The check's screen is in front: Android lets the app start a game or a Prepare. */
         boolean canStart();
 
-        /** Starts the game (ShellActivity in a fresh main process) for t; current.json is written. */
+        /**
+         * Starts the game (ShellActivity in a fresh main process) for t; current.json is written. With t.image, the
+         * start goes into that image; else default.xbe starts, whatever an earlier run left waiting.
+         */
         void launchGame(LibraryCheck.Title t) throws Exception;
 
         /** The game's (main) process, 0 when there is none. */
@@ -124,6 +135,9 @@ final class CheckDriver {
 
         /** The process's log lines (logcat of that PID) into out. */
         void dumpLog(int pid, File out);
+
+        /** Drops the image waiting for t and the launch data left for it (PendingImage.drop). */
+        void dropImage(LibraryCheck.Title t);
 
         /** Grades and appends the results line (python -m tools.compat grade); returns the line. */
         JSONObject grade(Grade g) throws Exception;
@@ -285,7 +299,7 @@ final class CheckDriver {
     private void pending(LibraryCheck.Title t) {
         if (held())
             return;
-        if (!p.needsPrepare(t)) {
+        if (!p.needsPrepare(t) && !imageMissing(t)) {
             t.phase = LibraryCheck.READY;
             save();
             return;
@@ -308,6 +322,61 @@ final class CheckDriver {
         save();
     }
 
+    /** t goes on into an image its pack has no library for. */
+    private boolean imageMissing(LibraryCheck.Title t) {
+        return !t.image.isEmpty() && !PendingImage.built(Pack.packDir(files(), t.tid), t.image);
+    }
+
+    /**
+     * The boot ended because the title launched an image of its disc that is not prepared (the shell left
+     * image.pending): the image is asked for and the title goes back to its Prepare. The run is kept (s.run, its
+     * folder) until the boot into the image replaces it. False: no such launch, the run is graded.
+     */
+    private boolean goesOnInImage(LibraryCheck.Title t) {
+        File work = LibraryCheck.workDir(files(), t.tid);
+        String img = PendingImage.pending(work);
+        if (img == null || s.run == null)
+            return false;
+        String key = PendingImage.norm(img);
+        if (t.images.contains(key) || t.images.size() >= MAX_IMAGES)
+            return false;
+        try {
+            PendingImage.want(work, img);
+        } catch (IOException e) {
+            Log.w(TAG, "check: cannot ask for " + img + " of " + t.tid + ": " + e);
+            return false;
+        }
+        t.images.add(key);
+        t.image = img;
+        t.prepareAttempts = 0;
+        t.bootAttempts = 0;
+        t.phase = LibraryCheck.PENDING;
+        s.run.endedAt = p.now();
+        Log.i(TAG, "check: " + t.tid + " launches " + img + ", not prepared yet: preparing it, then booting into it");
+        save();
+        return true;
+    }
+
+    /** t's Prepare gave no usable pack: « none », or, for an image it launched, the run that launched it. */
+    private void prepareFailed(LibraryCheck.Title t, String why) {
+        if (t.image.isEmpty() || s.run == null) {
+            Grade g = grade(t);
+            g.prepareFailed = why;
+            graded(t, g);
+            return;
+        }
+        Log.w(TAG, "check: " + t.image + " of " + t.tid + " not prepared (" + why + "), the first run is graded");
+        try {
+            PendingImage.unwant(LibraryCheck.workDir(files(), t.tid), t.image);
+        } catch (IOException e) {
+            Log.w(TAG, "check: cannot update " + t.tid + "'s images.want: " + e);
+        }
+        p.dropImage(t);
+        Grade g = runGrade(t, "exit:0");
+        g.imageFailed = t.image + ": " + why;
+        graded(t, g);
+    }
+
     private void addPrepareTime(LibraryCheck.Title t) {
         if (t.prepareStartedAt > 0)
             t.prepareMs = Math.max(0, t.prepareMs) + Math.max(0, p.now() - t.prepareStartedAt);
@@ -328,6 +397,10 @@ final class CheckDriver {
         }
         if (st != null && PrepareProtocol.DONE.equals(st.state) && !p.needsPrepare(t)) {
             addPrepareTime(t);
+            if (imageMissing(t)) {
+                prepareFailed(t, "left out by the Prepare");
+                return;
+            }
             t.phase = LibraryCheck.READY;
             Log.i(TAG, "check: " + t.tid + " prepared in " + t.prepareMs / 1000 + " s");
             save();
@@ -335,9 +408,7 @@ final class CheckDriver {
         }
         if (st != null && PrepareProtocol.FAILED.equals(st.state)) {
             addPrepareTime(t);
-            Grade g = grade(t);
-            g.prepareFailed = st.code + (st.msg.isEmpty() ? "" : ": " + st.msg);
-            graded(t, g);
+            prepareFailed(t, st.code + (st.msg.isEmpty() ? "" : ": " + st.msg));
             return;
         }
         // Cancelled, interrupted (a « running » status without a process), or a « done » whose pack does not pass.
@@ -345,11 +416,9 @@ final class CheckDriver {
             return;   // the service is starting
         addPrepareTime(t);
         if (t.prepareAttempts >= MAX_PREPARE_ATTEMPTS) {
-            Grade g = grade(t);
-            g.prepareFailed = (st == null ? "NO_STATUS" : st.code.isEmpty() ? st.state.toUpperCase(java.util.Locale.ROOT)
-                                                                              : st.code)
-                              + ": interrupted " + t.prepareAttempts + " times";
-            graded(t, g);
+            prepareFailed(t, (st == null ? "NO_STATUS" : st.code.isEmpty() ? st.state.toUpperCase(java.util.Locale.ROOT)
+                                                                           : st.code)
+                             + ": interrupted " + t.prepareAttempts + " times");
             return;
         }
         Log.i(TAG, "check: " + t.tid + "'s Prepare ended " + (st == null ? "without a status" : st.state)
@@ -529,19 +598,28 @@ final class CheckDriver {
         int pid = r != null && r.pid != 0 ? r.pid : lastPid;
         if (pid != 0)
             p.dumpLog(pid, log);
+        if (byItself && goesOnInImage(t))
+            return;
+        graded(t, runGrade(t, exit));
+    }
+
+    /** What s.run and its folder say, for the grade. */
+    private Grade runGrade(LibraryCheck.Title t, String exit) {
+        LibraryCheck.Run r = s.run;
+        File run = LibraryCheck.runDir(files(), t.tid);
         Grade g = grade(t);
         g.status = new File(run, "status.jsonl");
-        g.log = log;
+        g.log = new File(run, "run.log");
         g.exit = exit;
         if (r != null) {
             StringBuilder b = new StringBuilder();
             for (long x : r.presses)
                 b.append(b.length() == 0 ? "" : ",").append(x);
             g.presses = b.toString();
-            g.runS = Math.max(0, p.now() - r.launchedAt) / 1000.0;
+            g.runS = Math.max(0, (r.endedAt != 0 ? r.endedAt : p.now()) - r.launchedAt) / 1000.0;
             g.peakKb = r.peakKb;
         }
-        graded(t, g);
+        return g;
     }
 
     private Grade grade(LibraryCheck.Title t) {

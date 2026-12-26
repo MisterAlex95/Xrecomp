@@ -206,6 +206,10 @@ def record(a):
         blocker = override + ("; " + blocker if blocker and exit_info is None else "")
         if stage == "sustained" and exit_info is None:
             stage = "responsive"          # cut short: not a whole sustained window
+    if a.image_failed is not None:
+        # The title launched another image of its disc and that image could
+        # not be prepared: the run that launched it is what there is to grade.
+        blocker = "launches another XBE that could not be prepared: " + a.image_failed[:200]
     r = renderer_of(log_text)
     if r and "renderer" not in res:
         res["renderer"] = r
@@ -233,6 +237,7 @@ def add_arguments(g):
     g.add_argument("--sustain", type=float, default=60, help="the sustained window, seconds (default 60)")
     g.add_argument("--prepare-s", type=float, help="how long the Prepare took")
     g.add_argument("--prepare-failed", help="CODE: message; the title is « none »")
+    g.add_argument("--image-failed", help="IMAGE: why; the run launched that image and its Prepare failed")
     g.add_argument("--not-booted", help="why the check did not boot it; the title is « prepares »")
     g.add_argument("--field", action="append", help="key=value added to the line (JSON values allowed)")
 

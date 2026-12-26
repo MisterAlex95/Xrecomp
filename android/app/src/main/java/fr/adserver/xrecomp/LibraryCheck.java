@@ -63,6 +63,10 @@ final class LibraryCheck {
         /** Time spent preparing (the Prepare's own run time, summed over resumed attempts), -1 = none was needed. */
         long prepareMs = -1;
         long prepareStartedAt;
+        /** The disc's other image the title launched and the check prepares, then boots into (XBA-82), "" = none. */
+        String image = "";
+        /** The images it launched so far in this check (each is prepared once). */
+        final List<String> images = new ArrayList<>();
         /** After grading: the line's stage and blocker (for the screen; the results file has the line). */
         String stage = "", blocker = "";
 
@@ -74,7 +78,7 @@ final class LibraryCheck {
             return new JSONObject().put("tid", tid).put("title", title).put("game_dir", gameDir).put("source", source)
                     .put("xbe_sha256", xbeSha256).put("phase", phase).put("prepare_attempts", prepareAttempts).put("boot_attempts", bootAttempts)
                     .put("prepare_ms", prepareMs).put("prepare_started_at", prepareStartedAt).put("stage", stage)
-                    .put("blocker", blocker);
+                    .put("blocker", blocker).put("image", image).put("images", new JSONArray(images));
         }
 
         static Title fromJson(JSONObject o) {
@@ -91,6 +95,10 @@ final class LibraryCheck {
             t.prepareStartedAt = o.optLong("prepare_started_at", 0);
             t.stage = o.optString("stage", "");
             t.blocker = o.optString("blocker", "");
+            t.image = o.optString("image", "");
+            JSONArray l = o.optJSONArray("images");
+            for (int i = 0; l != null && i < l.length(); i++)
+                t.images.add(l.optString(i));
             return t;
         }
     }
@@ -105,13 +113,15 @@ final class LibraryCheck {
         final List<Long> presses = new ArrayList<>();
         long peakKb;
         long awaySince, goneSince, noWindowSince, lastSampleAt;
+        /** When it ended, for a run kept while the image it launched is prepared; 0 before. */
+        long endedAt;
 
         JSONObject toJson() throws JSONException {
             JSONArray p = new JSONArray();
             for (long x : presses)
                 p.put(x);
             return new JSONObject().put("launched_at", launchedAt).put("status_origin", statusOrigin).put("pid", pid)
-                    .put("saw_game", sawGame).put("presses", p).put("peak_kb", peakKb);
+                    .put("saw_game", sawGame).put("presses", p).put("peak_kb", peakKb).put("ended_at", endedAt);
         }
 
         static Run fromJson(JSONObject o) {
@@ -124,6 +134,7 @@ final class LibraryCheck {
             for (int i = 0; p != null && i < p.length(); i++)
                 r.presses.add(p.optLong(i));
             r.peakKb = o.optLong("peak_kb", 0);
+            r.endedAt = o.optLong("ended_at", 0);
             return r;
         }
     }

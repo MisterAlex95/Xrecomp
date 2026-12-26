@@ -160,6 +160,11 @@ public class CheckDriverTest {
         }
 
         @Override
+        public void dropImage(LibraryCheck.Title t) {
+            log.add("drop " + t.image);
+        }
+
+        @Override
         public JSONObject grade(CheckDriver.Grade g) throws Exception {
             grades.add(g);
             String stage = g.prepareFailed != null ? "none" : g.notBooted != null ? "prepares"
@@ -320,6 +325,82 @@ public class CheckDriverTest {
         }
         assertEquals(CheckDriver.MAX_PREPARE_ATTEMPTS, p.log.stream().filter(l -> l.startsWith("prepare")).count());
         assertEquals("KILLED: interrupted 3 times", p.grades.get(0).prepareFailed);
+    }
+
+    /** A runs 40 s, then its default.xbe launches game.xbe, named by the pack without a library, and leaves. */
+    private CheckDriver launchesAnImage() throws Exception {
+        p.prepared.add(A);
+        pack("");
+        CheckDriver d = driver(title(A, "Sample Racer", "/games/a"));
+        run(d, 40_000);
+        TestSupport.write(new File(LibraryCheck.workDir(p.files, A), PendingImage.PENDING), "Game.xbe\n");
+        p.pid = 0;
+        p.exit = new CheckDriver.Exit("exit:0", p.now);
+        p.canStart = true;
+        run(d, 5500);
+        return d;
+    }
+
+    private void pack(String lib) throws Exception {
+        File dir = Pack.packDir(p.files, A);
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        assertTrue(LibraryCheck.workDir(p.files, A).isDirectory() || LibraryCheck.workDir(p.files, A).mkdirs());
+        TestSupport.write(new File(dir, Pack.JSON), "{\"images\":{\"game.xbe\":\"" + lib + "\"}}");
+        if (!lib.isEmpty())
+            TestSupport.write(new File(dir, lib), "so");
+    }
+
+    private long count(String prefix) {
+        return p.log.stream().filter(l -> l.startsWith(prefix)).count();
+    }
+
+    @Test
+    public void anImageLaunchedIsPreparedThenBooted() throws Exception {
+        CheckDriver d = launchesAnImage();
+        assertTrue(p.grades.isEmpty());
+        assertEquals(1, count("prepare " + A));
+        assertTrue(PendingImage.wanted(LibraryCheck.workDir(p.files, A)).contains("game.xbe"));
+        run(d, 60_000);
+        // The state survives a restart of the check in the middle of the image's Prepare.
+        d = new CheckDriver(p, LibraryCheck.read(p.files));
+        assertEquals("Game.xbe", d.s.current().image);
+        pack("libimage1.so");
+        p.finishPrepare(A, PrepareProtocol.DONE, "");
+        run(d, 1500);
+        assertEquals(2, count("launch " + A));
+        run(d, 181_000);
+        assertEquals(1, p.grades.size());
+        CheckDriver.Grade g = p.grades.get(0);
+        assertEquals("none", g.exit);
+        assertEquals(180, g.runS, 1);   // a whole run in the image
+        assertEquals(60_000, g.prepareMs, 1500);
+        assertNull(g.imageFailed);
+        assertEquals(LibraryCheck.DONE, d.s.state);
+    }
+
+    @Test
+    public void anImageThatCannotBePreparedGradesTheFirstRun() throws Exception {
+        CheckDriver d = launchesAnImage();
+        run(d, 60_000);
+        p.finishPrepare(A, PrepareProtocol.FAILED, "COMPILE_FAILED");
+        run(d, 1000);
+        CheckDriver.Grade g = p.grades.get(0);
+        assertEquals("Game.xbe: COMPILE_FAILED", g.imageFailed);
+        assertNull(g.prepareFailed);
+        assertEquals("exit:0", g.exit);
+        assertEquals(44, g.runS, 1.5);   // the run's own time, not the Prepare's
+        assertTrue(p.log.contains("drop Game.xbe"));
+        assertTrue(PendingImage.wanted(LibraryCheck.workDir(p.files, A)).isEmpty());
+        assertEquals(1, count("launch " + A));
+    }
+
+    @Test
+    public void anImageLeftOutByThePrepareGradesTheFirstRun() throws Exception {
+        CheckDriver d = launchesAnImage();
+        p.finishPrepare(A, PrepareProtocol.DONE, "");   // the pack still names it without a library
+        run(d, 1000);
+        assertEquals("Game.xbe: left out by the Prepare", p.grades.get(0).imageFailed);
+        assertEquals(1, count("prepare " + A));
     }
 
     @Test

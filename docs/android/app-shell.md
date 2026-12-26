@@ -3573,7 +3573,13 @@ started: stage `prepares`, blocker `not booted: the game's files are not in the 
    game's process is killed by PID, its logcat dumped to `<run>/run.log`. A process that ends earlier is read from
    `ApplicationExitInfo` (exit code, signal, native crash, Java exception, ANR, low memory); a window that closes (no
    game data, a refused pack) ends the run too.
-5. The grade: `libxbapython.so -m tools.compat grade` (tools/compat/device.py) with the status file, the log, the press
+5. A title that launches another image of its disc not prepared yet ([prepare.md](prepare.md) « Images ») ends its boot
+   there: the check asks for the image (`images.want`), runs the title's Prepare again (its time is added to
+   `prepare_s`) and boots again, into the image, for a whole run, which is the one graded. Each image once, at most 3
+   per title. When the image cannot be prepared it leaves `images.want`, and the first run is graded with the blocker
+   `launches another XBE that could not be prepared: IMAGE: why`. A first boot always starts `default.xbe`: an image
+   left waiting from before the check is dropped.
+6. The grade: `libxbapython.so -m tools.compat grade` (tools/compat/device.py) with the status file, the log, the press
    times, how it ended, the work folder (`ident.json`, `discovered.jsonl`) and the device's fields; it appends the
    line. If the Python cannot run, the app writes a short line itself (`"graded_by": "app"`, stage `prepares` or
    `none`).
@@ -3600,7 +3606,7 @@ warns and asks again; below 20 % and not charging the check pauses until it is c
 boot lets the boot finish.
 
 **Tests.** `CheckDriverTest` (the steps with a fake device: Prepare → boot → grade, the pad on the status clock, the
-watchdog, a crash, a failed and an interrupted Prepare, a title not imported, leaving during a boot, thermal, battery,
+watchdog, a crash, a failed and an interrupted Prepare, an image launched, prepared, then booted, or not prepared, a title not imported, leaving during a boot, thermal, battery,
 pause, stop, a restart in the middle of a boot), `LibraryCheckTest` (files, plan, stale packs, exit reasons, the
 grade's arguments, the app's own line, Share report's URI), `CheckActivityTest` (the screens →
 `build/screenshots/check-*.png`, Start, Stop, the launcher's hand-over); `tools/compat/test_device.py` (the grade and

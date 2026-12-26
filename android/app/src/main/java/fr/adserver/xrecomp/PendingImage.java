@@ -73,8 +73,18 @@ final class PendingImage {
     /** « Prepare IMAGE »: image added to work/TID/images.want (once), which the next Prepare builds. */
     static void want(File work, String image) throws IOException {
         Set<String> lines = wanted(work);
-        if (!lines.add(norm(image)))
-            return;
+        if (lines.add(norm(image)))
+            writeWanted(work, lines);
+    }
+
+    /** image out of images.want: its Prepare failed, the title's next one must not fail on it again. */
+    static void unwant(File work, String image) throws IOException {
+        Set<String> lines = wanted(work);
+        if (lines.remove(norm(image)))
+            writeWanted(work, lines);
+    }
+
+    private static void writeWanted(File work, Set<String> lines) throws IOException {
         StringBuilder b = new StringBuilder();
         for (String l : lines)
             b.append(l).append('\n');
