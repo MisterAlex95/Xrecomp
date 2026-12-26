@@ -1179,9 +1179,10 @@ switch of `sample_tex` split out), one 3D Morton order per level (xemu
 `swizzle.c`: a bit of x, y and z in turn; `xbox_swizzle_offset_3d`), each
 level halving all three sizes, and the back end uploads it with
 `glTexImage3D` and samples it as `sampler3D` at (s/q, t/q, r/q) on a
-PROJECT2D/3D stage or through the colour rule without combiners. Swizzled
-formats only; a DXT volume is counted (`volume texture, DXT`) and reads
-white. The CPU rasteriser samples neither its slices nor its levels and
+PROJECT2D/3D stage or through the colour rule without combiners. A DXT
+volume is 4x4x4 cells, each the blocks of its slices one after the other
+(`NV_texture_compression_vtc`), and is decoded too: Forza Motorsport's cars
+and tracksides sample them. The CPU rasteriser samples neither its slices nor its levels and
 counts every volume (`volume texture`).
 
 **Pixels.** `nv2a_gl_shader.c` writes a fragment shader per pipeline key: the

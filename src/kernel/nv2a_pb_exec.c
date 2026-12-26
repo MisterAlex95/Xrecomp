@@ -1556,6 +1556,24 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
     s_gpu.texs[0].filter = 0;
     s_gpu.texs[0].cube   = 0;
     s_gpu.texs[0].valid  = 1;
+    if (tex->depth > 1 && d3d8_format_dxt_block_bytes(tex->color)) {
+        /* A compressed volume: 4x4x4 cells, each the DXT blocks of its slices
+         * one after the other, the last cells as deep as what is left
+         * (NV_texture_compression_vtc). */
+        const uint8_t *blk = (const uint8_t *)xbox_GetMemoryOffset() + tex->offset;
+        uint32_t bb = d3d8_format_dxt_block_bytes(tex->color), px[16], bx, by, bz, z, n;
+        for (bz = 0; bz < tex->depth; bz += 4)
+            for (by = 0; by < tex->height; by += 4)
+                for (bx = 0; bx < tex->width; bx += 4)
+                    for (z = bz; z < bz + 4 && z < tex->depth; z++, blk += bb) {
+                        n = tex->width - bx < 4 ? tex->width - bx : 4;
+                        d3d8_dxt_decode_block(blk, tex->color, px);
+                        for (y = 0; y < 4 && by + y < tex->height; y++)
+                            memcpy(argb_out + ((size_t)z * tex->height + by + y) * tex->width + bx, px + 4 * y, n * 4u);
+                    }
+        s_gpu.texs[0] = saved;
+        return 1;
+    }
     if (tex->depth > 1) {
         /* A volume: one 3D Morton order (xemu swizzle.c: x, y, z bits in
          * turn), swizzled formats only. */
@@ -1563,7 +1581,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
         const Nv2aTexFormat *f = nv2a_tex_format(tex->color);
         uint32_t z, fmt = linear_twin(tex->color), mx, my, mz, oy, oz = 0, *out = argb_out;
         uint8_t *row = (uint8_t *)malloc((size_t)tex->width * 4u);
-        ok = row && f && d3d8_format_is_swizzled(tex->color) && !d3d8_format_dxt_block_bytes(tex->color);
+        ok = row && f && d3d8_format_is_swizzled(tex->color);
         xbox_swizzle_masks_3d(tex->width, tex->height, tex->depth, &mx, &my, &mz);
         for (z = 0; z < tex->depth && ok; z++, oz = swizzle_step(oz, mz))
             for (y = 0, oy = 0; y < tex->height && ok; y++, oy = swizzle_step(oy, my), out += tex->width) {
@@ -6852,8 +6870,6 @@ static void note_batch_gaps(void)
         }
         if (t->dims == 3 && !backend_caps(NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_VOLUME))
             nv2a_gap_note("volume texture", 1);
-        else if (t->dims == 3 && d3d8_format_dxt_block_bytes(t->color))
-            nv2a_gap_note("volume texture, DXT", 1);
     }
 
     if (s_reg[0x17BC / 4])                              /* SET_LOGIC_OP_ENABLE */

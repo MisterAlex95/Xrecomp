@@ -424,8 +424,30 @@ static void check_levels(void)
                 for (x = 0; x < 4; x++)
                     bad += out[(z * 4 + y) * 4 + x] != (0xFF000000u | z << 16 | y << 8 | x);
         CHECK(bad == 0);
-        t.color = 0x0C;                      /* DXT volumes: not decoded */
-        CHECK(!nv2a_backend_decode_texture(&t, out));
+    }
+    {   /* A DXT1 volume, 8x4x6: 4x4 cells of four slices, then of the two left,
+         * each cell's blocks slice after slice. One solid colour a block. */
+        static uint32_t out[8 * 4 * 6];
+        uint32_t x, y, z, i = 0, bad = 0, cell, bz;
+        t.color = 0x0C;
+        t.width = 8;
+        t.height = 4;
+        t.depth = 6;
+        for (bz = 0; bz < 6; bz += 4)
+            for (cell = 0; cell < 2; cell++)
+                for (z = bz; z < bz + 4 && z < 6; z++, i++) {
+                    uint16_t b[4] = { (uint16_t)((z + 1) << 11 | (cell + 1)), 0, 0, 0 };
+                    memcpy(s_mem + 0x20000 + 8 * i, b, 8);
+                }
+        CHECK(i == 12 && nv2a_backend_texture_bytes(&t) == 12 * 8);
+        CHECK(nv2a_backend_decode_texture(&t, out));
+        for (z = 0; z < 6; z++)
+            for (y = 0; y < 4; y++)
+                for (x = 0; x < 8; x++) {
+                    uint32_t c = out[(z * 4 + y) * 8 + x];
+                    bad += (c >> 19 & 31) != z + 1 || (c >> 3 & 31) != x / 4 + 1;
+                }
+        CHECK(bad == 0);
     }
     printf("2b. mip levels, volumes: ok\n");
 }
