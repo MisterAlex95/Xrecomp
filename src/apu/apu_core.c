@@ -1307,6 +1307,26 @@ int mcpx_apu_frame_kind(MCPXAPUState *d, int64_t now_us)
     return APU_FRAME_RENDER;
 }
 
+/* The sample-limit interrupt, ISTS bit 3 each NV_PAPU_SSL samples (2048: 23.4
+ * a second). Off: a title takes it for a fault. DirectSound's service routine
+ * answers bit 3 by stopping the voice processor, resetting both DSPs, a
+ * KeStallExecutionProcessor of 10 ms and a restart, all in a DPC, so nothing
+ * else of the title ran for that long: about 23 % of the time (Jet Set Radio
+ * Future: 1041 resets in 44 s, none without the tick; Max Payne, Project
+ * Gotham Racing the same). It was added for Black's DirectSound, which reset
+ * the sequencer for ever; what it missed is the EP program's canary
+ * (apu_dsp.c), kept since, and Black runs without the tick.
+ * RECOMP_APU_SSL_IRQ=1 brings it back. */
+static int apu_ssl_irq_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_APU_SSL_IRQ");
+        on = e && *e == '1';
+    }
+    return on;
+}
+
 /* ============================================================
  * APU frame thread (background processing)
  * ============================================================ */
@@ -1496,19 +1516,13 @@ static void *mcpx_apu_frame_thread(void *arg)
         if (div0 % 8 == 0 && d->ep_frame_div != div0)
             mcpx_apu_pace_rendered(d);
 
-        /* The SSL tick: the sequencer's periodic sample-limit interrupt.
-         *
-         * DirectSound (Black, XDK 5849) resets XGSCNT to 0, programs SSL
-         * (0x800 = 2048 samples) and enables ISTS bit 3 in IEN. Its service
-         * routine -- dispatched on that bit, kicking the GP doorbell and
-         * reposting front-end commands -- is what lets the rest of
-         * DirectSound initialisation finish. Without the tick the title
-         * re-runs the sequencer setup forever and never gets past audio. */
+        /* The sample counter, and the interrupt at its limit when asked for
+         * (apu_ssl_irq_on). */
         {
             uint32_t sectl = qatomic_read(&d->regs[NV_PAPU_SECTL]);
             uint32_t ssl = qatomic_read(&d->regs[NV_PAPU_SSL]);
             d->sample_count += NUM_SAMPLES_PER_FRAME;
-            if (ssl
+            if (ssl && apu_ssl_irq_on()
                     && d->sample_count >= ssl
                     && (sectl & NV_PAPU_SECTL_XCNTMODE)
                            != NV_PAPU_SECTL_XCNTMODE_OFF) {

@@ -100,7 +100,7 @@ Every wait DirectSound is known to make on a DSP, and what answers it. `tests/ap
 | H3 | the doorbell before GPSADDR / its first entry is set | (no page to ring) | nothing to clear; answered as soon as the table names a page | the title's own setup | `apu_dsp_ack` |
 | H4 | the EP program's canary `0x00CCCCCC` at EP P:6 (otherwise DoWork resets the APU, 10 ms each) | the EP program keeps it | kept every frame, also after the title loads another EP image | one frame | `apu_dsp_watch` H3 |
 | H5 | AC3 / Dolby EP image loaded | the EP encodes | output stays the PCM stereo downmix, sample for sample; the EEPROM reports no AC3 (`XC_AUDIO` = 0, `tests/kernel_audio_setting`), so DirectSound should not enable it | n/a | `apu_dsp_watch` H4 |
-| H6 | the SSL tick, the front end's idle/trap service | VP/sequencer | `apu_core.c` (XBA-earlier), not DSP | | `apu_irq`, `apu_lifecycle` |
+| H6 | the front end's idle/trap service (the SSL tick is off by default: DirectSound resets the DSPs on it) | VP/sequencer | `apu_core.c` (XBA-earlier), not DSP | | `apu_irq`, `apu_lifecycle` |
 | H7 | results the GP writes back (output levels, effect state) | the image writes them | **not modelled**: the title reads what it last wrote, or zero. Invisible (reads of plain RAM) | a title that spins on such a value would show as a wait-spin (`RECOMP_WAIT_SPIN`) or a hang | none: needs a real title |
 
 ## Stage 2: the mix
