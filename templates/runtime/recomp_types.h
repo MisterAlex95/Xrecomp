@@ -744,6 +744,8 @@ jmp_buf *recomp_seh_anchor(uint32_t reg, uint32_t ebp, const recomp_seh_desc *d)
 void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t entry_ret,
                              uint32_t ret_imm, uint32_t site);
 void recomp_stack_switch_unhandled(uint32_t site);
+int recomp_stack_switch_here(uint32_t func, uint32_t site, uint32_t saved_esp);
+uint32_t recomp_stack_switch_entered(uint32_t func);
 uint32_t recomp_stack_context(void);
 
 /* EFLAGS.DF, and the signed step the string instructions take because of it.

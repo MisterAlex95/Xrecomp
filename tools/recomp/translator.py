@@ -31,7 +31,7 @@ from .lifter import (Lifter, lift_basic_block, block_flag_out_state,
                      detect_seh_helpers,
                      _RESULT_SNAPSHOT_SETTERS, _as_addr_set,
                      detect_setjmp_helpers, _func_ident, _operand_width,
-                     publish_flags, stack_switch_sites, ret_cleanup, _rotate_sets_of,
+                     publish_flags, stack_switch_sites, stack_entry_sites, ret_cleanup, _rotate_sets_of,
                      _is_rep_compare)
 
 
@@ -3450,6 +3450,8 @@ class FunctionTranslator:
         switch_sites = stack_switch_sites(instructions)
         self.lifter.stack_switch_sites = frozenset(switch_sites)
         self.lifter.stack_switch_carried = any(i.is_ret for i in instructions)
+        entry_sites = stack_entry_sites(instructions, self.lifter.SETJMP_FN)
+        self.lifter.stack_entry_sites = frozenset(entry_sites)
         self.lifter.ret_cleanup = ret_cleanup(instructions)
         if not blocks:
             return None
@@ -3848,6 +3850,20 @@ class FunctionTranslator:
         if frame_type == "fpo_leaf" and "ebp" in used_regs and not has_prologue:
             lines.append(f"    ebp = g_seh_ebp; /* fpo_leaf: inherit caller's frame */")
 
+        # A function that goes on on another stack after an esp load is
+        # entered again there, on a host stack of its own, at that load
+        # (Lifter._lift_stack_entry, recomp_stack_switch.h).
+        if entry_sites:
+            lines.append("    uint32_t _ss_from = 0, _ss_in = recomp_stack_switch_entered(0x%08Xu); "
+                         "/* coroutines made of setjmp */" % start)
+            lines.append("    (void)_ss_from;")
+            lines.append("    if (_ss_in) ebp = g_ebp;")
+            for a in entry_sites:
+                lines.append(f"    if (_ss_in == 0x{a:08X}u) goto _ss_in_{a:08X};")
+            sites = ", ".join(f"0x{a:08X}" for a in entry_sites)
+            print(f"  stack switch: {name} goes on on another stack at {sites} (setjmp coroutine)",
+                  file=sys.stderr)
+
         lines.append(f"")
 
         # Generate code for each basic block
@@ -4224,7 +4240,7 @@ class FunctionTranslator:
         base_flags = lifter.CALL_SITE_HOST_WAIT
         if not has_ebp:
             base_flags |= lifter.CALL_SITE_NO_EBP
-        if lifter.stack_switch_sites:
+        if lifter.stack_switch_sites or lifter.stack_entry_sites:
             base_flags |= lifter.CALL_SITE_STACK_SWITCH
         if getattr(lifter, "seh_anchor_after", None) is not None:
             base_flags |= lifter.CALL_SITE_SEH_ANCHOR
@@ -4278,7 +4294,7 @@ class FunctionTranslator:
 
     _BLOCK_RE = re.compile(r"^loc_([0-9A-F]{8}): ;")
     _GOTO_RE = re.compile(r"goto loc_([0-9A-F]{8});")
-    _LABEL_DEF_RE = re.compile(r"\b((?:loc|_rs|_rh)_[0-9A-F]{8})(?=: )")
+    _LABEL_DEF_RE = re.compile(r"\b((?:loc|_rs|_rh|_ss_in)_[0-9A-F]{8})(?=: )")
 
     def _resume_loops(self, start, body, waits):
         """Where each resume entry goes in (XBA-250), keeping every loop of the

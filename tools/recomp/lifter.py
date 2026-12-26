@@ -1663,6 +1663,38 @@ def stack_switch_sites(instructions):
     return sites
 
 
+def stack_entry_sites(instructions, setjmp_fn):
+    """The esp loads after which one function goes on on another stack.
+
+    A coroutine library made of setjmp and longjmp starts a coroutine in the
+    middle of the function that armed the way back:
+
+        call setjmp                         (the way back)
+        lea  ecx, [edx+eax-4] / mov [ebp-0Ch], ecx      (the new stack's top)
+        mov  esp, [ebp-0Ch]
+        push ... / call body                (on the new stack)
+        call longjmp                        (the way back, taken)
+
+    That load is from the function's own frame, like the __except block's
+    `mov esp, [ebp-18h]`, which puts back an esp stored there. The slot tells
+    them apart: only in a function that calls setjmp, and only from a slot
+    that something else than esp is stored in and esp never is. Returns the
+    addresses in order."""
+    if not setjmp_fn or not any(i.call_target == setjmp_fn for i in instructions):
+        return []
+    from_esp, from_other, loads = set(), set(), []
+    for insn in instructions:
+        ops = insn.operands
+        if insn.mnemonic != "mov" or len(ops) != 2:
+            continue
+        dst, src = ops
+        if dst.type == "mem" and dst.mem_base == "ebp" and not dst.mem_index:
+            (from_esp if _is_esp(src) else from_other).add(dst.mem_disp)
+        elif _is_esp(dst) and src.type == "mem" and src.mem_base == "ebp" and not src.mem_index:
+            loads.append((insn.address, src.mem_disp))
+    return [a for a, slot in loads if slot in from_other and slot not in from_esp]
+
+
 def ret_cleanup(instructions):
     """N of the function's `ret N` when every near ret in it agrees, else None.
 
@@ -1759,6 +1791,7 @@ class Lifter:
         # has a ret to carry them at. See _lift_stack_switch.
         self.stack_switch_sites = frozenset()
         self.stack_switch_carried = False
+        self.stack_entry_sites = frozenset()    # stack_entry_sites, the same way
         # Set per-function by translator: N of the function's `ret N` when
         # every near ret in it agrees (0 for a plain ret), else None. An
         # indirect tail jmp whose target cannot run leaves as that ret would
@@ -1857,6 +1890,8 @@ class Lifter:
 
         if self.stack_switch_sites and insn.address in self.stack_switch_sites:
             return self._lift_stack_switch(insn)
+        if self.stack_entry_sites and insn.address in self.stack_entry_sites:
+            return self._lift_stack_entry(insn)
 
         # ── Locked read-modify-writes, and xchg with memory (XBA-78) ──
         if (m.startswith("lock ") and m[5:] in LOCKED_RMW and nops >= 1
@@ -3354,7 +3389,7 @@ class Lifter:
             return call
         if not self.has_ebp_local:
             flags |= self.CALL_SITE_NO_EBP
-        if self.stack_switch_sites:
+        if self.stack_switch_sites or self.stack_entry_sites:
             flags |= self.CALL_SITE_STACK_SWITCH
         if getattr(self, "seh_anchor_after", None) is not None:
             flags |= self.CALL_SITE_SEH_ANCHOR
@@ -3560,6 +3595,26 @@ class Lifter:
         if not self.stack_switch_carried:
             out.append(f"recomp_stack_switch_unhandled(0x{insn.address:08X}u);")
         return out
+
+    def _lift_stack_entry(self, insn):
+        """An esp load after which this function goes on on the new stack.
+
+        The runtime runs the rest on a host stack of its own: it enters the
+        function again there, and the entry (the translator's) jumps to the
+        label after the load. This frame stays where it is, for the longjmp
+        that comes back to it; when the function returns on the other side
+        instead, so does this one."""
+        saved = self.stack_entry_sites
+        self.stack_entry_sites = frozenset()
+        try:
+            body = self.lift_instruction(insn)
+        finally:
+            self.stack_entry_sites = saved
+        va = insn.address
+        return (["_ss_from = esp; /* the rest runs on another stack */"] + body
+                + ["g_ebp = ebp; g_seh_ebp = ebp;",
+                   f"if (recomp_stack_switch_here(0x{self.func_start:08X}u, 0x{va:08X}u, _ss_from)) {{ return; }}",
+                   f"_ss_in_{va:08X}: ;"])
 
     def _lift_ret(self, insn, ops):
         # x86 'ret' pops return address from stack.

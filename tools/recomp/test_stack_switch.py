@@ -14,7 +14,7 @@ import pytest
 
 from . import config
 from .translator import FunctionTranslator
-from .lifter import stack_switch_sites
+from .lifter import stack_entry_sites, stack_switch_sites
 
 BASE = 0x10000
 SLOT = 0x10200
@@ -102,3 +102,48 @@ def test_the_next_function_does_not_inherit_the_sites():
     assert "recomp_stack_switch_ret" in t.translate_function(BASE, db[BASE])
     c = t.translate_function(BASE + len(switch), db[BASE + len(switch)])
     assert "_ss_" not in c and "recomp_stack_switch" not in c
+
+
+# ---- coroutines made of setjmp / longjmp ----
+
+SETJMP = BASE + 0x100
+PROLOGUE = bytes.fromhex("558bec83ec10")          # push ebp; mov ebp, esp; sub esp, 0x10
+
+
+def _call(at, target):
+    return b"\xe8" + struct.pack("<i", target - (at + 5))
+
+
+def _coroutine_start(store, slot=b"\xf4", callee=SETJMP):
+    """A function that calls `callee`, stores in its frame, loads esp from [ebp-0Ch] and calls on."""
+    code = PROLOGUE + _call(BASE + len(PROLOGUE), callee) + store + b"\x8b\x65" + slot
+    return code + b"\x6a\x01" + _call(BASE + len(code) + 2, BASE + 0x180) + b"\x8b\xe5\x5d\xc3"
+
+
+def _lift_with_setjmp(code):
+    t, db = _translator(code.ljust(0x100, b"\xcc") + RET.ljust(0x80, b"\xcc") + RET,
+                        [(BASE, len(code)), (SETJMP, 1), (BASE + 0x180, 1)])
+    t.lifter.SETJMP_FN = SETJMP
+    return t.translate_function(BASE, db[BASE])
+
+
+def test_a_function_that_goes_on_on_another_stack_is_entered_again_there():
+    c = _lift_with_setjmp(_coroutine_start(bytes.fromhex("894df4")))        # mov [ebp-0xc], ecx
+    site = "0x0001000E"
+    assert "_ss_in = recomp_stack_switch_entered(0x00010000u);" in c
+    assert f"if (_ss_in == {site}u) goto _ss_in_0001000E;" in c
+    load, switch, label = (c.index("_ss_from = esp;"),
+                           c.index(f"if (recomp_stack_switch_here(0x00010000u, {site}u, _ss_from)) {{"),
+                           c.index("_ss_in_0001000E: ;"))
+    assert load < c.index("esp = MEM32(ebp + -12);") < switch < label < c.index("PUSH32(esp, 1)")
+    assert "_ss_save" not in c
+
+
+@pytest.mark.parametrize("code", [
+    _coroutine_start(bytes.fromhex("8965f4")),              # the slot holds this function's own esp
+    _coroutine_start(bytes.fromhex("894df4" "8965f4")),     # ...at some point
+    _coroutine_start(bytes.fromhex("894df4"), b"\xe8"),     # another slot, never stored here (__except)
+    _coroutine_start(bytes.fromhex("894df4"), callee=BASE + 0x180),     # no setjmp: no way back
+])
+def test_esp_from_the_frame_is_this_stack_otherwise(code):
+    assert "recomp_stack_switch" not in _lift_with_setjmp(code)

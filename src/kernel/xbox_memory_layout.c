@@ -2750,46 +2750,95 @@ int g_force_return = 0;
  * guest-only longjmp is not enough; in short, the recompiled frames are C
  * frames and something has to unwind them.
  *
- * Keyed by guest buffer address, per thread. Buffers nest, so jumping to an
- * outer one discards every inner entry -- those frames are gone.
+ * Per thread, keyed by the guest buffer's address and by what the guest's
+ * setjmp puts in it (esp and ebp): a coroutine library copies jmp_bufs
+ * around and jumps through the copy, or arms one buffer from both sides in
+ * turn (Psychonauts' scripts), so the address alone names the wrong frame.
+ * Buffers nest: a frame below the one jumped to, or below a setjmp being made
+ * on the same stack, is gone, and its buffers with it.
  *
  * A thread that switches guest stacks (recomp_stack_switch.c, XBA-101) runs
  * on several host stacks, and a native longjmp is only valid on the stack the
  * buffer was armed on. Each slot names its host context: a jump to a buffer
- * armed on another one is refused (the guest's own longjmp runs instead, as
- * for a buffer with no native counterpart), and a jump only discards the
- * inner entries of its own context -- the others' frames are still alive,
- * parked on their stacks. docs/technical/stack-switching.md « Limits ».
+ * armed on another one runs that context first and jumps from there. When it
+ * is gone, the guest's own longjmp runs instead, as for a buffer with no
+ * native counterpart. docs/technical/stack-switching.md.
  */
-#define RECOMP_JMPBUF_SLOTS 32
+#define RECOMP_JMPBUF_CHUNK  32
+#define RECOMP_JMPBUF_CHUNKS 64
+#define RECOMP_JMPBUF_NEAR   0x100000u  /* two esp further apart are not taken for one stack */
 
 typedef struct {
+    int      live;
     uint32_t buf_va;
     uint32_t ctx;           /* recomp_stack_context() when armed */
+    uint32_t esp, ebp;      /* what the guest's setjmp saves there */
+    uint32_t value;         /* a jump on its way to another context */
+    uint64_t serial;        /* the last one armed wins a tie */
     uint64_t runtime;       /* xbox_SehRuntimeSnapshot() when armed */
     jmp_buf  native;
 } recomp_jmp_slot;
 
-static RECOMP_TLS recomp_jmp_slot s_jmp[RECOMP_JMPBUF_SLOTS];
-static RECOMP_TLS int             s_jmp_used;
+/* A slot never moves: its native buffer is filled after recomp_setjmp_slot returned it. The first ones are the
+ * thread's own; a thread with more of them live (many coroutines) gets chunks from the heap, never given back. */
+static RECOMP_TLS recomp_jmp_slot  s_jmp_first[RECOMP_JMPBUF_CHUNK];
+static RECOMP_TLS recomp_jmp_slot *s_jmp_chunk[RECOMP_JMPBUF_CHUNKS];
+static RECOMP_TLS int              s_jmp_used;      /* slots ever used: live ones are below */
+static RECOMP_TLS uint64_t         s_jmp_serial;
+
+static recomp_jmp_slot *jmp_slot(int i)
+{
+    int c = i / RECOMP_JMPBUF_CHUNK;
+    return (c ? s_jmp_chunk[c] : s_jmp_first) + i % RECOMP_JMPBUF_CHUNK;
+}
+
+/* The buffers of context ctx whose frames were below esp died with them. */
+static void jmp_drop_below(uint32_t ctx, uint32_t esp)
+{
+    int i;
+    for (i = 0; i < s_jmp_used; i++) {
+        recomp_jmp_slot *s = jmp_slot(i);
+        if (s->live && s->ctx == ctx && s->esp < esp && esp - s->esp < RECOMP_JMPBUF_NEAR)
+            s->live = 0;
+    }
+}
 
 jmp_buf *recomp_setjmp_slot(uint32_t buf_va)
 {
     uint32_t ctx = recomp_stack_context();
+    uint32_t esp = g_esp - 4;       /* at the return address the call is about to push */
+    recomp_jmp_slot *to = NULL, *oldest = NULL;
     int i;
 
-    for (i = 0; i < s_jmp_used; i++)
-        if (s_jmp[i].buf_va == buf_va) {
-            s_jmp[i].ctx = ctx;           /* the same buffer, re-armed */
-            s_jmp[i].runtime = xbox_SehRuntimeSnapshot();
-            return &s_jmp[i].native;
+    jmp_drop_below(ctx, esp);
+    for (i = 0; i < s_jmp_used; i++) {
+        recomp_jmp_slot *s = jmp_slot(i);
+        if (s->live && s->ctx == ctx && s->buf_va == buf_va && s->esp == esp) {
+            to = s;                 /* the same buffer, re-armed */
+            break;
         }
-    if (s_jmp_used >= RECOMP_JMPBUF_SLOTS)
-        s_jmp_used = RECOMP_JMPBUF_SLOTS - 1;   /* keep the deepest */
-    s_jmp[s_jmp_used].buf_va = buf_va;
-    s_jmp[s_jmp_used].ctx = ctx;
-    s_jmp[s_jmp_used].runtime = xbox_SehRuntimeSnapshot();
-    return &s_jmp[s_jmp_used++].native;
+        if (!s->live && !to)
+            to = s;
+        if (!oldest || s->serial < oldest->serial)
+            oldest = s;
+    }
+    if (!to && s_jmp_used < RECOMP_JMPBUF_CHUNK * RECOMP_JMPBUF_CHUNKS) {
+        int c = s_jmp_used / RECOMP_JMPBUF_CHUNK;
+        if (c && !s_jmp_chunk[c])
+            s_jmp_chunk[c] = (recomp_jmp_slot *)calloc(RECOMP_JMPBUF_CHUNK, sizeof(recomp_jmp_slot));
+        if (!c || s_jmp_chunk[c])
+            to = jmp_slot(s_jmp_used++);
+    }
+    if (!to)
+        to = oldest;
+    to->live = 1;
+    to->buf_va = buf_va;
+    to->ctx = ctx;
+    to->esp = esp;
+    to->ebp = g_ebp;
+    to->serial = ++s_jmp_serial;
+    to->runtime = xbox_SehRuntimeSnapshot();
+    return &to->native;
 }
 
 /* A thread re-entering a save state's chain in the same run (XBA-294, kernel_park.c) leaves its host frames above
@@ -2797,71 +2846,93 @@ jmp_buf *recomp_setjmp_slot(uint32_t buf_va)
  * guest longjmp to one of their guest buffers runs the guest's own longjmp). */
 void recomp_setjmp_drop_above(uint32_t frames)
 {
-    int i, kept = 0;
+    int i;
 
     for (i = 0; i < s_jmp_used; i++)
-        if ((uint32_t)(s_jmp[i].runtime >> 32) <= frames) {
-            if (kept != i)
-                s_jmp[kept] = s_jmp[i];
-            kept++;
+        if ((uint32_t)(jmp_slot(i)->runtime >> 32) > frames)
+            jmp_slot(i)->live = 0;
+}
+
+static void jmp_land(void *arg)
+{
+    recomp_jmp_slot *s = (recomp_jmp_slot *)arg;
+    xbox_SehRuntimeRestore(s->runtime);         /* the bridges it leaves are gone */
+    longjmp(s->native, (int)s->value);
+}
+
+/* The slot a guest jump through buf_va goes to: what the buffer holds names the frame; among several, the one armed
+ * at this address, then the last armed. A buffer whose contents name none (its setjmp saved something else) goes by
+ * its address, as long as that frame is on this host stack. */
+static recomp_jmp_slot *jmp_find(uint32_t buf_va, uint32_t ctx)
+{
+    const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
+    uint32_t ebp = *(const uint32_t *)(mem + buf_va + 0x00);
+    uint32_t esp = *(const uint32_t *)(mem + buf_va + 0x10);
+    recomp_jmp_slot *best = NULL;
+    int i, best_rank = 0;
+
+    for (i = 0; i < s_jmp_used; i++) {
+        recomp_jmp_slot *s = jmp_slot(i);
+        int here = s->buf_va == buf_va, same = s->esp == esp, rank;
+        if (!s->live || !(here || same))
+            continue;
+        rank = here && same ? 3 : same && s->ebp == ebp ? 2 : here && s->ctx == ctx ? 1 : 0;
+        if (!rank || rank < best_rank || (rank == best_rank && s->serial < best->serial))
+            continue;
+        if (s->ctx != ctx && !recomp_stack_switch_jump(s->ctx, NULL, NULL, 0)) {
+            s->live = 0;            /* its context is gone */
+            continue;
         }
-    s_jmp_used = kept;
+        best = s;
+        best_rank = rank;
+    }
+    return best;
 }
 
 int recomp_guest_longjmp(uint32_t buf_va, uint32_t value)
 {
     const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t ctx = recomp_stack_context();
-    int i, j, kept;
+    uint32_t ctx = recomp_stack_context(), left = g_esp;
+    recomp_jmp_slot *s = jmp_find(buf_va, ctx);
 
-    for (i = s_jmp_used - 1; i >= 0; i--) {
-        if (s_jmp[i].buf_va != buf_va)
-            continue;
-        if (s_jmp[i].ctx != ctx) {
-            static int said;
-            if (said++ < 8)
-                fprintf(stderr, "[STACK] longjmp to jmp_buf 0x%08X armed on host stack %u from "
-                                "host stack %u: the guest's own longjmp runs instead\n",
-                        buf_va, s_jmp[i].ctx, ctx);
-            return 0;
-        }
+    if (!s)
+        return 0;
 
-        /* The callee-saved registers and the stack, exactly as the CRT's
-         * longjmp restores them: esp is the setjmp-time esp plus the return
-         * address that setjmp's own ret would have popped. */
-        /* The CRT's longjmp also unwinds the exception frames it leaves:
-         * _rt_unwind, RtlUnwind up to the registration its setjmp saved at
-         * +0x18, so their __finally blocks and destructors run and fs:[0] is
-         * that registration again. The native jump replaces the guest's
-         * longjmp, so it does that part here, before esp moves (the handlers
-         * run below it). Left out, fs:[0] kept naming dead frames below esp,
-         * which the dispatcher (XBA-112) rejects as a broken chain: the next
-         * exception went unhandled. The registration must be on the chain (or
-         * the end of it), else nothing is unwound. Then the try levels inside
-         * the setjmp caller's own frame (the jmp_buf's UnwindFunc, or
-         * _local_unwind2 for an old buffer), XBA-132. xbox_seh.c. */
-        xbox_SehLongjmpUnwind(buf_va);
+    /* The CRT's longjmp also unwinds the exception frames it leaves:
+     * _rt_unwind, RtlUnwind up to the registration its setjmp saved at
+     * +0x18, so their __finally blocks and destructors run and fs:[0] is
+     * that registration again. The native jump replaces the guest's
+     * longjmp, so it does that part here, before esp moves (the handlers
+     * run below it). Left out, fs:[0] kept naming dead frames below esp,
+     * which the dispatcher (XBA-112) rejects as a broken chain: the next
+     * exception went unhandled. The registration must be on the chain (or
+     * the end of it), else nothing is unwound. Then the try levels inside
+     * the setjmp caller's own frame (the jmp_buf's UnwindFunc, or
+     * _local_unwind2 for an old buffer), XBA-132. xbox_seh.c. */
+    xbox_SehLongjmpUnwind(buf_va);
 
-        g_ebx = *(const uint32_t *)(mem + buf_va + 0x04);
-        g_edi = *(const uint32_t *)(mem + buf_va + 0x08);
-        g_esi = *(const uint32_t *)(mem + buf_va + 0x0C);
-        g_esp = *(const uint32_t *)(mem + buf_va + 0x10) + 4;
+    /* The callee-saved registers and the stack, exactly as the CRT's
+     * longjmp restores them: esp is the setjmp-time esp plus the return
+     * address that setjmp's own ret would have popped. */
+    g_ebx = *(const uint32_t *)(mem + buf_va + 0x04);
+    g_edi = *(const uint32_t *)(mem + buf_va + 0x08);
+    g_esi = *(const uint32_t *)(mem + buf_va + 0x0C);
+    g_esp = *(const uint32_t *)(mem + buf_va + 0x10) + 4;
 
-        /* ebp is a C local in every translated function, and a local modified
-         * after setjmp is indeterminate once longjmp lands. Hand the resumed
-         * frame its saved value back through the globals it already reads. */
-        g_seh_ebp = *(const uint32_t *)(mem + buf_va + 0x00);
-        g_ebp     = g_seh_ebp;
+    /* ebp is a C local in every translated function, and a local modified
+     * after setjmp is indeterminate once longjmp lands. Hand the resumed
+     * frame its saved value back through the globals it already reads. */
+    g_seh_ebp = *(const uint32_t *)(mem + buf_va + 0x00);
+    g_ebp     = g_seh_ebp;
 
-        /* The inner buffers of this context died with their frames; the
-         * other contexts' are still alive, parked on their stacks. */
-        for (j = kept = i + 1; j < s_jmp_used; j++)
-            if (s_jmp[j].ctx != ctx)
-                s_jmp[kept++] = s_jmp[j];
-        s_jmp_used = kept;
-        xbox_SehRuntimeRestore(s_jmp[i].runtime);   /* the bridges it leaves are gone */
-        longjmp(s_jmp[i].native, value ? (int)value : 1);
-    }
+    /* The inner buffers of that context died with their frames; the other
+     * contexts' are still alive, parked on their stacks. */
+    jmp_drop_below(s->ctx, s->esp);
+    s->value = value ? value : 1;
+    if (s->ctx != ctx)
+        recomp_stack_switch_jump(s->ctx, jmp_land, s, left);    /* never back here: this side is only left by a
+                                                                 * longjmp of its own, or dropped */
+    jmp_land(s);
     return 0;
 }
 

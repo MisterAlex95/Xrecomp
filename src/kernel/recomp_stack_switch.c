@@ -248,6 +248,18 @@ void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t e
 }
 
 uint32_t recomp_stack_context(void) { return 0; }
+int recomp_stack_switch_here(uint32_t func, uint32_t site, uint32_t saved_esp)
+{
+    if (g_esp < saved_esp || g_esp > g_ebp)
+        ss_blocker(site, func, "this host has no stack switch");
+    return 0;
+}
+uint32_t recomp_stack_switch_entered(uint32_t func) { (void)func; return 0; }
+int recomp_stack_switch_jump(uint32_t ctx, void (*land)(void *), void *arg, uint32_t saved_esp)
+{
+    (void)ctx; (void)land; (void)arg; (void)saved_esp;
+    return 0;
+}
 unsigned recomp_stack_switch_live(void) { return 0; }
 
 #else /* SS_HOST */
@@ -279,6 +291,12 @@ typedef struct ss_ctx {
     RecompFrame *frames;
     uint32_t frames_n, frames_cap, frames_depth;
     int frames_kept;
+    /* Coroutines made of setjmp / longjmp (recomp_stack_switch_here): */
+    int      here;          /* started in the middle of start_va, at start_site */
+    uint32_t start_site, start_ebp;
+    uint32_t child;         /* suspended in recomp_stack_switch_here: the context it started, else 0 */
+    void   (*land)(void *); /* suspended, about to run: jump away from there with this, once */
+    void    *land_arg;
 } ss_ctx;
 
 typedef struct ss_thread {
@@ -288,6 +306,7 @@ typedef struct ss_thread {
     ss_ctx  *cur;
     uint64_t tick;
     int      shared;        /* contexts of this thread share a guest stack area */
+    uint32_t enter_func, enter_site;    /* a function being entered at an esp load */
 } ss_thread;
 
 static RECOMP_TLS ss_thread *t_ss;
@@ -417,8 +436,8 @@ static ss_ctx *ss_find(ss_thread *t, uint32_t esp, uint32_t ret, unsigned popped
         ss_ctx *c = i < t->n ? t->ctx[i] : &t->root;
         unsigned score;
         int exact, better;
-        if (c->state != SS_SUSPENDED || c->saved_esp != esp || c->entry_ret != ret)
-            continue;
+        if (c->state != SS_SUSPENDED || !c->entry_ret || c->saved_esp != esp || c->entry_ret != ret)
+            continue;       /* entry_ret 0: left by a longjmp or an esp load, no ret comes back to it */
         twins++;
         score = ss_score(c, esp, popped);
         exact = score == c->snap_len;
@@ -518,6 +537,9 @@ static ss_ctx *ss_alloc(ss_thread *t, uint32_t site)
         c->map = m;
     }
     c->frames_kept = 0;     /* a new context starts on the frames of the one that switched */
+    c->here = 0;
+    c->child = 0;
+    c->land = NULL;
     c->id = __atomic_add_fetch(&s_next_id, 1, __ATOMIC_RELAXED);
     return c;
 }
@@ -550,12 +572,16 @@ static recomp_func_t ss_func(uint32_t va)
  * own ret went (the return address it was entered with), as long as the
  * guest keeps returning into code. A coroutine whose body returns into an
  * exit routine that switches away for good ends that way. */
+static void ss_here_main(ss_ctx *c);
+
 static void ss_main(void *arg)
 {
     ss_ctx *c = arg;
     uint32_t va = c->start_va;
 
     g_esp = c->start_esp;
+    if (c->here)
+        ss_here_main(c);        /* does not return */
     for (;;) {
         recomp_func_t f = ss_func(va);
         uint32_t next;
@@ -603,17 +629,160 @@ static void ss_frames_give(ss_ctx *c)
     c->frames_kept = 0;
 }
 
+/* Suspend the running context (or, `over`, give it up) and run `to`. Comes
+ * back when somebody runs this one again; when that was a longjmp, it goes
+ * on to its landing instead of returning. */
+static void ss_go(ss_thread *t, ss_ctx *to, uint32_t saved_esp, uint32_t entry_ret,
+                  uint32_t ret_imm, int over)
+{
+    ss_ctx *cur = t->cur;
+
+    cur->saved_esp = saved_esp;
+    cur->entry_ret = entry_ret;
+    cur->ret_imm = ret_imm;
+    if (!over) {
+        ss_snap(t, cur, saved_esp);
+        ss_frames_keep(cur);
+    }
+    if (to->frames_kept)
+        ss_frames_give(to);     /* a new context goes on above the frames of the one that started it */
+    cur->state = over ? SS_FREE : SS_SUSPENDED;
+    cur->last = ++t->tick;
+    /* The dispatcher follows the switch: the side left keeps its guest stack
+     * bounds (the thread's own, for the root), the side resumed gets its own
+     * back, and its context id is the host stack token its anchors carry. */
+    xbox_SehGetGuestStack(&cur->seh_lo, &cur->seh_hi);
+    xbox_SehSetGuestStack(to->seh_lo, to->seh_hi);
+    xbox_SehSetHostStack((uintptr_t)to->id);
+    to->state = SS_RUNNING;
+    t->cur = to;
+    recomp_ss_switch(&cur->sp, to->sp);
+    /* Resumed: whoever switched here set t->cur to this context. */
+    cur->child = 0;
+    if (cur->land) {
+        void (*land)(void *) = cur->land;
+        cur->land = NULL;
+        land(cur->land_arg);
+    }
+}
+
+static void ss_say_started(const ss_ctx *to, uint32_t va, uint32_t site)
+{
+    unsigned n = __atomic_add_fetch(&s_started, 1, __ATOMIC_RELAXED);
+    if (n <= 4 || !(n & (n - 1)))
+        fprintf(stderr, "[STACK] context %u: new guest stack at esp 0x%08X, starts at "
+                        "0x%08X (switch at 0x%08X; %u started)\n",
+                to->id, to->start_esp, va, site, n);
+}
+
+/* ── Coroutines made of setjmp / longjmp ────────────────────────────── */
+
+int recomp_stack_switch_here(uint32_t func, uint32_t site, uint32_t saved_esp)
+{
+    ss_thread *t;
+    ss_ctx *cur, *to;
+    uint32_t loaded = g_esp;
+
+    /* esp put back inside the function's own frame: the same stack. */
+    if (!recomp_stack_switch_enabled() || (loaded >= saved_esp && loaded <= g_ebp))
+        return 0;
+    if (!ss_func(func)) {
+        ss_blocker(site, func, "the function that loads esp cannot be entered again");
+        return 0;
+    }
+    t = ss_self();
+    cur = t->cur;
+    /* A coroutine started at the top of a stack this one now starts at: the
+     * guest is about to write over it, so nothing resumes it any more. */
+    for (unsigned i = 0; i < t->n; i++) {
+        ss_ctx *x = t->ctx[i];
+        if (x->state == SS_SUSPENDED && x->here && x->start_esp == loaded)
+            x->state = SS_FREE;
+    }
+    to = ss_alloc(t, site);
+    if (!to) {
+        ss_blocker(site, func, "no host stack for a new context");
+        return 0;
+    }
+    to->here = 1;
+    to->start_va = func;
+    to->start_site = site;
+    to->start_esp = loaded;
+    to->start_ebp = g_ebp;
+    ss_guest_bounds(loaded, &to->seh_lo, &to->seh_hi);
+    to->sp = ss_make((char *)to->map + s_page + s_stack_bytes, ss_main, to);
+    ss_say_started(to, func, site);
+    cur->child = to->id;
+    ss_go(t, to, saved_esp, 0, 0, 0);
+    /* Not a longjmp: the function returned on the other side (ss_here_main). */
+    return 1;
+}
+
+uint32_t recomp_stack_switch_entered(uint32_t func)
+{
+    ss_thread *t = t_ss;
+    if (!t || t->enter_func != func)
+        return 0;
+    t->enter_func = 0;
+    return t->enter_site;
+}
+
+/* The bottom of a context started at an esp load: the rest of that function,
+ * in a frame of its own. Should it return, with esp back on the stack it was
+ * called on, its caller is the one of the frame that started this context. */
+static void ss_here_main(ss_ctx *c)
+{
+    ss_thread *t = ss_self();
+    ss_ctx *from = NULL;
+
+    g_ebp = g_seh_ebp = c->start_ebp;
+    t->enter_func = c->start_va;
+    t->enter_site = c->start_site;
+    ss_func(c->start_va)();
+    for (unsigned i = 0; i <= t->n && !from; i++) {
+        ss_ctx *x = i < t->n ? t->ctx[i] : &t->root;
+        if (x->state == SS_SUSPENDED && x->child == c->id)
+            from = x;
+    }
+    if (from)
+        ss_go(t, from, g_esp, 0, 0, 1);     /* does not come back */
+    ss_blocker(c->start_site, c->start_va, "returned where no context waits for it");
+    fflush(stderr);
+    abort();
+}
+
+int recomp_stack_switch_jump(uint32_t ctx, void (*land)(void *), void *arg, uint32_t saved_esp)
+{
+    ss_thread *t = t_ss;
+    ss_ctx *to = NULL;
+
+    if (!t)
+        return 0;
+    for (unsigned i = 0; i <= t->n && !to; i++) {
+        ss_ctx *x = i < t->n ? t->ctx[i] : &t->root;
+        if (x->state == SS_SUSPENDED && x->id == ctx)
+            to = x;
+    }
+    if (!to)
+        return 0;
+    if (land) {
+        to->land = land;
+        to->land_arg = arg;
+        ss_go(t, to, saved_esp, 0, 0, 0);
+    }
+    return 1;
+}
+
 void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t entry_ret,
                              uint32_t ret_imm, uint32_t site)
 {
     ss_thread *t;
-    ss_ctx *cur, *to;
+    ss_ctx *to;
     uint32_t ret_va;
 
     if (!recomp_stack_switch_enabled() || loaded_esp == saved_esp)
         return;
     t = ss_self();
-    cur = t->cur;
     ret_va = SS_MEM32(g_esp);
 
     /* g_esp is at the return address: what lies between the esp loaded and
@@ -652,33 +821,10 @@ void recomp_stack_switch_ret(uint32_t saved_esp, uint32_t loaded_esp, uint32_t e
         }
         ss_guest_bounds(to->start_esp, &to->seh_lo, &to->seh_hi);
         to->sp = ss_make((char *)to->map + s_page + s_stack_bytes, ss_main, to);
-        {
-            unsigned n = __atomic_add_fetch(&s_started, 1, __ATOMIC_RELAXED);
-            if (n <= 4 || !(n & (n - 1)))
-                fprintf(stderr, "[STACK] context %u: new guest stack at esp 0x%08X, starts at "
-                                "0x%08X (switch at 0x%08X; %u started)\n",
-                        to->id, to->start_esp, ret_va, site, n);
-        }
+        ss_say_started(to, ret_va, site);
     }
 
-    cur->saved_esp = saved_esp;
-    cur->entry_ret = entry_ret;
-    cur->ret_imm = ret_imm;
-    ss_snap(t, cur, saved_esp);
-    ss_frames_keep(cur);
-    if (to->frames_kept)
-        ss_frames_give(to);     /* a new context goes on above the frames of the one that started it */
-    cur->state = SS_SUSPENDED;
-    cur->last = ++t->tick;
-    /* The dispatcher follows the switch: the side left keeps its guest stack
-     * bounds (the thread's own, for the root), the side resumed gets its own
-     * back, and its context id is the host stack token its anchors carry. */
-    xbox_SehGetGuestStack(&cur->seh_lo, &cur->seh_hi);
-    xbox_SehSetGuestStack(to->seh_lo, to->seh_hi);
-    xbox_SehSetHostStack((uintptr_t)to->id);
-    to->state = SS_RUNNING;
-    t->cur = to;
-    recomp_ss_switch(&cur->sp, to->sp);
+    ss_go(t, to, saved_esp, entry_ret, ret_imm, 0);
     /* Resumed: whoever switched here set t->cur to this context and g_esp at
      * the return address this function's caller pops. */
 }
