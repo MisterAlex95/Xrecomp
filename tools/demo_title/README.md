@@ -12,7 +12,8 @@ python3 tools/demo_title/build.py default.xbe --name "My test" --id 58420102  # 
 It needs a `gcc` that takes `-m32` (no 32-bit library) and GNU `ld` / `objcopy`. Put `default.xbe` in a folder of its own
 inside your games folder, open it in the app, **Prepare**, then **Play**.
 
-- `demo.c`: the program: no C library, four kernel calls, a push buffer it fills itself (60 frames per second).
+- `demo.c`: the program: no C library, five kernel calls, a thread of its own (save states can be
+  tried with it), a push buffer it fills itself (60 frames per second).
 - `build.py`: compiles it and writes the XBE (headers, certificate, two sections, kernel thunk table). The file is not
   signed: it is for XRecomp, not for a console.
 

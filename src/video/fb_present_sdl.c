@@ -93,6 +93,7 @@
 
 #include "platform/recomp_lifecycle.h"
 #include "platform/recomp_quit.h"
+#include "platform/recomp_states.h" /* the picture of a save state */
 #include "platform/recomp_window_keys.h" /* F11 / Alt+Enter fullscreen, F12 screenshot (XBA-278) */
 #include "video_player.h"
 #include "perf_overlay.h"
@@ -990,6 +991,15 @@ static struct {
     unsigned (APIENTRY *CheckFramebufferStatus)(unsigned);
     void (APIENTRY *ReadPixels)(int, int, int, int, unsigned, unsigned, void *);
     void (APIENTRY *PixelStorei)(unsigned, int);
+    /* gpu_read_small's; any missing: the picture is read at its own size. */
+    void (APIENTRY *BlitFramebuffer)(int, int, int, int, int, int, int, int, unsigned, unsigned);
+    void (APIENTRY *GenTextures)(int, unsigned *);
+    void (APIENTRY *DeleteTextures)(int, const unsigned *);
+    void (APIENTRY *TexImage2D)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+    unsigned char (APIENTRY *IsEnabled)(unsigned);
+    void (APIENTRY *Enable)(unsigned);
+    void (APIENTRY *Disable)(unsigned);
+    unsigned (APIENTRY *GetError)(void);
 } s_gl;
 #define FGL_TEXTURE_2D            0x0DE1u
 #define FGL_TEXTURE0              0x84C0u
@@ -1001,6 +1011,11 @@ static struct {
 #define FGL_LINEAR                0x2601
 #define FGL_VERSION               0x1F02u
 #define FGL_FRAMEBUFFER           0x8D40u
+#define FGL_READ_FRAMEBUFFER      0x8CA8u
+#define FGL_DRAW_FRAMEBUFFER      0x8CA9u
+#define FGL_COLOR_BUFFER_BIT      0x4000u
+#define FGL_SCISSOR_TEST          0x0C11u
+#define FGL_RGBA8                 0x8058
 #define FGL_FRAMEBUFFER_BINDING   0x8CA6u
 #define FGL_COLOR_ATTACHMENT0     0x8CE0u
 #define FGL_FRAMEBUFFER_COMPLETE  0x8CD5u
@@ -1161,12 +1176,84 @@ static int gpu_read(struct fb_slot *s, uint8_t *px)
     return ok;
 }
 
+/* Main thread: slot s's picture halved on the GPU until it is at most SMALL_W wide, then read into *dst (realloc'd): a
+ * save state's picture costs the same whatever the internal resolution (2560x1920 read whole is 20 MB). 0: not done,
+ * the caller reads it at its own size. The GL state SDL's renderer relies on is put back. */
+#define SMALL_W 640u
+static int gpu_read_small(struct fb_slot *s, uint8_t **dst, uint32_t *w, uint32_t *h)
+{
+    unsigned fb[2] = { 0, 0 }, made[2] = { 0, 0 }, src;
+    int fb_was = 0, bound = 0, pack = 4, scissor, ok = 1, n = 0;
+    uint32_t sw = s->w, sh = s->h;
+
+    if (sw <= SMALL_W || !s_gpu_ready || !s_gl.BlitFramebuffer || !s_gl.GenTextures || !s_gl.DeleteTextures
+            || !s_gl.TexImage2D || !s_gl.IsEnabled || !s_gl.Enable || !s_gl.Disable || !s_gl.GetError
+            || !(src = gpu_acquire(s)))
+        return 0;
+    s_gl.GetIntegerv(FGL_FRAMEBUFFER_BINDING, &fb_was);
+    s_gl.GetIntegerv(FGL_TEXTURE_BINDING_2D, &bound);
+    s_gl.GetIntegerv(FGL_PACK_ALIGNMENT, &pack);
+    scissor = s_gl.IsEnabled(FGL_SCISSOR_TEST);
+    if (scissor)
+        s_gl.Disable(FGL_SCISSOR_TEST);   /* it clips a blit */
+    (void)s_gl.GetError();   /* the renderer's, not this read's */
+    s_gl.GenFramebuffers(2, fb);
+    while (ok && sw > SMALL_W) {
+        uint32_t dw = (sw + 1) / 2, dh = (sh + 1) / 2;
+        unsigned t = 0;
+        s_gl.GenTextures(1, &t);
+        s_gl.BindTexture(FGL_TEXTURE_2D, t);
+        s_gl.TexImage2D(FGL_TEXTURE_2D, 0, FGL_RGBA8, (int)dw, (int)dh, 0, FGL_RGBA, FGL_UNSIGNED_BYTE, NULL);
+        s_gl.TexParameteri(FGL_TEXTURE_2D, FGL_TEXTURE_MIN_FILTER, FGL_LINEAR);   /* no mipmaps: complete */
+        s_gl.BindFramebuffer(FGL_READ_FRAMEBUFFER, fb[0]);
+        s_gl.FramebufferTexture2D(FGL_READ_FRAMEBUFFER, FGL_COLOR_ATTACHMENT0, FGL_TEXTURE_2D, src, 0);
+        s_gl.BindFramebuffer(FGL_DRAW_FRAMEBUFFER, fb[1]);
+        s_gl.FramebufferTexture2D(FGL_DRAW_FRAMEBUFFER, FGL_COLOR_ATTACHMENT0, FGL_TEXTURE_2D, t, 0);
+        ok = t && s_gl.CheckFramebufferStatus(FGL_READ_FRAMEBUFFER) == FGL_FRAMEBUFFER_COMPLETE
+          && s_gl.CheckFramebufferStatus(FGL_DRAW_FRAMEBUFFER) == FGL_FRAMEBUFFER_COMPLETE;
+        if (ok)
+            s_gl.BlitFramebuffer(0, 0, (int)sw, (int)sh, 0, 0, (int)dw, (int)dh, FGL_COLOR_BUFFER_BIT, FGL_LINEAR);
+        if (made[n & 1])
+            s_gl.DeleteTextures(1, &made[n & 1]);   /* two steps back: read already */
+        made[n & 1] = t;
+        n++;
+        src = t;
+        sw = dw;
+        sh = dh;
+    }
+    if (ok) {
+        uint8_t *p = (uint8_t *)realloc(*dst, (size_t)sw * sh * 4);
+        ok = p != NULL;
+        if (p) {
+            *dst = p;
+            s_gl.BindFramebuffer(FGL_READ_FRAMEBUFFER, fb[1]);   /* the last target */
+            s_gl.PixelStorei(FGL_PACK_ALIGNMENT, 4);
+            s_gl.ReadPixels(0, 0, (int)sw, (int)sh, FGL_RGBA, FGL_UNSIGNED_BYTE, p);
+            s_gl.PixelStorei(FGL_PACK_ALIGNMENT, pack);
+            ok = s_gl.GetError() == 0;   /* a blit refused leaves garbage */
+        }
+    }
+    s_gl.BindFramebuffer(FGL_FRAMEBUFFER, (unsigned)fb_was);
+    s_gl.BindTexture(FGL_TEXTURE_2D, (unsigned)bound);
+    s_gl.DeleteFramebuffers(2, fb);
+    s_gl.DeleteTextures(2, made);   /* 0 is ignored */
+    if (scissor)
+        s_gl.Enable(FGL_SCISSOR_TEST);
+    gpu_release(s);
+    if (ok) {
+        *w = sw;
+        *h = sh;
+    }
+    return ok;
+}
+
 /* Screenshots, the overlay's first picture, save-state thumbnails (any thread): a copy of the zero-copy frame on
  * screen. The main thread reads it itself; any other asks it (its loop turns at least every 100 ms) and waits up to
- * 2 s. *px is the caller's to free (w x h, format XBGR8888). */
+ * 2 s, a third of one for a small picture (a thumbnail: gpu_read_small). *px is the caller's to free (w x h, format
+ * XBGR8888). */
 static pthread_mutex_t s_gcopy_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  s_gcopy_cv = PTHREAD_COND_INITIALIZER;
-static int             s_gcopy_req;      /* atomic */
+static int             s_gcopy_req;      /* atomic: 1 at its own size, 2 small will do, 3 both (its own size serves both) */
 static uint64_t        s_gcopy_gen;      /* under s_gcopy_mu: requests served */
 static uint8_t        *s_gcopy_px;       /* under s_gcopy_mu: the last copy */
 static uint32_t        s_gcopy_w, s_gcopy_h;
@@ -1175,13 +1262,16 @@ static pthread_t       s_main_thread;
 static int             s_main_known;
 
 /* Main thread: the front slot (on screen) into dst (realloc'd), when it is a zero-copy frame. */
-static int gpu_copy_front(uint8_t **dst, uint32_t *w, uint32_t *h, uint64_t *aspect)
+static int gpu_copy_front(int small, uint8_t **dst, uint32_t *w, uint32_t *h, uint64_t *aspect)
 {
     struct fb_slot *s = &s_slot[s_front];
     uint8_t *p;
 
     if (!s->gpu || !s->w || !s->h)
         return 0;
+    *aspect = s->aspect;
+    if (small && gpu_read_small(s, dst, w, h))
+        return 1;
     p = (uint8_t *)realloc(*dst, (size_t)s->w * s->h * 4);
     if (!p)
         return 0;
@@ -1190,7 +1280,6 @@ static int gpu_copy_front(uint8_t **dst, uint32_t *w, uint32_t *h, uint64_t *asp
         return 0;
     *w = s->w;
     *h = s->h;
-    *aspect = s->aspect;
     return 1;
 }
 
@@ -1200,15 +1289,14 @@ static void gpu_copy_serve(void)
     if (!__atomic_load_n(&s_gcopy_req, __ATOMIC_ACQUIRE))
         return;
     pthread_mutex_lock(&s_gcopy_mu);
-    __atomic_store_n(&s_gcopy_req, 0, __ATOMIC_RELAXED);
-    if (!gpu_copy_front(&s_gcopy_px, &s_gcopy_w, &s_gcopy_h, &s_gcopy_aspect))
+    if (!gpu_copy_front(__atomic_exchange_n(&s_gcopy_req, 0, __ATOMIC_RELAXED) == 2, &s_gcopy_px, &s_gcopy_w, &s_gcopy_h, &s_gcopy_aspect))
         s_gcopy_w = s_gcopy_h = 0;
     s_gcopy_gen++;
     pthread_cond_broadcast(&s_gcopy_cv);
     pthread_mutex_unlock(&s_gcopy_mu);
 }
 
-static int gpu_copy_frame(uint8_t **px, uint32_t *w, uint32_t *h, uint64_t *aspect)
+static int gpu_copy_frame(int small, uint8_t **px, uint32_t *w, uint32_t *h, uint64_t *aspect)
 {
     uint64_t gen;
     struct timespec until;
@@ -1216,14 +1304,21 @@ static int gpu_copy_frame(uint8_t **px, uint32_t *w, uint32_t *h, uint64_t *aspe
 
     *px = NULL;
     if (s_main_known && pthread_equal(pthread_self(), s_main_thread))
-        return gpu_copy_front(px, w, h, aspect);
+        return gpu_copy_front(small, px, w, h, aspect);
     if (!__atomic_load_n(&s_running, __ATOMIC_SEQ_CST))
         return 0;
     clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += 2;
+    if (small) {
+        until.tv_nsec += 330000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_nsec -= 1000000000L;
+            until.tv_sec++;
+        }
+    } else
+        until.tv_sec += 2;
     pthread_mutex_lock(&s_gcopy_mu);
     gen = s_gcopy_gen;
-    __atomic_store_n(&s_gcopy_req, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&s_gcopy_req, small ? 2 : 1, __ATOMIC_RELEASE);
     wake_main_loop();
     while (s_gcopy_gen == gen)
         if (pthread_cond_timedwait(&s_gcopy_cv, &s_gcopy_mu, &until) != 0)
@@ -1355,7 +1450,7 @@ int fbwin_last_frame(uint32_t *dst)
         uint8_t *px = NULL;
         uint32_t w = 0, h = 0;
         uint64_t aspect;
-        if (gpu_copy_frame(&px, &w, &h, &aspect)) {
+        if (gpu_copy_frame(0, &px, &w, &h, &aspect)) {
             fbwin_to_xrgb(px, w, h, w * 4u, SDL_PIXELFORMAT_XBGR8888, dst);
             got = 1;
         }
@@ -1596,62 +1691,157 @@ static int write_bmp(const char *path, const uint8_t *px, uint32_t sw, uint32_t 
     return 0;
 }
 
-/* The last published frame as a 24-bit BMP at its own height (480 for a
- * guest frame, the back end's height for a host frame) and its shown shape
- * (write_bmp: 16:9 frames are widened), from any thread. The
- * ready slot is only swapped under s_lock and nobody writes it, so it is
- * copied under the lock and written out after. -1: no frame yet, or the
- * file could not be written. */
-int xbox_FramebufferDumpBmp(const char *path)
+/* A copy of the newest frame published (frame generation: of the one on screen), from any thread: *px is the caller's
+ * to free, *format SDL's, *aspect its class. small: a frame on the GPU may come at a fraction of its size. The ready
+ * slot is only swapped under s_lock and nobody writes it nor the front one, so it is copied under the lock. 0: none. */
+static int copy_newest(int small, uint8_t **px, uint32_t *w, uint32_t *h, uint32_t *pitch, uint32_t *format,
+                       uint64_t *aspect)
 {
-    uint32_t w = 0, h = 0, pitch = 0, format = 0;
-    uint64_t aspect = 0;
-    uint8_t *px = NULL;
-    int rc, gpu;
+    int gpu;
 
+    *px = NULL;
 #if defined(XBOXRECOMP_LSFG)
     /* Frame generation: the frame on screen is the FIFO's last shown one. */
     if (fg_feeding() && s_fg_window) {
         pthread_mutex_lock(&s_fg_lock);
         if (s_fg_front.px && s_fg_front.w) {
-            w = s_fg_front.w;
-            h = s_fg_front.h;
-            pitch = w * 4u;
-            format = SDL_PIXELFORMAT_XRGB8888;
-            aspect = s_fg_front.aspect;
-            if ((px = (uint8_t *)malloc((size_t)pitch * h)))
-                memcpy(px, s_fg_front.px, (size_t)pitch * h);
+            *w = s_fg_front.w;
+            *h = s_fg_front.h;
+            *pitch = *w * 4u;
+            *format = SDL_PIXELFORMAT_XRGB8888;
+            *aspect = s_fg_front.aspect;
+            if ((*px = (uint8_t *)malloc((size_t)*pitch * *h)))
+                memcpy(*px, s_fg_front.px, (size_t)*pitch * *h);
         }
         pthread_mutex_unlock(&s_fg_lock);
-        if (px) {
-            rc = write_bmp(path, px, w, h, pitch, format, aspect);
-            free(px);
-            return rc;
-        }
+        if (*px)
+            return 1;
     }
 #endif
     pthread_mutex_lock(&s_lock);
     gpu = gpu_newest_locked();
-    if (!gpu && s_ready_seq && !s_slot[s_ready].gpu && s_slot[s_ready].px) {
-        w = s_slot[s_ready].w;
-        h = s_slot[s_ready].h;
-        pitch = s_slot[s_ready].pitch;
-        format = s_slot[s_ready].format;
-        aspect = s_slot[s_ready].aspect;
-        if ((px = (uint8_t *)malloc((size_t)pitch * h)))
-            memcpy(px, s_slot[s_ready].px, (size_t)pitch * h);
+    if (!gpu) {
+        const struct fb_slot *a = &s_slot[s_ready], *b = &s_slot[s_front], *n = a->seq >= b->seq ? a : b;
+        if (n->seq && n->px && n->w && n->h) {
+            *w = n->w;
+            *h = n->h;
+            *pitch = n->pitch;
+            *format = n->format;
+            *aspect = n->aspect;
+            if ((*px = (uint8_t *)malloc((size_t)*pitch * *h)))
+                memcpy(*px, n->px, (size_t)*pitch * *h);
+        }
     }
     pthread_mutex_unlock(&s_lock);
-    if (gpu && gpu_copy_frame(&px, &w, &h, &aspect)) {
+    if (gpu) {
         /* A zero-copy frame, read back by the main thread. */
-        pitch = w * 4u;
-        format = SDL_PIXELFORMAT_XBGR8888;
+        if (gpu_copy_frame(small, px, w, h, aspect)) {
+            *pitch = *w * 4u;
+            *format = SDL_PIXELFORMAT_XBGR8888;
+        } else {
+            free(*px);
+            *px = NULL;
+        }
     }
-    if (!px)
+    return *px != NULL;
+}
+
+/* The last published frame as a 24-bit BMP at its own height (480 for a
+ * guest frame, the back end's height for a host frame) and its shown shape
+ * (write_bmp: 16:9 frames are widened), from any thread. -1: no frame yet,
+ * or the file could not be written. */
+int xbox_FramebufferDumpBmp(const char *path)
+{
+    uint32_t w = 0, h = 0, pitch = 0, format = 0;
+    uint64_t aspect = 0;
+    uint8_t *px = NULL;
+    int rc;
+
+    if (!copy_newest(0, &px, &w, &h, &pitch, &format, &aspect))
         return -1;
     rc = write_bmp(path, px, w, h, pitch, format, aspect);
     free(px);
     return rc;
+}
+
+/* A save state's picture (recomp_states_set_picture, any thread): the newest frame, the game's pixels alone, in the
+ * shape the window shows it (a letterbox zoom's rows). */
+static int picture_now(uint16_t *out, int *tw, int *th)
+{
+    uint32_t w = 0, h = 0, pitch = 0, format = 0, rows, y0 = 0, x, y;
+    uint64_t aspect = 0;
+    uint8_t *px = NULL, *rgba;
+    int cls;
+
+    if (!copy_newest(1, &px, &w, &h, &pitch, &format, &aspect))
+        return 0;
+    cls = aspect_cls(aspect);
+    rows = h;
+    if (cls == ASPECT_ZOOM && aspect_rows(aspect) && aspect_y0(aspect) + aspect_rows(aspect) <= h) {
+        y0 = aspect_y0(aspect);
+        rows = aspect_rows(aspect);
+    }
+    rgba = px + (size_t)y0 * pitch;
+    if (format != SDL_PIXELFORMAT_XBGR8888) {   /* bytes R, G, B, X: as they are */
+        uint32_t bypp = SDL_BYTESPERPIXEL(format);
+        rgba = (uint8_t *)malloc((size_t)w * rows * 4);
+        for (y = 0; rgba && y < rows; y++) {
+            const uint8_t *src = px + (size_t)(y0 + y) * pitch;
+            uint8_t *d = rgba + (size_t)y * w * 4;
+            for (x = 0; x < w; x++, d += 4) {
+                uint32_t v = slot_rgb(src + (size_t)x * bypp, format);
+                d[0] = (uint8_t)(v >> 16);
+                d[1] = (uint8_t)(v >> 8);
+                d[2] = (uint8_t)v;
+                d[3] = 255;
+            }
+        }
+        pitch = w * 4u;
+    }
+    if (rgba)
+        recomp_states_thumb(rgba, (int)w, (int)rows, (int)pitch, cls == ASPECT_NORMAL ? 4 : 16,
+                            cls == ASPECT_NORMAL ? 3 : 9, out, tw, th);
+    if (format != SDL_PIXELFORMAT_XBGR8888)
+        free(rgba);
+    free(px);
+    return *tw > 0;
+}
+
+/* The app in the background: Android's SDL stops this window's thread at its next event poll, before the automatic
+ * slot is saved (the activity's onStop). The thread keeps the picture on its way there; it serves until it is back. */
+static struct {
+    pthread_mutex_t mu;
+    int on, w, h;
+    uint16_t px[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];
+} s_kept = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static void picture_keep(int on)
+{
+    static uint16_t px[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];   /* the main thread's */
+    int w = 0, h = 0, got = on && picture_now(px, &w, &h);
+
+    pthread_mutex_lock(&s_kept.mu);
+    s_kept.on = got;
+    if (got) {
+        memcpy(s_kept.px, px, sizeof px);
+        s_kept.w = w;
+        s_kept.h = h;
+    }
+    pthread_mutex_unlock(&s_kept.mu);
+}
+
+static int window_picture(uint16_t *out, int *w, int *h)
+{
+    int on;
+
+    pthread_mutex_lock(&s_kept.mu);
+    if ((on = s_kept.on)) {
+        memcpy(out, s_kept.px, sizeof s_kept.px);
+        *w = s_kept.w;
+        *h = s_kept.h;
+    }
+    pthread_mutex_unlock(&s_kept.mu);
+    return on || picture_now(out, w, h);
 }
 
 int fbwin_write_xrgb_bmp(const char *path, const uint32_t *px)
@@ -2053,6 +2243,16 @@ static void gpu_window_init(void)
             refuse = why;
         }
     }
+#define F(n) *(void **)&s_gl.n = SDL_GL_GetProcAddress("gl" #n)
+    F(BlitFramebuffer);
+    F(GenTextures);
+    F(DeleteTextures);
+    F(TexImage2D);
+    F(IsEnabled);
+    F(Enable);
+    F(Disable);
+    F(GetError);
+#undef F
     s_gpu_ready = nv2a_gpu_present_share(refuse ? NULL : gpu_frames_wanted, refuse);
 #endif
 }
@@ -2215,6 +2415,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         gpu_window_init();   /* zero-copy frames (XBA-308) */
     s_main_thread = pthread_self();
     s_main_known = 1;
+    recomp_states_set_picture(window_picture);   /* save states from here on */
 
     SDL_AddEventWatch(lifecycle_watch, NULL);
 
@@ -2316,6 +2517,10 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                     } else
                         guest_done = 1;
                 }
+                else if (ev.type == SDL_APP_WILLENTERBACKGROUND)
+                    picture_keep(1);
+                else if (ev.type == SDL_APP_DIDENTERFOREGROUND)
+                    picture_keep(0);
                 else if (ev.type == s_frame_event)
                     __atomic_store_n(&s_wake_pending, 0, __ATOMIC_RELEASE);
                 else if (ev.type == SDL_WINDOWEVENT

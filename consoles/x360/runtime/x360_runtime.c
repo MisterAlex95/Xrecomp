@@ -342,21 +342,20 @@ static int state_save_op(int slot, void *user)
     x360_get_stats(s_x, &xs);
     meta.frames = xs.vblanks;
     int w = 0, h = 0;
-    const uint8_t *frame = x360_render_frame(s_x, &w, &h); /* read back only off-screen; else a grey thumbnail */
+    const uint8_t *frame = x360_render_frame(s_x, &w, &h); /* read back only off-screen; else the window's */
     uint8_t *rgba = NULL;
     if (frame && w > 0 && h > 0 && (rgba = malloc((size_t)w * h * 4)))
         memcpy(rgba, frame, (size_t)w * h * 4);
     pthread_mutex_unlock(&s_mu);
-    if (!rgba) {
-        w = 16, h = 9;
-        rgba = malloc((size_t)w * h * 4);
-        if (rgba)
-            memset(rgba, 64, (size_t)w * h * 4);
-    }
+    /* s_mu is let go: the window's picture is read by the machine's thread, at its next present or pump. Without any,
+     * the state goes without a picture. */
+    int pic = 1;
     if (rgba)
         recomp_states_thumb(rgba, w, h, w * 4, 16, 9, thumb, &meta.thumb_w, &meta.thumb_h);
+    else
+        pic = host_window_state_picture(thumb, &meta.thumb_w, &meta.thumb_h);
     free(rgba);
-    int rc = n ? recomp_states_write(path, &meta, thumb, blob, n) : RECOMP_STATE_EIO;
+    int rc = n ? recomp_states_write(path, &meta, pic ? thumb : NULL, blob, n) : RECOMP_STATE_EIO;
     free(blob);
     printf("x360: state slot %d %s (%zu bytes) %s\n", slot, rc == 0 ? "saved" : "not saved", n,
            rc == 0 ? path : recomp_states_error(rc));

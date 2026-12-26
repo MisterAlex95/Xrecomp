@@ -103,6 +103,15 @@ int recomp_states_read(const char *path, recomp_state_meta *meta, uint16_t *thum
 void recomp_states_thumb(const uint8_t *rgba, int w, int h, int stride, int aspect_w, int aspect_h, uint16_t *out,
                          int *out_w, int *out_h);
 
+/* The picture a state of a game drawn by the GPU gets: such a runtime has no pixels of its own, the window does. fn (the
+ * window that shows the game sets it) writes the last picture shown, the game's alone (no menu, touch controls,
+ * overlay or shader), as recomp_states_thumb does, and returns 1, or 0 when there is none to be had soon (nothing
+ * shown yet, the window not answering). Any thread, fn waits a third of a second at most. */
+typedef int (*recomp_states_picture_fn)(uint16_t *out, int *w, int *h);
+void recomp_states_set_picture(recomp_states_picture_fn fn);
+/* That picture into out (RECOMP_STATE_THUMB_W * _H entries): 1, or 0 and 0 x 0 (the state is then saved without). */
+int recomp_states_picture(uint16_t *out, int *w, int *h);
+
 /* ---- The UI's side (the in-game menu, desktop keys) ------------------------------------------------------------- */
 
 /* 1 while a console game that supports states is attached with a state folder. */

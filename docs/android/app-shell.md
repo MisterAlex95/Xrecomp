@@ -3920,7 +3920,8 @@ less the display cutout, so 720p and 1080p look the same.
 `src/platform/recomp_states.h`: `nativeStatesAvailable` (a GBA, PS1, N64 or GameCube runtime is attached with a save folder),
 `nativeStateSave / Load(slot)` (the runtime saves / loads between frames under its frame lock; the menu holds the game
 then, so it never waits for a frame), `nativeStateTime / Thumb(slot)` (the slot file's header and thumbnail: 0 / null
-for an empty, damaged or other-version slot), `nativeFastForward(on)` / `nativeFastForwardOn` (the toggle; the Back +
+for an empty, damaged or other-version slot; a filled slot without a thumbnail, an Xbox state from 0.19.13 or before,
+is drawn with a stand-in, `Widgets.noPicture`, in the menu, on the second screen and on the game's page), `nativeFastForward(on)` / `nativeFastForwardOn` (the toggle; the Back +
 RT chord is read by the runtime itself: an Xbox title's in `usb_gamepad.c`, from each pad report, and the kernel's
 `xbox_FastForwardPoll` turns the toggle and the hold into the guest clock's speed; logcat « [KERNEL] fast-forward on
 (guest clock x4) »). Slots are `<internal files>/save/<console>-<KEY>/state1.st` .. `state4.st`,

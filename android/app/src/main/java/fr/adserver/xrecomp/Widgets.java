@@ -501,6 +501,13 @@ final class Widgets {
     }
 
     /** Draws an icon in a box of side s centred on (cx, cy), with the stroke paint p (its colour is kept). */
+    /** What stands for the picture of a saved game that has none: a plain face with a picture's sign. */
+    static void noPicture(Canvas c, RectF r, float radius) {
+        c.drawRoundRect(r, radius, radius, fill(Theme.PANEL_HI));
+        float s = Math.min(64, Math.min(r.width(), r.height()) * 0.42f);
+        drawIcon(c, Icon.PICTURE, r.centerX(), r.centerY(), s, stroke(Theme.TEXT_DIM, 3.5f));
+    }
+
     static void drawIcon(Canvas c, Icon icon, float cx, float cy, float s, Paint p) {
         float h = s / 2;
         Path path = new Path();
@@ -849,6 +856,7 @@ final class Widgets {
          * the value and the badge are not drawn.
          */
         android.graphics.Bitmap thumb;
+        boolean pictureless;   // a saved game that has no picture
 
         private float tickT, valueReserve;
         private ValueAnimator tickAnim;
@@ -958,6 +966,8 @@ final class Widgets {
                 thumbP.setAlpha(255);
                 c.drawBitmap(thumb, null, r, thumbP);
                 c.restore();
+            } else if (pictureless) {
+                noPicture(c, thumbR, 12);
             } else {
                 iconP.setColor(Theme.alpha(Theme.TEXT_DIM, 0.45f));
                 iconP.setPathEffect(new android.graphics.DashPathEffect(new float[] { 12, 9 }, 0));
@@ -1128,6 +1138,8 @@ final class Widgets {
                     r.set(x - tw, y - th, x + tw, y + th);
                     thumbP.setAlpha(255);
                     c.drawBitmap(thumb, null, r, thumbP);
+                } else if (pictureless) {
+                    noPicture(c, thumbR, 0);
                 }
                 c.restore();
                 c.drawText(fit(title, badgeP, w - 28), 14, h - 54, badgeP);
@@ -1251,8 +1263,10 @@ final class Widgets {
             invalidate();
         }
 
+        /** A saved game's picture; null: one saved without (an older version's), a stand-in says it is not empty. */
         void setThumb(android.graphics.Bitmap b) {
             thumb = b;
+            pictureless = b == null;
             invalidate();
         }
 
@@ -1320,6 +1334,11 @@ final class Widgets {
                 thumbP.setAlpha(dim ? 110 : 255);
                 c.drawBitmap(thumb, null, thumbR, thumbP);
                 c.restore();
+                textRight = right - tw - Theme.S4;
+            } else if (pictureless) {
+                float th = Math.max(1, h - 2 * plateInsetY() - 2 * THUMB_PAD), tw = th * 4 / 3;
+                thumbR.set(right - tw, (h - th) / 2, right, (h + th) / 2);
+                noPicture(c, thumbR, THUMB_RADIUS);
                 textRight = right - tw - Theme.S4;
             } else if (value != null && stacked(x, right)) {
                 drawStacked(c, x, right, h, t);
@@ -2090,7 +2109,7 @@ final class Widgets {
                 float pw = picture.getWidth() * s / 2, ph = picture.getHeight() * s / 2;
                 c.drawBitmap(picture, null, new RectF(w / 2 - pw, h / 2 - ph, w / 2 + pw, h / 2 + ph), bmpP);
             } else {
-                drawIcon(c, Icon.PLAY, w / 2, h / 2, 48, stroke(Theme.TEXT_DIM, 3.5f));
+                noPicture(c, r, 0);
             }
             c.restore();
             c.drawText(fit(name, nameP, w), 0, h + 34, nameP);

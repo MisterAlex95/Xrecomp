@@ -236,6 +236,7 @@ public class GameMenuBandTest {
         for (String[] s : sizes) {
             RuntimeEnvironment.setQualifiers(s[1]);
             build(true);
+            host.times[3] = System.currentTimeMillis() - 90_000_000L;   // saved without a picture
             menu.open("Back");
             idle();
             TestSupport.screenshot(activity.getWindow().getDecorView(), "band-" + s[0]);

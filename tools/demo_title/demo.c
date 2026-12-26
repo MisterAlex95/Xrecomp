@@ -13,6 +13,8 @@ extern void *const thunk[];
 #define KeDelayExecutionThread    ((int(STD *)(int, int, const long long *))thunk[1])
 #define MmAllocateContiguousMemory ((void *(STD *)(u32))thunk[2])
 #define KeTickCount               (*(volatile u32 *)thunk[3])
+#define PsCreateSystemThreadEx    ((int(STD *)(void **, u32, u32, u32, u32 *, void *, void *, int, int, \
+                                               void(STD *)(void *, void *)))thunk[4])
 
 #define REG(a) (*(volatile u32 *)(0xFD000000u + (a)))
 #define PHYS(p) ((u32)(p) & 0x0FFFFFFFu)
@@ -312,12 +314,13 @@ static void setup(u32 color, u32 depth)
     m(0x0394, 0); m(0x0398, 0x4B7FFFFFu);     /* depth range */
 }
 
-void start(void)
+static void STD run(void *c1, void *c2)
 {
     u32 *color[2], *depth, f = 0, t0, a;
     u8 *all;
     float t;
     long long wait = -10000;                  /* 1 ms */
+    (void)c1; (void)c2;
     all = MmAllocateContiguousMemory(0x100000 * 6);
     color[0] = (u32 *)all; color[1] = (u32 *)(all + 0x130000); depth = (u32 *)(all + 0x260000);
     vb_base[0] = (Vtx *)(all + 0x390000); vb_base[1] = (Vtx *)(all + 0x3F8000);
@@ -364,4 +367,13 @@ void start(void)
         while ((int)(KeTickCount - due) < 0) KeDelayExecutionThread(0, 0, &wait);
         f++;
     }
+}
+
+/* The entry point makes the title's thread and returns, as every title's start-up code does: a save state freezes the
+ * threads the kernel made. */
+void start(void)
+{
+    void *handle;
+    u32 id;
+    PsCreateSystemThreadEx(&handle, 0, 0x10000, 0, &id, 0, 0, 0, 0, run);
 }

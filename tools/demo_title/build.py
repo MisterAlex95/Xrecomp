@@ -16,8 +16,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE, HEADERS, SECTION = 0x00010000, 0x1000, 0x00011000
 ENTRY_KEY, THUNK_KEY = 0xA8FC57AB, 0x5B6D40B6
-# AvSetDisplayMode, KeDelayExecutionThread, MmAllocateContiguousMemory, KeTickCount: demo.c's thunk[] order.
-IMPORTS = (3, 99, 165, 156)
+# AvSetDisplayMode, KeDelayExecutionThread, MmAllocateContiguousMemory, KeTickCount,
+# PsCreateSystemThreadEx: demo.c's thunk[] order.
+IMPORTS = (3, 99, 165, 156, 255)
 DATA = 0x00019000          # code first, data on pages of its own: the disassembler reads a section as one or the other
 LINK = """SECTIONS { . = 0x%X; .text : { *(.start) *(.text*) }
 . = 0x%X; .data : { *(.thunk) *(.rodata*) *(.data*) *(.bss*) *(COMMON) . = ALIGN(4); }

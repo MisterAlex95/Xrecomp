@@ -216,6 +216,12 @@ int host_window_stats(uint32_t *fps_centi, uint64_t *frames);
  * file cannot be written. A failure is not kept: the next call tries again. */
 int host_window_screenshot_bmp(const char *path);
 
+/* The same picture as a save state's (recomp_states_thumb: RGB565, at most RECOMP_STATE_THUMB_W x _H, in the shape it
+ * was shown at), for a runtime that has no pixels of its own (X360). Any thread but one that holds what the presenting
+ * thread needs to pump. Kept from when the app leaves the screen until the next picture (Android's SDL stops the
+ * presenting thread then). Returns 1, or 0 when there is none. */
+int host_window_state_picture(uint16_t *out, int *w, int *h);
+
 /* The window's own keys (XBA-278, src/platform/recomp_window_keys.h), handled by host_window_pump before the hook:
  * F11 or Alt+Enter toggles borderless fullscreen (RECOMP_FULLSCREEN=1 opens in it; not on Android), F12 asks for a
  * screenshot, as this does: the next present (any of the present calls, a GPU picture read back) writes the picture

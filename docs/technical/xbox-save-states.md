@@ -598,7 +598,7 @@ before RAM is written), and a device thread that is not running answers at once 
 ### The front end (`src/kernel/xbox_state_service.c`)
 
 `xbox_kernel_bridge_init` starts the service: once the title's paths are set it attaches to `recomp_states` as console
-`xbox`, slots in `<save dir>/xbox-<TITLE ID>/state<N>.st` (no thumbnail yet), so the Android in-game menu's Save state
+`xbox`, slots in `<save dir>/xbox-<TITLE ID>/state<N>.st` (each with its picture, below), so the Android in-game menu's Save state
 / Load state, the quick save / load pad chords (Back + RB / Back + LB by default), the slot hotkeys and the rewind
 hold reach the Xbox capture and load like a console's. The pad's hotkeys come from the OHCI controller thread, which
 a capture holds, so they run on the service's own thread. A game held by the menu or the background is let go for
@@ -612,6 +612,17 @@ threads. The app shows Save state / Load state for an Xbox title when it is true
 automatic slot since XBA-250, when the generated code has resume entries (« Across runs »). A refused load shows « The
 game is not at a point where this state can be loaded »; a capture not possible now « A state cannot be saved at this
 point of the game ».
+
+**The slot's picture.** The title's frames are the window's, not the kernel's: `op_save` asks
+`recomp_states_picture` before it lets the held game go, and the SDL window answers (`window_picture`,
+`fb_present_sdl.c`) with the newest frame: the game's pixels alone (no menu, touch controls, overlay or picture
+shader), in the shape shown, 160x120 at most (RGB565, in the slot file's header area as every console's). A frame that is
+a texture (OpenGL or Vulkan zero-copy) is halved on the GPU to 640 pixels wide or less and read by the window's thread;
+the asking thread waits 330 ms at most. The file is written by the thread that asked, never by the window's or the
+executor's. Android's SDL stops the window's thread as the app leaves the screen, before the automatic slot is saved,
+so that thread keeps the picture on its way out (`SDL_APP_WILLENTERBACKGROUND`). No picture (nothing shown yet, no answer): the
+state is saved without one (width and height 0, as the states of older versions are), and the app draws a stand-in. Log:
+« xbox: state picture 160x120 in 3.2 ms », « xbox: no picture for this state ».
 
 **Rewind**: the service captures every 500 ms (`RECOMP_REWIND_MS`; at least 20 times the last capture's cost, so it
 never takes more than 5 % of the time) into `recomp_rewind`'s XOR-delta ring of XBXS blobs, from the first pad report

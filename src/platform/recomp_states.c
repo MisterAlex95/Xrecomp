@@ -249,6 +249,21 @@ void recomp_states_thumb(const uint8_t *rgba, int w, int h, int stride, int aspe
     *out_h = th;
 }
 
+static _Atomic(recomp_states_picture_fn) s_picture;
+
+void recomp_states_set_picture(recomp_states_picture_fn fn) { atomic_store(&s_picture, fn); }
+
+int recomp_states_picture(uint16_t *out, int *w, int *h)
+{
+    recomp_states_picture_fn fn = atomic_load(&s_picture);
+
+    *w = *h = 0;
+    if (fn && fn(out, w, h) && *w > 0 && *h > 0 && *w <= RECOMP_STATE_THUMB_W && *h <= RECOMP_STATE_THUMB_H)
+        return 1;
+    *w = *h = 0;
+    return 0;
+}
+
 /* ---- The attached game ---------------------------------------------------------------------------------------- */
 
 static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;

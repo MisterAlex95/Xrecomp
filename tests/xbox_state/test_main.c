@@ -558,6 +558,20 @@ static void phase_ram(void)
     free(b3);
 }
 
+/* The window's stand-in: a 160x90 picture of one colour, none when it is 0. */
+static uint16_t g_pic_colour;
+static int test_picture(uint16_t *out, int *w, int *h)
+{
+    int i;
+    if (!g_pic_colour)
+        return 0;
+    for (i = 0; i < 160 * 90; i++)
+        out[i] = g_pic_colour;
+    *w = 160;
+    *h = 90;
+    return 1;
+}
+
 static void phase_slot(const char *dir)
 {
     char path[512], d[256];
@@ -1177,6 +1191,27 @@ static void phase_load(const char *dir)
         rc = xbox_StateAvailable(why, sizeof why);
         check(rc == 1 && recomp_states_available() && !strcmp(recomp_states_console(), "xbox"),
               "save states available, attached as console xbox", why);
+        {
+            /* The slot's picture is the window's; one that fails leaves a state without a picture, loadable. */
+            static uint16_t pic[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];
+            recomp_state_meta m;
+            recomp_states_set_picture(test_picture);
+            g_pic_colour = 0xF81F;
+            rc = recomp_states_save(3);
+            check(rc == RECOMP_STATE_OK && recomp_states_info(3, &m, pic) == RECOMP_STATE_OK && m.thumb_w == 160
+                  && m.thumb_h == 90 && pic[0] == 0xF81F && pic[160 * 90 - 1] == 0xF81F,
+                  "a slot holds the picture the window gave", recomp_states_error(rc));
+            g_pic_colour = 0x07E0;
+            rc = recomp_states_save(3);
+            check(rc == RECOMP_STATE_OK && recomp_states_info(3, &m, pic) == RECOMP_STATE_OK && pic[0] == 0x07E0,
+                  "saved over: the new picture", recomp_states_error(rc));
+            g_pic_colour = 0;
+            rc = recomp_states_save(3);
+            check(rc == RECOMP_STATE_OK && recomp_states_info(3, &m, pic) == RECOMP_STATE_OK && !m.thumb_w && !m.thumb_h
+                  && recomp_states_load(3) == RECOMP_STATE_OK,
+                  "no picture to be had: saved without, and it loads", recomp_states_error(rc));
+            recomp_states_set_picture(NULL);
+        }
         rc = recomp_states_save(2);
         check(rc == RECOMP_STATE_OK, "the menu's Save state (slot 2) captures", recomp_states_error(rc));
         GPTR(g_pattern)[12] ^= 0xFF;

@@ -31,6 +31,10 @@
  *   gpuscan     scanlines drawn from a zero-copy frame
  *   gpuvkneon   the neon preset over that image
  *   gpuvk       the grey frame as an image of Vulkan's (src/vk/host_vk_share.h), when C++ and a device are there
+ *   gpubig      a zero-copy frame of 2560x1920: the picture of a save state, halved on the GPU, is the small frame's
+ *               and the window draws on as before; gpuvkbig the same from Vulkan
+ *   In none, scanlines, rgbx, gpu and gpuvk too: a save state's picture (recomp_states_picture) is the raw frame, and
+ *   the one kept as the app leaves the screen is given until it is back
  *   gpuoff      RECOMP_GPU_ZERO_COPY=0: no sharing, the frame comes as pixels, the same picture
  *   keys        XBA-278, the window's own keys: F12 writes the frame shown (grey) to RECOMP_SCREENSHOT_DIR, F11 and
  *               Alt+Enter toggle fullscreen
@@ -44,6 +48,8 @@
 #include "host_perf_line.h"
 #include "fb_gpu_frame.h"
 #include "platform/host_shader_progress.h"
+#include "platform/recomp_lifecycle.h"
+#include "platform/recomp_states.h"
 
 #include <SDL.h>
 #include <math.h>
@@ -258,6 +264,46 @@ static int read_bmp_centre(const char *path, int rgb[3])
     return w == FW && h == FH;
 }
 
+/* A save state's picture of the grey frame: 160x120, grey, its red block (the first tenth) red, no shader. */
+static int state_picture_ok(void)
+{
+    static uint16_t px[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];
+    int w = 0, h = 0, bad = 0, got = recomp_states_picture(px, &w, &h);
+
+    if (!got || w != 160 || h != 120) {
+        fprintf(stderr, "  %s: state picture: %s, %dx%d\n", s_case, got ? "given" : "none", w, h);
+        return 0;
+    }
+    for (int y = 0; y < h; y++)
+        for (int x = (y < 20 ? 20 : 0); x < w; x++) {
+            unsigned v = px[y * w + x];
+            bad += abs((int)(v >> 11) - 16) > 1 || abs((int)(v >> 5 & 63) - 32) > 1 || abs((int)(v & 31) - 16) > 1;
+        }
+    if (bad || px[5 * w + 5] >> 11 < 29 || (px[5 * w + 5] & 31) > 2) {
+        fprintf(stderr, "  %s: state picture: %d pixels not grey, the block %04x\n", s_case, bad, px[5 * w + 5]);
+        return 0;
+    }
+    return 1;
+}
+
+/* The picture now, then through the app leaving the screen (as Android's SDL says it) and coming back. */
+static void check_state_picture(void)
+{
+    SDL_Event e;
+
+    CHECK(state_picture_ok());
+    memset(&e, 0, sizeof e);
+    e.type = SDL_APP_WILLENTERBACKGROUND;
+    SDL_PushEvent(&e);
+    sleep_ms(200);
+    CHECK(state_picture_ok());
+    e.type = SDL_APP_DIDENTERFOREGROUND;
+    SDL_PushEvent(&e);
+    sleep_ms(200);
+    CHECK(!recomp_lifecycle_paused());
+    CHECK(state_picture_ok());
+}
+
 /* Columns of a middle row that are neither black nor white. */
 static int edge_columns(const Ppm *p)
 {
@@ -297,7 +343,7 @@ static unsigned zc_render(const XboxFbGpuFrame *f, int slot, void *release, void
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, s_zc_src_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_zc_slot_fbo[slot]);
-    glBlitFramebuffer(0, 0, (GLint)f->w, (GLint)f->h, 0, 0, (GLint)f->w, (GLint)f->h, GL_COLOR_BUFFER_BIT,
+    glBlitFramebuffer(0, 0, FW, FH, 0, 0, (GLint)f->w, (GLint)f->h, GL_COLOR_BUFFER_BIT,
                       GL_NEAREST);
     *acquire = (void *)glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     glFlush();
@@ -318,18 +364,21 @@ static void zc_drop(void *fence) { glDeleteSync((GLsync)fence); }
 static const XboxFbGpuFrame k_zc_frame = { .w = FW, .h = FH, .render = zc_render, .pixels = zc_pixels,
                                            .drop = zc_drop };
 static const XboxFbGpuFrame *s_zc_frame = &k_zc_frame;
+static const XboxFbGpuFrame k_zc_big = { .w = 4 * FW, .h = 4 * FH, .render = zc_render, .drop = zc_drop };
 
 #if ZC_VULKAN
 /* gpuvk: the producer is Vulkan's (src/vk), the grey frame in an image of its own. */
 static HostVkImg s_vk_src;
 static int vk_put(const XboxFbGpuFrame *f, int slot)
 {
-    int ok = host_vk_share_put(slot, &s_vk_src, f->w, f->h, f->w, f->h);
+    int ok = host_vk_share_put(slot, &s_vk_src, FW, FH, f->w, f->h);
     s_zc_renders += ok;
     return ok;
 }
 static const XboxFbGpuFrame k_vk_frame = { .w = FW, .h = FH, .pixels = zc_pixels, .put = vk_put,
                                            .texture = host_vk_share_texture, .drawn = host_vk_share_drawn };
+static const XboxFbGpuFrame k_vk_big = { .w = 4 * FW, .h = 4 * FH, .put = vk_put,
+                                         .texture = host_vk_share_texture, .drawn = host_vk_share_drawn };
 
 /* 1, or 0 without a Vulkan device. */
 static int vk_producer(void)
@@ -431,6 +480,35 @@ static int gpu_case(void)
     CHECK(shared == want_shared);
     }
 
+    if (strstr(s_case, "big")) {
+        if (want_shared) {   /* else the frame is pixels: nothing on the GPU to make small */
+#if ZC_VULKAN
+            s_zc_frame = s_zc_frame == &k_vk_frame ? &k_vk_big : &k_zc_big;
+#else
+            s_zc_frame = &k_zc_big;
+#endif
+            if (zc_shot(&b)) {
+                struct timespec t0, t1;
+                check_state_picture();
+                clock_gettime(CLOCK_MONOTONIC, &t0);
+                CHECK(state_picture_ok());
+                clock_gettime(CLOCK_MONOTONIC, &t1);
+                printf("  %s: a 2560x1920 frame's picture in %.1f ms\n", s_case,
+                       (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
+                if (zc_shot(&c))   /* the window draws as before */
+                    CHECK(pixels_off(&b, &c, 0, 0, WW, WH) == 0);
+                else
+                    s_fail = 1;
+            } else
+                s_fail = 1;
+            CHECK(s_zc_renders > 0);
+        }
+        free(b.rgb);
+        free(c.rgb);
+        free(bgrx);
+        free(s_zc_rgbx);
+        return s_fail;
+    }
     if (!strcmp(s_case, "gpuvkneon")) {
         if (zc_shot(&b))
             check_colours(&b, HOST_SHADER_NEON);
@@ -489,6 +567,7 @@ static int gpu_case(void)
             CHECK(col[0] == 128 && col[1] == 128 && col[2] == 128);
             unlink(bmp);
         }
+        check_state_picture();
         /* The shader badge over the zero-copy picture. */
         host_shader_progress_set(1, 2);
         sleep_ms(300);
@@ -549,6 +628,8 @@ static int guest_main(void)
         free(px);
         return 1;
     }
+    if (!strcmp(s_case, "none") || !strcmp(s_case, "rgbx") || !strcmp(s_case, "scanlines"))
+        check_state_picture();
     if (!strcmp(s_case, "live")) {
         /* The in-game menu's live change (xbox_FramebufferWindowSetShader): started without one, scanlines from the
          * window's next turn, then lcd, which an Xbox frame draws as none. */
@@ -686,10 +767,12 @@ static const Case k_cases[] = {
     { "gpu", NULL, NULL, NULL, NULL },
     { "gpuoverlay", NULL, NULL, "RECOMP_OVERLAY", "1" },
     { "gpuscan", "scanlines", NULL, NULL, NULL },
+    { "gpubig", NULL, NULL, NULL, NULL },
     { "gpuoff", NULL, NULL, "RECOMP_GPU_ZERO_COPY", "0" },
 #if ZC_VULKAN
     { "gpuvk", NULL, NULL, NULL, NULL },
     { "gpuvkneon", "neon", NULL, NULL, NULL },
+    { "gpuvkbig", NULL, NULL, NULL, NULL },
 #endif
 #endif
 };
