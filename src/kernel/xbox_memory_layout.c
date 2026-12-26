@@ -6407,6 +6407,16 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
         return 0;
     }
 
+    /* The whole pages a large alignment steps over go to later requests: a
+     * reservation starts on 64 KB (bridge_NtAllocateVirtualMemory), and a
+     * title that reserves page by page would drain the heap sixteen times as
+     * fast. Not the part of a page: two blocks share one only as before. */
+    if (heap_split_enabled()) {
+        uint32_t gap = (g_heap_next + 0xFFFu) & ~0xFFFu;
+        if (gap < result && g_heap_block_count < XBOX_HEAP_MAX_BLOCKS - 1)
+            heap_insert_free(g_heap_block_count, gap, result - gap);
+    }
+
     g_heap_next = result + size;
 
     /* Zero-fill the allocated block (Xbox memory is always zeroed) */

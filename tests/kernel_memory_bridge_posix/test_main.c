@@ -216,6 +216,46 @@ static void test_virtual_memory(void)
 }
 
 /* ---- MmAllocateContiguousMemoryEx pinned to one address (KRN-15) ------ */
+/* Every reservation starts on 64 KB, so no two share a unit: a title's
+ * allocator tells its own pages by the address above bit 16 (Forza). */
+static void test_reservation_granularity(void)
+{
+    uint32_t pbase = g_scratch, psize = g_scratch + 4, r[3], small, st, i;
+    char d[96];
+    int aligned = 1, apart = 1;
+
+    for (i = 0; i < 3; i++) {
+        G32(pbase) = 0;
+        G32(psize) = i == 1 ? 0x10010u : 0x800u;
+        st = CALL(ORD_NTALLOC, pbase, 0, psize, 0x3000, 4);
+        r[i] = st == 0 ? G32(pbase) : 0;
+        aligned = aligned && r[i] && !(r[i] & 0xFFFFu);
+        if (i)
+            apart = apart && (r[i] >> 16) > ((r[i - 1] + (i == 2 ? 0x10010u : 0x800u) - 1) >> 16);
+        if (i == 1)
+            check(G32(psize) == 0x11000u, "the size comes back in whole pages", NULL);
+    }
+    snprintf(d, sizeof d, "0x%08X 0x%08X 0x%08X", r[0], r[1], r[2]);
+    check(aligned, "three reservations start on 64 KB", d);
+    check(apart, "no two of them share a 64 KB unit", d);
+
+    small = xbox_HeapAlloc(0x1000, 0x1000);
+    snprintf(d, sizeof d, "0x%08X", small);
+    check(small && small < r[2] && (small & 0xFFFFu), "the rest of a unit serves the system allocations", d);
+
+    /* Released: a decommit of it touches nothing. */
+    G32(pbase) = r[1];
+    G32(psize) = 0;
+    CALL(ORD_NTFREE, pbase, psize, 0x8000);
+    GP(r[1])[0x2000] = 0x5A;
+    G32(pbase) = r[1] + 0x1000;
+    G32(psize) = 0x8000;
+    st = CALL(ORD_NTFREE, pbase, psize, 0x4000);
+    snprintf(d, sizeof d, "status=0x%08X", st);
+    check(st == 0xC00000A0u && GP(r[1])[0x2000] == 0x5A,
+          "a decommit outside any allocation is refused and zeroes nothing", d);
+}
+
 static void test_pinned_contiguous(void)
 {
     char d[160];
@@ -608,6 +648,7 @@ int main(int argc, char **argv)
     xbox_kernel_bridge_init();
 
     test_virtual_memory();
+    test_reservation_granularity();
     test_pinned_contiguous();
     test_empty_strings();
     test_many_timers();

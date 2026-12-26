@@ -1684,7 +1684,21 @@ static void bridge_NtAllocateVirtualMemory(void)
      * two. This clamp is enough for a title that reserves generously and
      * commits little, and it fails loudly and later rather than silently and
      * at startup if one does not. */
-    uint32_t xbox_va = xbox_HeapAlloc(size, 4096);
+    /* A reservation starts on a 64 KB boundary and takes whole pages, as on
+     * the console, so no two share a 64 KB unit. Forza Motorsport's allocator
+     * keeps one bit per unit to tell its small-block pages from the CRT
+     * heap's; with 4 KB starts it freed blocks of the one through the other,
+     * and the decommit that followed wiped live memory. The rest of the unit
+     * serves the pool and the system allocations, which no such map covers.
+     * With no aligned room left, any page rather than a failure. */
+    size = (size + 0xFFFu) & ~0xFFFu;
+    if (!size) {
+        g_eax = 0xC0000017u; /* STATUS_NO_MEMORY: rounded past 4 GB */
+        return;
+    }
+    uint32_t xbox_va = xbox_HeapAlloc(size, 0x10000);
+    if (!xbox_va)
+        xbox_va = xbox_HeapAlloc(size, 4096);
     if (!xbox_va && (alloc_type & 0x2000) && !(alloc_type & 0x1000)) {
         /* A pure reservation too big for the heap. Take it from the mapped
          * space above RAM, where it costs no heap and the pages are distinct.
@@ -1987,6 +2001,17 @@ static void bridge_free_guest_pages(uint32_t base_ptr, uint32_t size_ptr,
         xbox_HeapFree(page_base);          /* ignores what it never handed out */
         releases++;
     } else {
+        /* In no live block: nothing of the caller's to give up. Zeroing the
+         * range all the same wiped whatever lived further on in it. */
+        if (!left) {
+            g_eax = 0xC00000A0u;            /* STATUS_MEMORY_NOT_ALLOCATED */
+            if (refused++ < 8) {
+                fprintf(stderr, "  [KERNEL] NtFreeVirtualMemory: base=0x%08X size=%u "
+                        "decommit outside any allocation refused\n", base, size);
+                fflush(stderr);
+            }
+            return;
+        }
         /* FreeSize 0 means "the whole region from here". */
         if (!size)
             size = left;
@@ -1994,7 +2019,7 @@ static void bridge_free_guest_pages(uint32_t base_ptr, uint32_t size_ptr,
         if (end > mapped || end < page_base)
             end = mapped;
         /* Never past the block: its neighbour belongs to someone else. */
-        if (left && end - page_base > left)
+        if (end - page_base > left)
             end = page_base + left;
         size = end - page_base;
         if (size)
