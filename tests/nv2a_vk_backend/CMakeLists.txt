@@ -70,6 +70,8 @@ vk_test(nv2a-vk-blank-both TEST_SCENE=0-8,17-19,22 TEST_BLANK=2)
 # OpenGL takes over: no Vulkan driver at the start, and a device lost between two frames.
 vk_test(nv2a-vk-none TEST_CASE=none VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json)
 vk_test(nv2a-vk-lost TEST_CASE=lost)
+# GPU memory that runs out: everything is made again, and after a few times OpenGL takes over.
+vk_test(nv2a-vk-short TEST_CASE=short RECOMP_GPU_VK_VALIDATE=1)
 # A driver the player chose (host_vk_open): one that works, one that does not and one that cannot be opened, the last two
 # ending on the system's; the same pixels, and what the app reads afterwards (<id>.status).
 if(NOT APPLE AND NOT ANDROID)

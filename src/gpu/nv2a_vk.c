@@ -2109,6 +2109,8 @@ static void gpu_time(void)
     was = now;
 }
 
+static int memory_short(void);
+
 static void vk_flip(void)
 {
     s_zc.r = NULL;
@@ -2144,6 +2146,13 @@ static void vk_flip(void)
             next();
         return;
     }
+    if (memory_short()) {
+        void (*next)(void) = s_on_lost;
+        nv2a_vk_uninstall();
+        if (next)
+            next();
+        return;
+    }
     if (s_after_flip)
         s_after_flip();             /* last: another back end may be the one registered now */
 }
@@ -2168,6 +2177,36 @@ static void vk_state(int op)
         nv_vk_geom_drop();
         (void)submit();
     }
+}
+
+/* GPU memory ran out during the frame, so something of it was not drawn: every surface goes to guest memory, everything
+ * is freed, and the next frames make again what they need. 1 when that no longer helps (TIGHT_TIMES within TIGHT_FRAMES
+ * of each other): OpenGL is to go on, from guest memory. */
+enum { TIGHT_TIMES = 4, TIGHT_FRAMES = 1800 };
+static struct { uint32_t n, at; } s_tight;
+
+static int memory_short(void)
+{
+    static long fake = -2;
+
+    if (fake == -2) {               /* RECOMP_GPU_FAKE_RESET=<frame>,oom, as for OpenGL */
+        const char *f = getenv("RECOMP_GPU_FAKE_RESET");
+        fake = f && strstr(f, "oom") ? strtol(f, NULL, 10) : -1;
+    }
+    if (fake >= 0 && s_frame == (uint32_t)fake)
+        host_vk_fail_memory(8);
+    if (!host_vk_short())
+        return 0;
+    s_tight.n = s_tight.n && s_frame - s_tight.at < TIGHT_FRAMES ? s_tight.n + 1 : 1;
+    s_tight.at = s_frame;
+    fprintf(stderr, "  [GPUVK] out of GPU memory at frame %u: %s\n", s_frame,
+            s_tight.n < TIGHT_TIMES ? "everything is freed and made again as needed" : "again, OpenGL goes on");
+    vk_state(NV2A_BACKEND_STATE_FLUSH);
+    vk_state(NV2A_BACKEND_STATE_DROP);
+    host_vk_img_free(&s_aa);
+    host_vk_settle();
+    (void)host_vk_short();          /* the flush's own */
+    return s_tight.n >= TIGHT_TIMES;
 }
 
 /* ---- start --------------------------------------------------------------- */
@@ -2292,6 +2331,7 @@ void nv2a_vk_uninstall(void)
     memset(&s_pass, 0, sizeof s_pass);
     memset(&s_on, 0, sizeof s_on);
     memset(&s_st, 0, sizeof s_st);
+    memset(&s_tight, 0, sizeof s_tight);
     s_clear_layout = VK_NULL_HANDLE;
     s_clear_vs = s_clear_fs = VK_NULL_HANDLE;
     s_back_next = 0;

@@ -1797,6 +1797,44 @@ static void driver_status(const char *dir, const char *want)
     remove(path);
 }
 
+/* TEST_CASE=short: GPU memory runs out. What was drawn stays, the next frame draws again; over and over, OpenGL goes on. */
+static int out_of_memory(void)
+{
+    Nv2aSurface a = surf(0x100000, 64, 32, 256, 4, 0x0128), b = surf(0x140000, 64, 32, 256, 4, 0x0128);
+    int i;
+
+    setenv("RECOMP_GPU", "vulkan", 1);
+    if (!nv2a_gpu_install_from_env() || !vk.device)
+        return skip("no Vulkan device");
+    clear(a, 0xF0, 0xFF112233u, 0);
+    s_be->flip();
+    host_vk_fail_memory(1);
+    clear(b, 0xF0, 0xFF445566u, 0);                 /* its image is refused */
+    s_be->flip();
+    CHECK(vk.device && !host_vk_dead());
+    keep("kept", &a);
+    CHECK(s_pic[0][0].px[5] == 0xFF112233u);
+    clear(b, 0xF0, 0xFF445566u, 0);
+    keep("made again", &b);
+    CHECK(s_pic[0][1].px[5] == 0xFF445566u);
+    for (i = 0; i < 8 && vk.device; i++) {
+        clear(a, 0xF0, 0xFF000000u | (uint32_t)i, 0);
+        s_be->flip();
+        host_vk_fail_memory(1);
+        clear(surf(0x180000 + (uint32_t)i * 0x40000, 64, 32, 256, 4, 0x0128), 0xF0, 0xFF778899u, 0);
+        s_be->flip();
+    }
+    CHECK(!vk.device && i == 3 && s_be != NULL);    /* the fourth time */
+    CHECK(strcmp(getenv("RECOMP_GPU"), "1") == 0);
+    keep("kept by OpenGL", &a);
+    CHECK(s_pic[0][2].px[5] == (0xFF000000u | (uint32_t)(i - 1)));
+    clear(b, 0xF0, 0xFF0A0B0Cu, 0);
+    keep("drawn by OpenGL", &b);
+    CHECK(s_pic[0][3].px[5] == 0xFF0A0B0Cu);
+    printf("short: %d validation errors%s\n", host_vk_errors(), s_fail ? ": FAILED" : "");
+    return s_fail;
+}
+
 int main(void)
 {
     const char *which = getenv("TEST_CASE"), *dir = getenv("TEST_PICTURES"), *only = getenv("TEST_SCENE");
@@ -1818,6 +1856,8 @@ int main(void)
         return kept();
     if (which && strcmp(which, "switch") == 0)
         return switched();
+    if (which && strcmp(which, "short") == 0)
+        return out_of_memory();
     if (which) {
         int lost = strcmp(which, "lost") == 0;
         setenv("RECOMP_GPU", "vulkan", 1);
