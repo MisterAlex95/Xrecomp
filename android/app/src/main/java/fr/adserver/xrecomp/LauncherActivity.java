@@ -1785,7 +1785,7 @@ public class LauncherActivity extends Activity {
      */
     private LinearLayout listTemplate() {
         LinearLayout h = new Widgets.ListSplit(this, LIST_W, DESC_MIN_W);
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new Widgets.FadingScroll(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
         scroll.setClipChildren(false);
@@ -6087,7 +6087,7 @@ public class LauncherActivity extends Activity {
             Widgets.PillButton retry = pill(buttons, Icon.RESET,
                                             getString(cancelled ? R.string.PREPARE_RESUME : R.string.PREPARE_RETRY),
                                             true, this::startPrepare);
-            pill(buttons, Icon.COPY, getString(R.string.SHARE_LOG), false, this::shareLog);
+            pill(buttons, Icon.SHARE, getString(R.string.SHARE_LOG), false, this::shareLog);
             if (PrepareProtocol.FAILED.equals(s.state) && CrashReport.available(this)) {   // not a queued one
                 pill(buttons, null, getString(R.string.REPORT_BUTTON), false, this::reportPrepare);
                 autoReportPrepare();
@@ -6098,7 +6098,7 @@ public class LauncherActivity extends Activity {
             if (Theme.newUi && companion != null) {   // the bottom screen: what went wrong, and the way on
                 pageTiles.clear();
                 companion.prepareLine(null);
-                pageTiles.add(new PagePanel.Tile(Icon.COPY, getString(R.string.SHARE_LOG), null, () -> fromPanel(this::shareLog)));
+                pageTiles.add(new PagePanel.Tile(Icon.SHARE, getString(R.string.SHARE_LOG), null, () -> fromPanel(this::shareLog)));
                 pageTiles.add(new PagePanel.Tile(Icon.BACK, getString(R.string.HINT_BACK), null, () -> fromPanel(this::back)));
                 companionPage(prepTid() == null ? title : prepTid(), retry);
                 companion.home(title, getString(cancelled ? R.string.PREPARE_CANCELLED_HEAD : R.string.PREPARE_FAILED_HEAD),

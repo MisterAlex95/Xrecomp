@@ -247,4 +247,18 @@ public class NewUiTest {
             assertTrue(GamePalette.contrast(t[GamePalette.ACCENT], t[GamePalette.ACCENT_FACE]) >= 4.5);
         }
     }
+
+    /** A value a little too long for its tile is narrowed, not cut; a much longer one is cut inside the tile. */
+    @Test
+    public void squeezeStaysInside() {
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setTextSize(34);
+        float full = p.measureText("Comme Android");
+        assertEquals("Comme Android", Widgets.squeeze("Comme Android", p, full * 0.9f));
+        assertTrue(p.measureText("Comme Android") <= full * 0.9f);
+        String cut = Widgets.squeeze("Comme Android", p, full * 0.4f);
+        assertTrue(cut.endsWith("\u2026") && p.measureText(cut) <= full * 0.4f);
+        assertEquals("Oui", Widgets.squeeze("Oui", p, full));
+        assertEquals(1, p.getTextScaleX(), 0);
+    }
 }

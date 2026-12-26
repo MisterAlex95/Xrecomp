@@ -128,7 +128,7 @@
     <string name="CMP_BEFORE">Avant : origine</string>
     <string name="CMP_AFTER">Après : %1$s</string>
     <string name="CMP_YOURS">vos réglages</string>
-    <string name="CMP_REAL">Image de ce jeu, simulation</string>
+    <string name="CMP_REAL">Ce jeu, simulation</string>
     <string name="CMP_EXAMPLE">Exemple, pas ce jeu</string>
     <string name="CMP_BEFORE_SHORT">Avant</string>
     <string name="CMP_AFTER_SHORT">Après</string>
@@ -153,11 +153,11 @@
     <string name="PANEL_MUTE">Couper</string>
     <string name="PANEL_UNMUTE">Remettre</string>
     <string name="PANEL_NOT_HERE">Indisponible</string>
-    <string name="PANEL_SAVE_IN">Sauver dans quel emplacement ?</string>
-    <string name="PANEL_LOAD_FROM">Charger quel emplacement ?</string>
+    <string name="PANEL_SAVE_IN">Sauver à quelle place ?</string>
+    <string name="PANEL_LOAD_FROM">Charger quelle place ?</string>
     <string name="PANEL_HOLD_REPLACE">Maintenir : remplacer</string>
     <string name="PANEL_HOLD_LOAD">Maintenir : charger</string>
-    <string name="PANEL_SLOT">Emplacement %1$d</string>
+    <string name="PANEL_SLOT">Place %1$d</string>
     <string name="PANEL_CLOSE">Fermer</string>
     <string name="PANEL_DRAWS">%1$s · %2$d dessins</string>
     <string name="PANEL_MINUTES">%1$d min</string>

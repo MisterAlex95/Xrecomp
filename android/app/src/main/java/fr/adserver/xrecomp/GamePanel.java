@@ -184,18 +184,18 @@ final class GamePanel extends CompanionPanel {
             title = game.title();
             hue = game.hue();
             // Saving is what the panel is for; a game that cannot: its menu.
-            main(states ? SAVE : MENU, X, 380, states ? Widgets.Icon.COPY : Widgets.Icon.SORT,
+            main(states ? SAVE : MENU, X, 380, states ? Widgets.Icon.SAVE : Widgets.Icon.SORT,
                  states ? R.string.PANEL_SAVE : R.string.PANEL_MENU).accent = true;
             Button b = main(states ? LOAD : SAVE, X + 380 + GAP, WIDE - 380 - GAP, null,
                             states ? R.string.PANEL_LOAD : R.string.PANEL_SAVE);
             missing(b, states);
-            missing(round(FAST, Kind.TAP, 0, Widgets.Icon.ARROW, R.string.PANEL_FAST), fast);
+            missing(round(FAST, Kind.TAP, 0, Widgets.Icon.FAST, R.string.PANEL_FAST), fast);
             round(SCREENSHOT, Kind.TAP, 1, Widgets.Icon.CAMERA, R.string.PANEL_SCREENSHOT);
             round(SOUND, Kind.TAP, 2, Widgets.Icon.SOUND, R.string.PANEL_SOUND);
             if (states)
                 round(MENU, Kind.TAP, 3, Widgets.Icon.SORT, R.string.PANEL_MENU);
             else
-                missing(round(LOAD, Kind.TAP, 3, Widgets.Icon.RESET, R.string.PANEL_LOAD), false);
+                missing(round(LOAD, Kind.TAP, 3, Widgets.Icon.LOAD, R.string.PANEL_LOAD), false);
             round(LAUNCHER, Kind.TAP, 4, Widgets.Icon.HOME, R.string.PANEL_LAUNCHER);
             round(PERF, Kind.TOGGLE, 5, Widgets.Icon.BARS, R.string.PANEL_PERF).on = perf;
             round(SHARE_LOG, Kind.TAP, 6, Widgets.Icon.SHARE, R.string.PANEL_LOG);

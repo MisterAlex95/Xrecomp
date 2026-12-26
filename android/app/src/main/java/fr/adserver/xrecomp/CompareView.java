@@ -233,13 +233,14 @@ final class CompareView extends View {
 
     /** A dark plate with s at the top; its width. */
     private float chip(Canvas c, String s, float x, float y, float room, boolean right) {
-        s = Widgets.fit(s, tag, room - 40);
+        s = Widgets.squeeze(s, tag, room - 40);
         float tw = tag.measureText(s) + 36;
         t.set(right ? x - tw : x, y, right ? x : x + tw, y + 54);
         face.setColor(0xC00B100E);
         c.drawRoundRect(t, 12, 12, face);
         tag.setColor(right ? 0xFFC9CCC6 : 0xFFFFFFFF);
         c.drawText(s, t.left + 18, y + 37, tag);
+        tag.setTextScaleX(1);
         return tw;
     }
 
