@@ -1747,6 +1747,7 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
         }
     nv2a_gl_shader_key(ps, rs, tex, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;
+    key.flat = pb ? pb->flat : 0;
     kind = (rt ? NV_VK_COLOR : 0) | (d ? NV_VK_DEPTH : 0);
     st = nv_vk_pipe(&key, rs, b->prim, rt ? rt->l.bpp : 4, kind, pb ? &prog.in : NULL, &pipe);
     if (st == HOST_VK_NO_VS)
@@ -2174,7 +2175,7 @@ static void vk_state(int op)
 static Nv2aBackend s_backend = {
     vk_clear, vk_draw, vk_flip,
     NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_CULL | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME
-        | NV2A_BACKEND_CAP_PROGRAM,
+        | NV2A_BACKEND_CAP_PROGRAM | NV2A_BACKEND_CAP_FLAT_FIRST,
     vk_zpass_read, vk_zpass_end, vk_zpass_resolve, vk_draw_program, vk_zpass_flush,
     vk_state
 };

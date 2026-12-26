@@ -622,8 +622,8 @@ static void emit_io_gl(Sb *b, const Nv2aGlShaderKey *k)
 {
     uint32_t st;
 
-    sb(b, "in vec4 v_d0;\nin vec4 v_d1;\nin float v_fog;\n"
-          "in vec4 v_t0;\nin vec4 v_t1;\nin vec4 v_t2;\nin vec4 v_t3;\n");
+    sb(b, "%sin vec4 v_d0;\n%sin vec4 v_d1;\nin float v_fog;\n"
+          "in vec4 v_t0;\nin vec4 v_t1;\nin vec4 v_t2;\nin vec4 v_t3;\n", k->flat ? "flat " : "", k->flat ? "flat " : "");
     for (st = 0; st < 4; st++)
         sb(b, "uniform %s u_t%u;\n", sampler_type(k->tex_kind[st]), st);
     sb(b, "uniform vec2 u_tscale[4];\nuniform vec4 u_c0[8];\nuniform vec4 u_c1[8];\n"
@@ -649,8 +649,8 @@ static void emit_io_vk(Sb *b, const Nv2aGlShaderKey *k)
     uint32_t st;
 
     sb(b, "#version 450\n"
-          "layout(location = 0) in vec4 v_d0;\nlayout(location = 1) in vec4 v_d1;\n"
-          "layout(location = 2) in float v_fog;\n");
+          "layout(location = 0) %sin vec4 v_d0;\nlayout(location = 1) %sin vec4 v_d1;\n"
+          "layout(location = 2) in float v_fog;\n", k->flat ? "flat " : "", k->flat ? "flat " : "");
     for (st = 0; st < 4; st++)
         sb(b, "layout(location = %u) in vec4 v_t%u;\n", 3 + st, st);
     for (st = 0; st < 4; st++)

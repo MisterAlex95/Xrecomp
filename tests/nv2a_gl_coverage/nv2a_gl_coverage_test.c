@@ -15,6 +15,7 @@
  *   4. a point sprite: a 2x2 texture over an 8x8 point, texel (0,0) in the
  *      point's top left quarter;
  *   5. vertex-program points and lines (the GLSL vertex program path);
+ *  5b. flat shading, every primitive, against the executor's transform;
  *   6. none of it is counted as unsupported; the CPU rasteriser draws no
  *      point and counts one.
  *
@@ -864,6 +865,78 @@ int main(int argc, char **argv)
                s_st.vsh_draws - draws0);
         CHECK(count(0x00FFFFu, 9, 49, 11, 51) == 4 && count(0x00FFFFu, 0, 0, W, H) == 4);
         CHECK(count(0xFF00FFu, 14, 30, 52, 31) == 38);
+        m(0x1E94, 0);
+    }
+
+    /* 5b. Flat shading: every primitive kind with its first and its last
+     * vertex giving the colour, a vertex program's batch and a fixed-function
+     * one, drawn by the back end's flat shaders and then with the executor
+     * transforming (the back end's flat capability off): the same picture.
+     * Only quads coloured by their last vertex are left to the executor. */
+    {
+        static const uint32_t prog[2][4] = {
+            { 0, (1u << 21) | (0u << 9) | 0x1Bu, 2u << 26, (0xFu << 12) | (1u << 11) | (0u << 3) },
+            { 0, (1u << 21) | (3u << 9) | 0x1Bu, 2u << 26, (0xFu << 12) | (1u << 11) | (3u << 3) | 1u },
+        };
+        static const uint8_t prims[7][2] = { { 5, 6 }, { 6, 6 }, { 7, 5 }, { 8, 4 }, { 9, 6 }, { 10, 5 }, { 4, 3 } };
+        static const float fan[5][2] = { { 12, 12 }, { 52, 8 }, { 56, 40 }, { 30, 56 }, { 8, 44 } };
+        static uint32_t pic[W * H];
+        const uint32_t cap = s_backend.caps & NV2A_BACKEND_CAP_FLAT_LAST;
+        uint32_t k, w, p, first, prg, i, x, y, on_gpu = 0, diff = 0, lit = 0;
+
+        CHECK(cap != 0);
+        m(0x1E9C, 0);
+        for (k = 0; k < 2; k++)
+            for (w = 0; w < 4; w++)
+                m(0x0B00 + 4 * w, prog[k][w]);
+        m(0x1EA0, 0);
+        m(0x037C, 0x1D00);                   /* SET_SHADE_MODE flat */
+        for (prg = 0; prg < 2; prg++)
+            for (first = 0; first < 2; first++)
+                for (p = 0; p < 7; p++) {
+                    const int round = prims[p][0] == 7 || prims[p][0] == 8 || prims[p][0] == 10;
+                    uint32_t draws = s_st.vsh_draws, bad = 0, seen = 0;
+
+                    m(0x1E94, prg ? 2 : 0);
+                    m(0x09FC, first);        /* SET_PROVOKING_VERTEX */
+                    for (i = 0; i < prims[p][1]; i++) {
+                        float fx = round ? fan[i][0] : 8.0f + 24.0f * (float)(i / 2);
+                        float fy = round ? fan[i][1] : i & 1 ? 52.0f : 10.0f;
+                        vtx(i, prg ? fx : nx(fx), prg ? fy : ny(fy), prg ? 100.0f : 0.5f,
+                            0xFF200040u + 0x1F2800u * i, 0, 0);
+                    }
+                    clear_black();
+                    draw(prims[p][0], 0, prims[p][1]);
+                    readback();
+                    draws = s_st.vsh_draws - draws;
+                    on_gpu += draws;
+                    CHECK(draws == (prims[p][0] == 8 && !first ? 0u : 1u));
+                    for (y = 0; y < H; y++)
+                        for (x = 0; x < W; x++)
+                            pic[y * W + x] = px(x, y);
+                    s_backend.caps &= ~cap;
+                    draws = s_st.vsh_draws;
+                    clear_black();
+                    draw(prims[p][0], 0, prims[p][1]);
+                    readback();
+                    s_backend.caps |= cap;
+                    CHECK(s_st.vsh_draws == draws);
+                    for (y = 0; y < H; y++)
+                        for (x = 0; x < W; x++) {
+                            bad += pic[y * W + x] != px(x, y);
+                            seen += (px(x, y) & 0xFFFFFFu) != 0;
+                        }
+                    if (bad || !seen)
+                        printf("5b. primitive %u, %s vertex, %s: %u pixels differ, %u drawn\n", prims[p][0],
+                               first ? "first" : "last", prg ? "program" : "fixed function", bad, seen);
+                    diff += bad;
+                    lit += seen;
+                    CHECK(seen > 0);
+                }
+        printf("5b. flat shading: %u of 28 batches on the GPU, %u of %u pixels differ\n", on_gpu, diff, lit);
+        CHECK(on_gpu == 26 && diff == 0);
+        m(0x037C, 0x1D01);
+        m(0x09FC, 0);
         m(0x1E94, 0);
     }
 

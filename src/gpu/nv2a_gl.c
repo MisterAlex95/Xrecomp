@@ -2709,6 +2709,8 @@ static GlVsh *vsh_get(const Nv2aProgramBatch *pb, uint64_t fmt)
     uint64_t h = (pb->hash ^ (fmt * 0xC2B2AE3D27D4EB4Full)) | 1;
     uint32_t i, slot = (uint32_t)h & (NV_GL_MAX_VSH - 1);
     GlVsh *v = NULL;
+    const uint32_t flags = NV2A_GL_VSH_RENDER | (NV2A_GL_ES ? 0u : NV2A_GL_VSH_CLIP_DISTANCE)
+                           | (pb->flat ? NV2A_GL_VSH_FLAT : 0u);
 
     for (i = 0; i < NV_GL_MAX_VSH; i++) {
         GlVsh *c = &s_vsh[(slot + i) & (NV_GL_MAX_VSH - 1)];
@@ -2727,14 +2729,8 @@ static GlVsh *vsh_get(const Nv2aProgramBatch *pb, uint64_t fmt)
     v->hash = h;
     v->count = pb->ins_count;
     v->fmt = fmt;
-    if (!(pb->ffp
-          ? nv2a_gl_vsh_ffp_body(pb->ffp, NV2A_GL_ES ? NV2A_GL_VSH_RENDER
-                                                     : NV2A_GL_VSH_RENDER | NV2A_GL_VSH_CLIP_DISTANCE,
-                                 fmt, body, sizeof body, NULL)
-          : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count,
-                                 NV2A_GL_ES ? NV2A_GL_VSH_RENDER
-                                            : NV2A_GL_VSH_RENDER | NV2A_GL_VSH_CLIP_DISTANCE,
-                                 fmt, body, sizeof body, NULL))
+    if (!(pb->ffp ? nv2a_gl_vsh_ffp_body(pb->ffp, flags, fmt, body, sizeof body, NULL)
+                  : nv2a_gl_vsh_body_fmt(pb->ins, pb->ins_count, flags, fmt, body, sizeof body, NULL))
         || !(v->src = strdup(body))) {
         v->failed = 1;
         return NULL;
@@ -5553,6 +5549,7 @@ static int gl_draw_program(const Nv2aSurface *s, const Nv2aBatch *b)
         return 1;                   /* skipped: drawn by nobody */
     nv2a_gl_shader_key(ps, rs, kind, &key);
     key.point_sprite = b->prim == NV2A_PRIM_POINTS && b->point_sprite;
+    key.flat = pb->flat;
     if (key.bump_src[1] | key.bump_src[2] | key.bump_src[3])
         s_st.bump_draws++;
     p = prog_get(&key, vsh);
@@ -6562,7 +6559,7 @@ static void gl_state(int op)
 static Nv2aBackend s_backend = {
     gl_clear, gl_draw, gl_flip,
     NV2A_BACKEND_CAP_PIXEL | NV2A_BACKEND_CAP_CULL | NV2A_BACKEND_CAP_PROGRAM
-        | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME
+        | NV2A_BACKEND_CAP_POINTS_LINES | NV2A_BACKEND_CAP_VOLUME | NV2A_BACKEND_CAP_FLAT_LAST
         | (NV2A_GL_ES ? NV2A_BACKEND_CAP_ZPASS_ANY : 0u),   /* GL_ANY_SAMPLES_PASSED */
     gl_zpass_read, gl_zpass_end, gl_zpass_resolve, gl_draw_program, gl_zpass_flush,
     gl_state
