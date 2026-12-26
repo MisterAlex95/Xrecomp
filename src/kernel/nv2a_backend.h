@@ -315,6 +315,7 @@ typedef struct {
  *             ambient, diffuse, specular colours
  *   c[114 + 4 s + k] stage s's texgen plane k (S, T, R, Q)
  *   c[130 + 4 s + r] stage s's texture matrix, row r
+ *   c[146], c[147] SET_MATERIAL_EMISSION front, back, with amb_vc
  * Inputs: v0 the position; v[nrm] the normal, v[col] the colour (D3DCOLOR
  * as r, g, b, a), v[spc] the specular colour, v[wgt] the blend weights,
  * v[tex[s]] stage s's coordinates, each only when its bit is in
@@ -340,6 +341,7 @@ typedef struct {
                                      * linear, 3 sphere map, 4 reflection, 5 normal */
     uint32_t texgen_inf;            /* SET_TEXGEN_VIEW_MODEL: infinite viewer */
     uint32_t texmat[4];             /* SET_TEXTURE_MATRIX_ENABLE */
+    uint32_t emi_vc;                /* SET_COLOR_MATERIAL: emission from v[col] */
 } Nv2aFfpKey;
 
 typedef struct {

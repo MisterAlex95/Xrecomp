@@ -247,6 +247,23 @@ int main(void)
         CHECK(s_got[0].d0[3] != 0.75f);      /* alpha from the vertex (colour material) */
     }
     CHECK(same_three_ways(G * G - G, "lit, draw arrays"));
+    /* The emission: from the vertex, then what the ambient from the vertex is
+     * multiplied by, which without a light is the whole colour. */
+    m(0x0298, 1);
+    CHECK(same_three_ways(0, "lit, emission from the vertex"));
+    mf(0x03A8, 1.0f); mf(0x03AC, 0.5f); mf(0x03B0, 1.0f);
+    m(0x0298, 1u << 2);
+    CHECK(same_three_ways(0, "lit, ambient from the vertex times the emission"));
+    m(0x03BC, 0);
+    CHECK(same_three_ways(0, "ambient from the vertex, no light"));
+    for (i = 0; i < 3; i++) {
+        uint32_t c = 0;
+        float want, scene[3] = { 0.05f, 0.04f, 0.03f }, em[3] = { 1.0f, 0.5f, 1.0f };
+        memcpy(&c, s_mem + COL + 4 * s_idx[s_nidx - 1], 4);
+        want = scene[i] + em[i] * (float)(c >> (16 - 8 * i) & 0xFF) / 255.0f;
+        CHECK(fabsf(s_got[s_ngot - 1].d0[i] - want) < 1e-4f && want > scene[i]);
+    }
+    m(0x03BC, 1 | 2u << 4 | 2u << 6 | 1u << 10);
     m(0x0298, 0);                            /* colour material off */
     CHECK(same_three_ways(0, "lit, no colour material"));
     m(0x0314, 0);

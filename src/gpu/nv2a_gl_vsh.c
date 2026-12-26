@@ -462,6 +462,10 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
                   "  vec3 pw = bk ? c[55].xyz : c[54].xyz;\n"
                   "  vec3 ve = vec3(0.0, 0.0, 1.0);\n"
                   "  vec3 l, h, amb, dif, sp; float d, att, ndl, ndh, pf, s, f, den;\n");
+        if (has_col && k->emi_vc)
+            sb(&body, "  col.rgb = vc.rgb;\n");
+        if (has_col && k->amb_vc)
+            sb(&body, "  col.rgb += vc.rgb * (bk ? c[147].rgb : c[146].rgb);\n");
         if (spc && k->local_eye)
             sb(&body, "  ve = ffp_unit(c[56].xyz / (c[56].w != 0.0 ? c[56].w : 1.0) - e.xyz);\n");
         for (i = 0; i < k->nlights && i < 8; i++) {

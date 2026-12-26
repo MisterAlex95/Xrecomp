@@ -465,10 +465,14 @@ static float ffp_trial(int t, uint32_t feat, int run)
     }
     m(0x03BC, mask);
     /* Colour material: ambient, diffuse from v[col]; specular 0..2. */
-    m(0x0298, (uint32_t)(t & 3) << 2 | (uint32_t)((t >> 2) & 1) << 4
+    m(0x0298, (uint32_t)(t % 5 == 4) | (uint32_t)(t & 3) << 2 | (uint32_t)((t >> 2) & 1) << 4
               | ((feat & FT_SPECULAR) ? (uint32_t)(t % 3) << 6 : 0u));
     for (k = 0; k < 3; k++)
         mf(0x0A10 + 4 * k, frand(0, 0.3f));
+    for (k = 0; k < 3; k++) {                              /* emission, front and back */
+        mf(0x03A8 + 4 * k, 0.15f * (float)((t + k) % 4));
+        mf(0x17B0 + 4 * k, 0.1f * (float)((t + k) % 5));
+    }
     mf(0x03B4, frand(0, 1));
     mf(0x0A20, frand(-2, 2)); mf(0x0A24, frand(-2, 2)); mf(0x0A28, frand(0, 1));
     ffp_trial_reset();

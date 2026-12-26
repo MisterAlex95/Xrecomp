@@ -689,6 +689,7 @@ static int method_modelled(uint32_t m)
         || m == 0x039C || m == 0x03A0 || m == 0x03B4 || m == 0x03BC
         || (m >= 0x0480 && m < 0x04C0)                  /* MODEL_VIEW_MATRIX0 */
         || (m >= 0x0A10 && m < 0x0A1C)                  /* SCENE_AMBIENT_COLOR */
+        || (m >= 0x03A8 && m < 0x03B4) || (m >= 0x17B0 && m < 0x17BC)   /* (BACK_)MATERIAL_EMISSION */
         || m == 0x1E6C                                  /* SHADOW_DEPTH_FUNC */
         || (m >= 0x1000 && m < 0x1400                   /* lights: colours, range, */
             && ((m & 0x7F) < 0x18 || (m & 0x7F) == 0x24 /* direction, position, */
@@ -2967,6 +2968,12 @@ static int batch_is_ffp(void)
  *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
  * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
  *
+ * With COLOR_MATERIAL's ambient from the vertex, D3D cannot fold it: the
+ * scene's ambient light is then in SET_MATERIAL_EMISSION and the vertex colour
+ * times it is added (xemu vsh-ff.c). It is all there is in a title that bakes
+ * its light into the vertices: Ninja Gaiden Black's rocks, lit by no light,
+ * were black. The emission from the vertex takes the scene ambient's place.
+ *
  * ponytail: normals go through the model-view matrix itself rather than the
  * inverse transpose (exact for rotations and uniform scale), no specular, no
  * spot cones, no back-face colours, no skinning. Add them when a mesh looks
@@ -3043,6 +3050,10 @@ static int lit_color(uint32_t index, float out[4])
     }
 
     out[0] = reg_f(0x0A10); out[1] = reg_f(0x0A14); out[2] = reg_f(0x0A18);
+    for (i = 0; have_vc && i < 3; i++) {
+        if ((colmat & 3) == 1) out[i] = vc[i];
+        if (((colmat >> 2) & 3) == 1) out[i] += vc[i] * reg_f(0x03A8 + 4 * (uint32_t)i);
+    }
     for (i = 0; i < NV_LIGHTS; i++) {
         uint32_t kind = (mask >> (2 * i)) & 3, b = 0x1000 + (uint32_t)i * 0x80;
         float l[3], att = 1.0f, ndl, amb[3], dif[3];
@@ -3159,8 +3170,8 @@ enum {
 static struct {
     FfpAttr pos, nrm, col, spc, wgt, tex[4];
     float   m[16], off[3], aa_sx, aa_sy;
-    int     lit, flip, amb_vc, dif_vc, nlights;
-    float   mv[12], scene[3], alpha;
+    int     lit, flip, emi_vc, amb_vc, dif_vc, nlights;
+    float   mv[12], scene[3], alpha, emis[3], bemis[3];   /* SET_(BACK_)MATERIAL_EMISSION */
     FfpLight light[NV_LIGHTS];
     /* XBA-306. eye: an eye-space position and normal are needed (lighting,
      * texgen); skin_n matrices blended by v1, the last weight 1 - the
@@ -3314,6 +3325,7 @@ static void ffp_batch_begin(void)
     if (!s_ffp.lit)
         return;
     s_ffp.flip = ffp_flip_normals();
+    s_ffp.emi_vc = (colmat & 3) == 1;
     s_ffp.amb_vc = ((colmat >> 2) & 3) == 1;
     s_ffp.dif_vc = ((colmat >> 4) & 3) == 1;
     s_ffp.spc_src = (int)((colmat >> 6) & 3);           /* 1 diffuse, 2 specular colour */
@@ -3330,6 +3342,10 @@ static void ffp_batch_begin(void)
         s_ffp.spow[k] = reg_f(0x09E0 + 4 * (uint32_t)k);   /* SET_SPECULAR_PARAMS L, M, N */
         s_ffp.bspow[k] = reg_f(0x1E28 + 4 * (uint32_t)k);  /* _BACK */
         s_ffp.bscene[k] = reg_f(0x17A0 + 4 * (uint32_t)k); /* SET_BACK_SCENE_AMBIENT_COLOR */
+    }
+    for (k = 0; k < 3; k++) {
+        s_ffp.emis[k] = reg_f(0x03A8 + 4 * (uint32_t)k);
+        s_ffp.bemis[k] = reg_f(0x17B0 + 4 * (uint32_t)k);
     }
     s_ffp.balpha = reg_f(0x17AC);                       /* SET_BACK_MATERIAL_ALPHA */
     for (k = 0; k < 4; k++)
@@ -3466,6 +3482,10 @@ static int ffp_batch_lit(uint32_t index, const float e[4], const float n0[3], fl
     }
 
     out[0] = scene[0]; out[1] = scene[1]; out[2] = scene[2];
+    for (i = 0; have_vc && i < 3; i++) {
+        if (s_ffp.emi_vc) out[i] = vc[i];
+        if (s_ffp.amb_vc) out[i] += vc[i] * (back ? s_ffp.bemis[i] : s_ffp.emis[i]);
+    }
     for (i = 0; i < s_ffp.nlights; i++) {
         const FfpLight *L = &s_ffp.light[i];
         float l[3], h[3] = { 0.0f, 0.0f, 0.0f }, att = 1.0f, ndl, amb[3], dif[3];
@@ -5883,7 +5903,7 @@ static const char *ffp_gpu_unmodelled(void)
 
 /* The fixed-function state as constants (Nv2aFfpKey's layout), with change
  * stamps for the back end's sync. */
-#define NV_FFPC 146
+#define NV_FFPC 148
 static float s_ffpc[NV2A_VSH_CONSTANTS][4];
 static uint64_t s_ffpc_stamp[NV2A_VSH_CONSTANTS], s_ffpc_serial;
 static Nv2aFfpKey s_ffpk;
@@ -5959,7 +5979,12 @@ static uint32_t ffp_program_state(void)
     if (!s_ffp.lit)
         return inputs;
     s_ffpk.flip = (uint32_t)s_ffp.flip;
+    s_ffpk.emi_vc = (uint32_t)s_ffp.emi_vc;
     s_ffpk.amb_vc = (uint32_t)s_ffp.amb_vc;
+    if (s_ffp.amb_vc) {
+        ffpc_set(146, s_ffp.emis[0], s_ffp.emis[1], s_ffp.emis[2], 0.0f);
+        ffpc_set(147, s_ffp.bemis[0], s_ffp.bemis[1], s_ffp.bemis[2], 0.0f);
+    }
     s_ffpk.dif_vc = (uint32_t)s_ffp.dif_vc;
     s_ffpk.two_side = (uint32_t)s_ffp.two_side;
     s_ffpk.nlights = (uint32_t)s_ffp.nlights;

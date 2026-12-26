@@ -178,7 +178,11 @@ ambient into `SCENE_AMBIENT_COLOR`, so the hardware sum is
 colour = scene_ambient + Σ atten_i · (ambient_i + diffuse_i · max(0, N·L_i))
 ```
 
-in eye space, alpha from `SET_MATERIAL_ALPHA`. The registers are read from a
+in eye space, alpha from `SET_MATERIAL_ALPHA`. When `SET_COLOR_MATERIAL` takes
+the ambient from the vertex, D3D leaves the scene's ambient light in
+`SET_MATERIAL_EMISSION`, and vertex colour × emission is added: all the light a
+mesh with baked vertex lighting gets (Ninja Gaiden Black's rocks). Its emission
+field, when it names the vertex, puts the vertex colour in `scene_ambient`'s place. The registers are read from a
 mirror of the last value written to every 3D-class method (`s_reg`), because
 lights and material colours are the kind of state the executor does not model
 one field at a time. Normals go through the model-view matrix itself rather than
