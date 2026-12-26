@@ -103,12 +103,20 @@ final class GameLanguage {
         return GameStore.launchedRom(c) != null ? GameStore.launchedTitleId(c) : currentTitleId(c);
     }
 
-    /** The chosen game's title ID (8 hex digits), or null when there is no game or its XBE cannot be read. */
+    /**
+     * The chosen game's title ID (8 hex digits), or null when there is no game or its XBE cannot be read. A disc image
+     * played in place (XBA-126) has no default.xbe beside it to read: its ID is the one the launcher read from the
+     * image and stored with the launch (GameStore.rememberLaunch), as long as no ROM's key took its place. Without it
+     * the game ran with no settings of its own, no cheats, and unseen by the library check.
+     */
     static String currentTitleId(Context c) {
         String dir = GameStore.chosenDir(c);
         if (dir == null)
             return null;
-        File xbe = GameStore.findXbe(new File(dir));
+        File game = new File(dir);
+        if (game.isFile())
+            return GameStore.launchedRom(c) == null ? GameStore.launchedTitleId(c) : null;
+        File xbe = GameStore.findXbe(game);
         return xbe == null ? null : Pack.xbeTitleId(xbe);
     }
 }

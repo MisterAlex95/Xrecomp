@@ -339,6 +339,25 @@ public class ConsoleVideoTest {
         assertEquals("4D5300D1", GameLanguage.runningTitleId(c));
     }
 
+    /** A disc image played in place: the title ID the launch stored, and the library check's run sees it. */
+    @Test
+    public void titleIdOfADiscImage() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        File iso = new File(c.getFilesDir(), "roms/Game.iso");
+        TestSupport.write(iso, new byte[] { 0 });
+        GameStore.rememberLaunch(c, iso.getPath(), "Game", "4D5300D1");
+        assertEquals("4D5300D1", GameLanguage.currentTitleId(c));
+        assertEquals("4D5300D1", GameLanguage.runningTitleId(c));
+        File run = LibraryCheck.runDir(c.getFilesDir(), "4D5300D1");
+        LibraryCheck.writeCurrent(c.getFilesDir(), "4D5300D1", run, System.currentTimeMillis() + 60_000);
+        assertTrue(LibraryCheck.currentEnv(c.getFilesDir(), GameLanguage.currentTitleId(c), System.currentTimeMillis(),
+                                           null).containsKey("RECOMP_STATUS"));
+        LibraryCheck.clearCurrent(c.getFilesDir());
+        assertTrue(GameStore.rememberRomLaunch(c, "/sdcard/roms/quest.gba", "Pocket Quest", GBA));
+        assertEquals(GBA, GameLanguage.runningTitleId(c));
+        assertEquals("a ROM's key is not the image's", null, GameLanguage.currentTitleId(c));
+    }
+
     /**
      * The picture the in-game menu sends live: the game's value, else recomp.cfg's, else the runtime's default (scale
      * aspect, the GBA's filter nearest and the others linear, no shader, the preset's own strength); a game's « »
