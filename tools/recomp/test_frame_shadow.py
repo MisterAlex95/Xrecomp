@@ -196,6 +196,7 @@ HARNESS = r'''
 #define RECOMP_GENERATED_CODE
 #include "recomp_types.h"
 #include <stdio.h>
+#include <stdlib.h>
 ptrdiff_t g_xbox_mem_offset;
 RECOMP_TLS RecompCpu g_cpu = { .r_eflags = 0x202u };
 recomp_flat_dispatch_t g_recomp_flat;

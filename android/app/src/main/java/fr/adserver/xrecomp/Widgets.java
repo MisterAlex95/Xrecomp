@@ -24,6 +24,7 @@ import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
@@ -102,6 +103,64 @@ final class Widgets {
         @Override
         protected int getBottomPaddingOffset() {
             return getPaddingBottom();
+        }
+    }
+
+    /** A column of text that is never cut at the bottom, in the new interface: its text narrows its size, step by step
+     * down to MIN, until the column holds in the height it is given. */
+    static final class FitColumn extends android.widget.LinearLayout {
+        private static final float STEP = 0.96f, MIN = 0.72f;
+
+        FitColumn(Context c) {
+            super(c);
+            setOrientation(VERTICAL);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int room = MeasureSpec.getSize(hs);
+            if (Theme.newUi && MeasureSpec.getMode(hs) != MeasureSpec.UNSPECIFIED && room > 0) {
+                int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                super.onMeasure(ws, free);
+                for (float k = STEP; k >= MIN && getMeasuredHeight() > room; k *= STEP) {
+                    for (int i = 0; i < getChildCount(); i++)
+                        if (getChildAt(i) instanceof TextView) {
+                            TextView t = (TextView)getChildAt(i);
+                            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * STEP);
+                        }
+                    super.onMeasure(ws, free);
+                }
+            }
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    /** The footer's line: one line, or, in the new interface, two smaller ones when it does not hold in one. */
+    static final class NoteText extends TextView {
+        private boolean two;
+
+        NoteText(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int room = MeasureSpec.getSize(ws) - getCompoundPaddingLeft() - getCompoundPaddingRight();
+            if (Theme.newUi && MeasureSpec.getMode(ws) != MeasureSpec.UNSPECIFIED && (two || getMaxLines() == 1)) {
+                lines(false);
+                if (getPaint().measureText(getText().toString()) > room)
+                    lines(true);
+            }
+            super.onMeasure(ws, hs);
+        }
+
+        private void lines(boolean twice) {
+            if (two == twice)
+                return;
+            two = twice;
+            setSingleLine(!twice);
+            setMaxLines(twice ? 2 : 1);
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, twice ? Theme.T_HINT : Theme.T_BODY);
         }
     }
 
@@ -1340,11 +1399,19 @@ final class Widgets {
          * (« This game ») counts too: it sits left of the value, or after it under the label when stacked.
          */
         private boolean stacked(float x, float right) {
-            if (cycler == null || (subtitle != null && !subtitle.isEmpty()))
+            if (subtitle != null && !subtitle.isEmpty())
+                return false;
+            boolean tagged = badge != null && !badge.isEmpty();
+            if (cycler == null && (!Theme.newUi || tagged))   // a row that opens something, with its state: as a setting
                 return false;
             float col = Math.max(valueP.measureText(value), valueReserve);
-            float tag = badge != null && !badge.isEmpty() ? badgeP.measureText(badge) + Theme.S2 : 0;
-            return titleP.measureText(title) > right - 2 * (ARROW + ARROW_GAP) - col - tag - Theme.S4 - x;
+            float tag = tagged ? badgeP.measureText(badge) + Theme.S2 : 0;
+            return titleP.measureText(title) > right - arrowRoom() - col - tag - Theme.S4 - x;
+        }
+
+        /** What a setting's two arrows take at the right edge; a row that is not one has none. */
+        private float arrowRoom() {
+            return cycler != null ? 2 * (ARROW + ARROW_GAP) : 0;
         }
 
         boolean stackedForTest() {
@@ -1356,8 +1423,7 @@ final class Widgets {
          * focused.
          */
         private void drawStacked(Canvas c, float x, float right, float h, float t) {
-            float arrows = 2 * (ARROW + ARROW_GAP);
-            float avail = Math.max(10, right - arrows - x);
+            float avail = Math.max(10, right - arrowRoom() - x);
             Paint.FontMetrics tf = titleP.getFontMetrics(), vf = valueP.getFontMetrics();
             float titleH = -tf.ascent, valueH = -vf.ascent, gap = Theme.S1 / 2f;
             float top = (h - (titleH + gap + valueH + vf.descent)) / 2;
@@ -1376,6 +1442,8 @@ final class Widgets {
                 badgeP.setColor(dim ? Theme.TEXT_FAINT : badgeColor);
                 c.drawText(fit(badge, badgeP, Math.max(0, x + avail - bx)), bx, vy, badgeP);
             }
+            if (cycler == null)
+                return;
             float cy = h / 2, lx = right - ARROW - ARROW_GAP - ARROW;
             if (t > 0.01f && !dim) {
                 chevP.setColor(Theme.alpha(Theme.ACCENT, t));

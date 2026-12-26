@@ -976,7 +976,7 @@ public class LauncherActivity extends Activity {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottomLeft = rowLayout();
         bottomLeft.setGravity(Gravity.CENTER_VERTICAL);
-        note = Theme.oneLine(Theme.text(this, Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
+        note = Theme.oneLine(Theme.styled(new Widgets.NoteText(this), Theme.T_BODY, Theme.REGULAR, Theme.TEXT_DIM));
         note.setGravity(Gravity.CENTER_VERTICAL);
         noteDot = new ShapeDrawable(new OvalShape());
         noteDot.setBounds(0, 0, 14, 14);
@@ -1796,7 +1796,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(LIST_W, MATCH);
         sl.leftMargin = -Theme.ROW_INSET;
         h.addView(scroll, sl);
-        desc = column();
+        desc = new Widgets.FitColumn(this);
         desc.setPadding(0, Theme.S3, 0, 0);
         LinearLayout.LayoutParams dl = lp(0, MATCH, 1);
         dl.leftMargin = DESC_GAP;

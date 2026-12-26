@@ -5,6 +5,7 @@ CMake, then a title prepared with a fake failing cmake first on PATH, and run)."
 
 import json
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -258,7 +259,7 @@ def test_windows_mingw_gcc_against_a_mingw_runtime():
 def test_xba_host_names_a_cross_build_host():
     assert rt.host_id(env={"XBA_HOST": "windows-x86_64"}) == "windows-x86_64"
     assert rt.host_id("Linux", "x86_64", env={"XBA_HOST": "windows-x86_64"}) == "linux-x86_64"
-    assert rt.host_id(env={}) == rt.host_id("Linux", "x86_64") or sys.platform != "linux"
+    assert rt.host_id(env={}) == rt.host_id("Linux", platform.machine()) or sys.platform != "linux"
 
 
 def test_cmake_parallel_leaves_cmake_build_parallel_level_alone():

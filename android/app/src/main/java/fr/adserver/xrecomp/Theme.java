@@ -251,7 +251,10 @@ final class Theme {
 
     /** A text view in design pixels. */
     static TextView text(Context c, float size, Typeface face, int color) {
-        TextView t = new TextView(c);
+        return styled(new TextView(c), size, face, color);
+    }
+
+    static TextView styled(TextView t, float size, Typeface face, int color) {
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
         t.setTypeface(face);
         t.setTextColor(color);
