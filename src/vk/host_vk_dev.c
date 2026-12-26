@@ -863,6 +863,8 @@ static int instance_make(PFN_vkGetInstanceProcAddr gipa, char *why, size_t n)
             (PFN_vkDestroyDebugUtilsMessengerEXT)gipa(vk.instance, "vkDestroyDebugUtilsMessengerEXT");
         if (mk)
             mk(vk.instance, &mi, NULL, &s_messenger);
+        fprintf(stderr, "  [GPUVK] validation %s\n", s_messenger ? "on: silence means no fault found"
+                                                              : "layer loaded, but it cannot report here");
     }
     return 1;
 }
