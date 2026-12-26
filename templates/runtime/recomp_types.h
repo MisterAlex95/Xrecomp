@@ -826,6 +826,11 @@ uint32_t xbox_NvRasterAt(uint32_t va);
  * the runtime decodes. size: 1, 2 or 4 bytes. */
 uint32_t recomp_apu_read(uint32_t va, unsigned size);
 void     recomp_apu_write(uint32_t va, uint32_t value, unsigned size);
+/* A store through a pointer in a function that holds an APU register's address. */
+#define RECOMP_APU_ST32(va, value) do { \
+    uint32_t _apu_va = (uint32_t)(va), _apu_v = (uint32_t)(value); \
+    if (_apu_va - 0xFE800000u < 0x30000u) recomp_apu_write(_apu_va, _apu_v, 4); \
+    else MEM32(_apu_va) = _apu_v; } while (0)
 
 /* A branch the generated code expects never to take: the divide error below,
  * and other faults the CPU would raise. */

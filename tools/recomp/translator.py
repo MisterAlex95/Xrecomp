@@ -638,10 +638,30 @@ def _mark_poll_loops(bb, stmts):
 
 
 # A register of the APU at a constant address: _fmt_mem writes it as the signed
-# number. Up to 0xFE82FFFF the runtime traps the accesses (a host fault each,
+# number, or in hex when the operand is an address of the image's or a moffs. Up to 0xFE82FFFF the runtime traps the accesses (a host fault each,
 # microseconds); above lie the DSPs' memories, plain RAM.
-_APU_REG = re.compile(r"(?<![A-Za-z0-9_&])MEM(8|16|32)\((-\d+)\)")
-_APU_REG_WRITE = re.compile(r"MEM(8|16|32)\((-\d+)\) = ([^;]*);")
+_APU_REG = re.compile(r"(?<![A-Za-z0-9_&])MEM(8|16|32)\((-\d+|0xFE8[0-2][0-9A-F]{4}u?)\)")
+_APU_REG_WRITE = re.compile(r"MEM(8|16|32)\((-\d+|0xFE8[0-2][0-9A-F]{4}u?)\) = ([^;]*);")
+# A store through a pointer, in a function that holds an APU register's address.
+_APU_PTR_WRITE = re.compile(r"MEM32\((e(?:ax|bx|cx|dx|si|di)(?: \+ -?(?:0x)?[0-9A-Fa-f]+)?)\) = ([^;]*);(\s*(?:/\*.*\*/)?)$")
+
+
+def _apu_va(text):
+    return int(text.rstrip("u"), 0) & 0xFFFFFFFF
+
+
+def _holds_apu_address(instructions):
+    """Whether the function has a register of the APU's address as a value (a
+    pointer it walks: DirectSound writes a voice's fifteen filter words so)."""
+    return any(op.type == "imm" and 0xFE800000 <= op.imm & 0xFFFFFFFF < 0xFE830000
+               for insn in instructions if insn.mnemonic in ("mov", "push", "add", "lea")
+               for op in insn.operands)
+
+
+def _apu_pointer(stmt):
+    """A 32-bit store through a register, checked for an APU register first."""
+    m = _APU_PTR_WRITE.match(stmt)
+    return f"RECOMP_APU_ST32({m[1]}, {m[2]});{m[3]}" if m else stmt
 
 
 def _direct_apu(stmt):
@@ -650,12 +670,12 @@ def _direct_apu(stmt):
     stores that fault. DirectSound's register code is all of this shape. A
     statement of any other shape is left as it is: the trap serves it."""
     code, sep, note = stmt.partition("/*")
-    if "MEM" not in code or not any(0xFE800000 <= int(a) & 0xFFFFFFFF < 0xFE830000
+    if "MEM" not in code or not any(0xFE800000 <= _apu_va(a) < 0xFE830000
                                     for _, a in _APU_REG.findall(code)):
         return stmt
 
     def read(m):
-        va = int(m[2]) & 0xFFFFFFFF
+        va = _apu_va(m[2])
         if not 0xFE800000 <= va < 0xFE830000:
             return m[0]
         return f"recomp_apu_read(0x{va:08X}u, {int(m[1]) // 8})"
@@ -663,14 +683,14 @@ def _direct_apu(stmt):
     head = ""
     w = _APU_REG_WRITE.match(code)
     if w:
-        va = int(w[2]) & 0xFFFFFFFF
+        va = _apu_va(w[2])
         value = _APU_REG.sub(read, w[3])
         if 0xFE800000 <= va < 0xFE830000:
             head = f"recomp_apu_write(0x{va:08X}u, (uint32_t)({value}), {int(w[1]) // 8});"
         else:
             head = f"MEM{w[1]}({w[2]}) = {value};"
         code = code[w.end():]
-    if re.search(r"MEM(?:8|16|32)\(-\d+\)\s*(?:=(?!=)|\+\+|--|[-+*/&|^]=|<<=|>>=)|(?:\+\+|--)MEM", code):
+    if re.search(r"MEM(?:8|16|32)\((?:-\d+|0xFE8[0-2][0-9A-F]{4}u?)\)\s*(?:=(?!=)|\+\+|--|[-+*/&|^]=|<<=|>>=)|(?:\+\+|--)MEM", code):
         return stmt
     return head + _APU_REG.sub(read, code) + sep + note
 
@@ -3447,6 +3467,7 @@ class FunctionTranslator:
         # Esp loads that leave for another stack, a fiber or coroutine switch
         # (XBA-101). Set before anything lifts, so no other function inherits
         # them; their locals are declared with the others below.
+        apu_pointer = _holds_apu_address(instructions)
         switch_sites = stack_switch_sites(instructions)
         self.lifter.stack_switch_sites = frozenset(switch_sites)
         self.lifter.stack_switch_carried = any(i.is_ret for i in instructions)
@@ -4021,7 +4042,8 @@ class FunctionTranslator:
 
             first = len(lines)
             for stmt in stmts:
-                lines.append(f"    {_direct_apu(stmt)}")
+                stmt = _direct_apu(stmt)
+                lines.append(f"    {_apu_pointer(stmt) if apu_pointer else stmt}")
             last = bb.instructions[-1] if bb.instructions else None
             block_lines[bb.start] = (first, len(lines),
                                      bool(last and (last.is_branch or last.is_ret)))
