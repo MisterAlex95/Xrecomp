@@ -727,9 +727,12 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
                /* The depth clamp (Nv2aRenderState.depth_clamp): u_vp.w to
                 * u_xf.w, 0 without one. Per vertex, and not behind the eye. */
                "  if (u_xf.w > 0.0 && p.w > 0.0) p.z = clamp(p.z, u_vp.w, u_xf.w);\n"
+               "  float zn = %s;\n"
+               /* On the far plane but for the rounding: GLES and Vulkan would
+                * cut it. Burnout 3's screens lie at 16777216 of 16777215. */
+               "  if (zn > 1.0 && (zn < 1.000001 || u_xf.w > 0.0)) zn = 1.0;\n"
                "  gl_Position = vec4((p.x * u_vp.x - 1.0) * p.w,\n"
-               "                     (p.y * u_vp.y - 1.0) * p.w,\n"
-               "                     (%s) * p.w, p.w);\n",
+               "                     (p.y * u_vp.y - 1.0) * p.w, zn * p.w, p.w);\n",
            vk ? "(p.z - u_xf.z) * u_vp.z" : "(p.z - u_xf.z) * u_vp.z - 1.0");
         if (flags & NV2A_GL_VSH_CLIP_DISTANCE)
             sb(&b, "  gl_ClipDistance[0] = (p.z - u_xf.z) * p.w;\n");

@@ -869,6 +869,22 @@ int main(int argc, char **argv)
                s_st.vsh_draws - draws0);
         CHECK(count(0x00FFFFu, 9, 49, 11, 51) == 4 && count(0x00FFFFu, 0, 0, W, H) == 4);
         CHECK(count(0xFF00FFu, 14, 30, 52, 31) == 38);
+
+        /* A quad one step past the far plane (2^24 of 2^24 - 1, what float
+         * rounding leaves of "at the far plane") is drawn whole, with a depth
+         * clamp in the driver or without. */
+        {
+            static const float at[6][2] = { { 8, 8 }, { 40, 8 }, { 8, 24 }, { 40, 8 }, { 40, 24 }, { 8, 24 } };
+            clear_black();
+            for (w = 0; w < 6; w++)
+                vtx(w, at[w][0], at[w][1], 16777216.0f, 0xFF00FF00u, 0, 0);
+            draws0 = s_st.vsh_draws;
+            draw(5, 0, 6);                   /* TRIANGLES */
+            readback();
+            printf("5. program quad on the far plane: %u of 512 pixels\n", count(0x00FF00u, 0, 0, W, H));
+            CHECK(s_st.vsh_draws == draws0 + 1);
+            CHECK(count(0x00FF00u, 0, 0, W, H) == 512);
+        }
         m(0x1E94, 0);
     }
 
