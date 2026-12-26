@@ -1320,7 +1320,9 @@ static void rnd_ffp(Nv2aFfpKey *k, uint32_t streams)
     k->texgen_inf = rnd(2);
 }
 
-static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, int ffp)
+/* flat: triangles coloured by one vertex, the first index here; OpenGL takes the last (NV2A_BACKEND_CAP_FLAT_*), so
+ * its triangles are turned, as the executor turns them. */
+static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, int ffp, int flat)
 {
     float zmax = (s.format >> 4 & 0xF) == 1 ? 65535.0f : 16777215.0f;
     static float attrs[64][16][4], packed[64 * 64], imm[16][4];
@@ -1407,6 +1409,16 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         }
         for (k = 0; k < pb.index_count; k++)
             index[k] = (uint16_t)rnd(pb.vertex_count);
+        if (flat && b.prim == NV2A_PRIM_TRIANGLES) {
+            pb.flat = 1;
+            pb.hash ^= 0x5BD1E995ull << 8;  /* another shader than the smooth one */
+            for (k = 0; (s_be->caps & NV2A_BACKEND_CAP_FLAT_LAST) && k < pb.index_count; k += 3) {
+                uint16_t first = index[k];
+                index[k] = index[k + 1];
+                index[k + 1] = index[k + 2];
+                index[k + 2] = first;
+            }
+        }
         pb.indices = index;
         b.state = &s_rs;
         b.pixel = &p;
@@ -1449,12 +1461,13 @@ static void scene_programs(void)
 
     s_rs.zeta_va = 0x300000;
     ground(s);
-    program_batches("vertex programs", s, R_CLIP | R_DEPTH, 120, 0);
+    program_batches("vertex programs", s, R_CLIP | R_DEPTH, 120, 0, 0);
     rnd_textures(R_NEAREST);
-    program_batches("vertex programs, combiners", s, R_CULL | R_RC | R_DEPTH, 60, 0);
+    program_batches("vertex programs, combiners", s, R_CULL | R_RC | R_DEPTH, 60, 0, 0);
+    program_batches("vertex programs, flat", s, R_CLIP | R_DEPTH, 60, 0, 1);
     s_rs.zeta_va = 0x380000;
     ground(h);
-    program_batches("vertex programs, 16-bit", h, R_CLIP | R_DEPTH, 60, 0);
+    program_batches("vertex programs, 16-bit", h, R_CLIP | R_DEPTH, 60, 0, 0);
     s_rs.zeta_va = 0;
 }
 
@@ -1466,7 +1479,8 @@ static void scene_ffp(void)
     s_rs.zeta_va = 0x300000;
     ground(s);
     for (i = 0; i < 3; i++)
-        program_batches("fixed function", s, R_CLIP | R_DEPTH, 48, 1);
+        program_batches("fixed function", s, R_CLIP | R_DEPTH, 48, 1, 0);
+    program_batches("fixed function, flat", s, R_CLIP | R_DEPTH, 48, 1, 1);
     s_rs.zeta_va = 0;
 }
 
