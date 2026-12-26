@@ -118,6 +118,7 @@ final class Poster {
         text.setColor(0xFFF4F6F5);
         Paint.FontMetrics fm = text.getFontMetrics();
         c.drawText(initials, f.left + f.width() * 0.44f - text.measureText(initials) / 2,
-                   f.centerY() - (fm.ascent + fm.descent) / 2, text);
+                   f.top + f.height() * (Theme.portrait && f.width() > f.height() ? 0.42f : 0.5f)
+                       - (fm.ascent + fm.descent) / 2, text);
     }
 }

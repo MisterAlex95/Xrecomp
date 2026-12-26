@@ -1829,6 +1829,7 @@ public class LauncherActivity extends Activity {
 
     /** The description column: text, and an extra paragraph in its colour (a warning, a path), either may be null. */
     private void describe(String text, String extra, int extraColor) {
+        storageHint(R.string.HINT_CHOOSE);
         if (mosaicSays) {
             explain(text, extra, extraColor);
             String said = text == null ? "" : text.replace("\n\n", " ");
@@ -10662,7 +10663,7 @@ public class LauncherActivity extends Activity {
             describe(getString(R.string.LIB_ST_FOOTER));
         }
         storageMeasureLater(all);
-        addHint("A", R.string.LIB_ST_HINT_DELETE, this::clickFocused);
+        addHint("A", R.string.HINT_CHOOSE, this::clickFocused);   // a stored thing says Delete (storageRow)
         addHint("B", R.string.HINT_BACK, this::back);
         if (gameRunning())
             setNote(getString(R.string.LIB_RUNNING_NOTE, runningTitle()), NOTE_INFO);
@@ -10735,8 +10736,15 @@ public class LauncherActivity extends Activity {
             String extra = saves ? getString(R.string.LIB_ST_SAVES_FOOTER) : TextUtils.join("\n", paths);
             describe(r.description + (saves && !paths.isEmpty() ? "\n\n" + TextUtils.join("\n", paths) : ""),
                      extra, saves ? Theme.WARN : Theme.TEXT_DIM);
+            storageHint(R.string.LIB_ST_HINT_DELETE);
         });
         return r;
+    }
+
+    /** What A does on the focused row of Storage: opens or moves saves, or deletes a stored thing. */
+    private void storageHint(int label) {
+        if (screen == Screen.STORAGE && hints.getChildCount() > 0)
+            ((Widgets.Hint)hints.getChildAt(0)).setLabel(getString(label));
     }
 
     /** The sizes of items not measured yet, on a worker (an imported copy can be gigabytes), then a refresh. */

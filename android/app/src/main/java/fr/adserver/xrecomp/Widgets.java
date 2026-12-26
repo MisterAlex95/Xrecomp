@@ -280,7 +280,8 @@ final class Widgets {
         private void drawCover(Canvas c, float w, float h) {
             c.save();
             c.clipRect(coverR);
-            poster.fill(c, coverR, cover, coverHue, coverText);
+            // On a square stage the title and its buttons run over the poster's initials: the bands alone there.
+            poster.fill(c, coverR, cover, coverHue, !Theme.portrait && w < 1.3f * h ? "" : coverText);
             c.restore();
             RectF r = coverR;
             paint.setShader(coverSide);
@@ -1307,6 +1308,21 @@ final class Widgets {
             String ti = fit(title, titleP, avail);
             Paint.FontMetrics tf = titleP.getFontMetrics();
             if (subtitle == null || subtitle.isEmpty()) {
+                if (Theme.newUi && !ti.equals(title)) {   // a question longer than its row: whole, over two lines
+                    float size = titleP.getTextSize();
+                    titleP.setTextSize(size * 0.84f);
+                    String[] l = twoLines(title, titleP, avail);
+                    Paint.FontMetrics lf = titleP.getFontMetrics();
+                    float line = (lf.descent - lf.ascent) * 0.95f, y = h / 2 - (lf.ascent + lf.descent) / 2;
+                    if (l[1] == null) {
+                        c.drawText(l[0], x, y, titleP);
+                    } else {
+                        c.drawText(l[0], x, y - line / 2, titleP);
+                        c.drawText(l[1], x, y + line / 2, titleP);
+                    }
+                    titleP.setTextSize(size);
+                    return;
+                }
                 c.drawText(ti, x, h / 2 - (tf.ascent + tf.descent) / 2, titleP);
                 return;
             }

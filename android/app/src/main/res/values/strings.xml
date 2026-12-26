@@ -336,7 +336,7 @@
 
     <!-- Home (the console-style hero) -->
     <string name="CHIP_RUNNING">Running</string>
-    <string name="HOME_LEAD_READY">In the game, Back opens the game menu (settings, quit). Saves stay on this device.</string>
+    <string name="HOME_LEAD_READY">In the game, Back opens the menu (settings, quit). Your saves stay here.</string>
     <string name="HOME_LEAD_PREPARE">Made once, here on the device, from your own copy: then Play starts at once.</string>
     <string name="HOME_LEAD_PREPARING">Preparing your game. You can leave the app: it carries on in the background.</string>
     <string name="HOME_LEAD_FAILED">The preparation stopped on an error. See why, then retry from where it stopped.</string>
