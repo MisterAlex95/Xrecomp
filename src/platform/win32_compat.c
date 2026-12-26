@@ -33,6 +33,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #include <limits.h>
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
@@ -379,6 +382,8 @@ typedef struct w32_object {
     LPTHREAD_START_ROUTINE start;
     LPVOID          start_param;
     int             priority;
+    int             host_tid;    /* Linux: the kernel's id for it, 0 until it runs; under lock */
+    int             niced, nice0;   /* its nice value was raised, from nice0 */
     PAPCFUNC        apc_func[W32_MAX_APC];
     ULONG_PTR       apc_data[W32_MAX_APC];
     int             apc_count;
@@ -1697,6 +1702,60 @@ static void thread_attr_init(pthread_attr_t *attr, size_t requested)
     pthread_attr_setstacksize(attr, thread_stack_size(requested));
 }
 
+/* A thread below normal priority gives way to the others, as the console's
+ * scheduler has it: there the lower one does not run at all while a higher
+ * one can. It matters where the title's threads share one host core (arm64,
+ * RECOMP_GUEST_CPUS): Jet Set Radio Future parks a thread at -16 in a loop
+ * that only counts idle time, and at equal weight that loop took half of the
+ * main thread's core. Linux and Android nice values, 25 % a step: about a
+ * quarter of a normal thread's share, a tenth, and 1.5 % for idle; never 0, so
+ * a lock such a thread holds is still given back. Priorities above normal
+ * change nothing (they need a privilege). RECOMP_THREAD_PRIORITY=0: off.
+ * Under o->lock. */
+static void thread_nice_apply(w32_object *o)
+{
+#if defined(__linux__)
+    static int on = -1;
+    int want = o->priority >= THREAD_PRIORITY_NORMAL ? 0
+             : o->priority == THREAD_PRIORITY_BELOW_NORMAL ? 5
+             : o->priority > THREAD_PRIORITY_IDLE ? 10 : 19;
+
+    if (on < 0) {
+        const char *e = getenv("RECOMP_THREAD_PRIORITY");
+        on = !(e && *e == '0');
+    }
+    if (!on || !o->host_tid || o->exited || (!want && !o->niced))
+        return;
+    if (!o->niced) {
+        struct rlimit rl;
+        errno = 0;
+        o->nice0 = getpriority(PRIO_PROCESS, (id_t)o->host_tid);
+        if (errno)
+            return;
+        /* Back up again later needs RLIMIT_NICE (Android's apps have it): a
+         * thread that could not come back is left alone, but for an idle one. */
+        if (want != 19 && (getrlimit(RLIMIT_NICE, &rl) != 0
+                           || (rl.rlim_cur != RLIM_INFINITY && (long)rl.rlim_cur < 20 - o->nice0)))
+            return;
+    }
+    if (want < o->nice0)
+        want = o->nice0;
+    if (setpriority(PRIO_PROCESS, (id_t)o->host_tid, want) == 0)
+        o->niced = want != o->nice0;
+#else
+    (void)o;
+#endif
+}
+
+static int host_thread_id(void)
+{
+#if defined(__linux__)
+    return (int)syscall(SYS_gettid);
+#else
+    return 0;
+#endif
+}
+
 static void *thread_trampoline(void *arg)
 {
     w32_object *o = (w32_object *)arg;
@@ -1721,6 +1780,9 @@ static void *thread_trampoline(void *arg)
     pthread_mutex_lock(&o->lock);
     while (o->suspend_count > 0)
         pthread_cond_wait(&o->gate, &o->lock);
+    o->host_tid = host_thread_id();
+    if (o->priority < THREAD_PRIORITY_NORMAL)     /* set before it ran */
+        thread_nice_apply(o);
     pthread_mutex_unlock(&o->lock);
 
     DWORD rc = o->start ? o->start(o->start_param) : 0;
@@ -1872,8 +1934,15 @@ BOOL TerminateThread(HANDLE h, DWORD exitCode)
 BOOL SetThreadPriority(HANDLE h, int priority)
 {
     w32_object *o = (h == PSEUDO_CURRENT_THREAD) ? self_thread_obj() : obj_from_handle(h);
-    if (o && o->kind == K_THREAD) o->priority = priority;
-    return TRUE;   /* real RT priorities need privileges; tracked only */
+    if (o && o->kind == K_THREAD) {
+        pthread_mutex_lock(&o->lock);
+        o->priority = priority;
+        if (!o->host_tid && o == self_thread_obj())    /* a thread not made here */
+            o->host_tid = host_thread_id();
+        thread_nice_apply(o);
+        pthread_mutex_unlock(&o->lock);
+    }
+    return TRUE;
 }
 
 int GetThreadPriority(HANDLE h)

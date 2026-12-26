@@ -49,6 +49,21 @@ static int failures = 0;
 
 #define CS_THREADS 8
 #define CS_ITERS   2000
+#if defined(__linux__)
+/* Counts its own turns on the first core the process may use. */
+typedef struct { volatile unsigned long n; volatile int stop; } prio_spin;
+static DWORD WINAPI prio_spin_thread(LPVOID arg)
+{
+    prio_spin *p = (prio_spin *)arg;
+    DWORD_PTR mine = 0, sys = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &mine, &sys);
+    SetThreadAffinityMask(GetCurrentThread(), mine & (~mine + 1));
+    while (!p->stop)
+        p->n++;
+    return 0;
+}
+#endif
+
 static CRITICAL_SECTION g_lazy_cs;
 static volatile int     g_go;
 static volatile long    g_counter;
@@ -355,6 +370,40 @@ int main(void)
         }
         CloseHandle(d1);
     }
+
+#if defined(__linux__)
+    /* 7a. Threads that share a core: an idle-priority one gives way to a
+     *     normal one, whether the priority came before or after it started. */
+    {
+        int late;
+        for (late = 0; late < 2; late++) {
+            prio_spin busy = { 0 }, idle = { 0 };
+            HANDLE h[2];
+            h[0] = CreateThread(NULL, 0, prio_spin_thread, &busy, CREATE_SUSPENDED, NULL);
+            h[1] = CreateThread(NULL, 0, prio_spin_thread, &idle, CREATE_SUSPENDED, NULL);
+            if (!late)
+                SetThreadPriority(h[1], THREAD_PRIORITY_IDLE);
+            ResumeThread(h[0]);
+            ResumeThread(h[1]);
+            while (!busy.n || !idle.n) usleep(1000);
+            if (late)
+                SetThreadPriority(h[1], THREAD_PRIORITY_IDLE);
+            usleep(50000);
+            {
+                unsigned long b0 = busy.n, i0 = idle.n, b, i;
+                usleep(600000);
+                b = busy.n - b0; i = idle.n - i0;
+                printf("  idle against normal on one core: %.1f %% of the turns\n", 100.0 * (double)i / (double)(b + i + 1));
+                check(b > 8 * i, late ? "idle priority set on a running thread takes effect"
+                                      : "idle priority set before a thread runs takes effect");
+            }
+            busy.stop = idle.stop = 1;
+            WaitForMultipleObjects(2, h, TRUE, 5000);
+            CloseHandle(h[0]);
+            CloseHandle(h[1]);
+        }
+    }
+#endif
 
     /* 7b. A raw pthread duplicates itself and calls ExitThread: a waiter on
      *     the duplicate wakes, with the exit code. */
