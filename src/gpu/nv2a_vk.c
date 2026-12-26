@@ -1781,7 +1781,7 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     if (b->prim == NV2A_PRIM_LINES && vk.on.wideLines)
         line = clampf(sc, 1.0f, vk.props.limits.lineWidthRange[1]);
     /* A program's batch is clipped at SET_CLIP_MIN and at the far end; the CPU has clipped the others. */
-    if (pb && rs->depth_min >= 0.0f && rs->depth_min < zmax)
+    if (pb && !rs->depth_clamp && rs->depth_min >= 0.0f && rs->depth_min < zmax)
         zmin = rs->depth_min;
     v.x = v.y = 0.0f;
     v.width = (float)w;
@@ -1809,6 +1809,8 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
         push.xf[0] = pb->aa_sx;
         push.xf[1] = pb->aa_sy;
         push.xf[2] = zmin;
+        push.vp[3] = rs->depth_min;             /* the program's clamp: unused without xf[3] */
+        push.xf[3] = rs->depth_clamp ? rs->depth_max : 0.0f;
         nv2a_gl_vsh_fog_uniform(pb->fog_enable, pb->fog_mode, pb->fog_param[0], pb->fog_param[1], push.fog);
     }
     if (!s_on.push_ok || memcmp(&s_on.push, &push, sizeof push) != 0) {

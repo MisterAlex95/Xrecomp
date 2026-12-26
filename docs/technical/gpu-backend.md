@@ -793,7 +793,13 @@ are not assumed), `oPos.w == +0` as 1, z measured from the near plane
 `SET_CLIP_MIN` (0x0394). Desktop GL clips there with `gl_ClipDistance[0]`
 and keeps depth clamp (nothing clips at the far plane, as on the CPU path);
 GLES turns depth clamp off for these draws so GL's own near plane is there;
-both use `glDepthRange(zmin/zmax, 1)` so window depth stays z/zmax. The fog
+both use `glDepthRange(zmin/zmax, 1)` so window depth stays z/zmax.
+`SET_ZMIN_MAX_CONTROL` (0x1D78) can ask for a depth clamp instead
+(`Nv2aRenderState.depth_clamp`): nothing is cut at `SET_CLIP_MIN`, and the
+shader brings each vertex in front of the eye into `SET_CLIP_MIN`..`MAX`, as
+the CPU path does (per vertex: a triangle crossing the range gets a slightly
+different slope). Forza Motorsport draws its sky, cars and full-screen copies
+this way and lost them all without it. The fog
 factor (`fog_factor`) and the colour clamp are computed in the shader. Each
 linked program keeps its own copy of `uniform vec4 c[192]` and uploads only
 the constants whose stamp is newer than its last sync. The executor skips

@@ -720,6 +720,9 @@ static size_t vsh_emit(Sb b, const char *prog, Nv2aGlVshInfo info, uint32_t flag
         sb(&b, "  vec4 p = R12;\n"
                "  if (floatBitsToUint(p.w) == 0u) p.w = 1.0;\n"
                "  p.xy *= u_xf.xy;\n"
+               /* The depth clamp (Nv2aRenderState.depth_clamp): u_vp.w to
+                * u_xf.w, 0 without one. Per vertex, and not behind the eye. */
+               "  if (u_xf.w > 0.0 && p.w > 0.0) p.z = clamp(p.z, u_vp.w, u_xf.w);\n"
                "  gl_Position = vec4((p.x * u_vp.x - 1.0) * p.w,\n"
                "                     (p.y * u_vp.y - 1.0) * p.w,\n"
                "                     (%s) * p.w, p.w);\n",

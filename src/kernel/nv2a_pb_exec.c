@@ -1421,6 +1421,15 @@ static void texture_to_backend(const Texture *t, Nv2aTexture *o)
     o->sent   = s_tex_sent[t - s_gpu.texs];
 }
 
+/* SET_ZMIN_MAX_CONTROL (0x1D78) ZCLAMP_EN, bits 4-7: 0 cuts what lies outside
+ * SET_CLIP_MIN..MAX, 1 brings its depth into the range. Forza Motorsport draws
+ * its sky with both at the far plane, and its cars and full-screen copies with
+ * a minimum they lie in front of. */
+static uint32_t depth_clamps(void)
+{
+    return ((s_reg[0x1D78 / 4] >> 4) & 0xF) == 1;
+}
+
 /* Render state in the NV2A's own values, gathered from what the executor
  * tracks and from the register mirror for what it does not (culling, the
  * depth range). */
@@ -1444,6 +1453,7 @@ static void current_render_state(Nv2aRenderState *r)
     r->zeta_va           = s_gpu.zeta_offset ? dma_resolve(s_gpu.zeta_offset) : 0;
     r->depth_min         = reg_f(0x0394);            /* SET_CLIP_MIN */
     r->depth_max         = reg_f(0x0398);            /* SET_CLIP_MAX */
+    r->depth_clamp       = depth_clamps();
     r->stencil_enable    = s_reg[0x032C / 4];        /* SET_STENCIL_TEST_ENABLE */
     r->stencil_write_mask = s_reg[0x0360 / 4];       /* SET_STENCIL_MASK */
     r->stencil_func      = s_reg[0x0364 / 4];        /* SET_STENCIL_FUNC */
@@ -5424,6 +5434,16 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
 /* [2]: the near plane in window z (SET_CLIP_MIN, see above); [0], [1]: the
  * c[59] viewport offset, scaled like the vertices. Set by xf_set_viewport(). */
 static float s_xf_o[3];
+static int s_xf_zclamp;         /* depth_clamps(), with the above */
+
+/* A vertex's window z in SET_CLIP_MIN..MAX, when the title clamps. */
+static float xf_clamp_z(float z)
+{
+    float hi = reg_f(0x0398);
+
+    if (z > hi) z = hi;
+    return z < s_xf_o[2] ? s_xf_o[2] : z;
+}
 
 static void xf_lerp(const Nv2aVshOutput *a, const Nv2aVshOutput *b, float t,
                     Nv2aVshOutput *out)
@@ -5478,7 +5498,7 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
         const char *e = getenv("RECOMP_CLIP_NEAR_Z");
         near_z = !(e && e[0] == '0');
     }
-    planes = near_z ? 2 : 1;
+    planes = near_z && !s_xf_zclamp ? 2 : 1;
     in[0] = a; in[1] = b; in[2] = c;
     /* The plane distances need only the position (xf_clip_dist on the
      * w-multiplied copy below); the whole vertex is copied only for a
@@ -5496,8 +5516,16 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
                 inside = 0;
         }
     }
-    if (inside) {
+    if (inside && !s_xf_zclamp) {
         raster_xf_triangle(a, b, c);
+        return;
+    }
+    if (inside) {
+        for (i = 0; i < 3; i++) {
+            p0[i] = *in[i];
+            p0[i].pos[2] = xf_clamp_z(p0[i].pos[2]);
+        }
+        raster_xf_triangle(&p0[0], &p0[1], &p0[2]);
         return;
     }
     for (i = 0; i < 3; i++) {
@@ -5518,6 +5546,8 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
     for (i = 0; i < n; i++)
         for (j = 0; j < 3; j++)
             p0[i].pos[j] /= p0[i].pos[3];
+    for (i = 0; s_xf_zclamp && i < n; i++)
+        p0[i].pos[2] = xf_clamp_z(p0[i].pos[2]);
     for (i = 1; i + 1 < n; i++)
         raster_xf_triangle(&p0[0], &p0[i], &p0[i + 1]);
 }
@@ -5577,7 +5607,7 @@ static int xf_clip_on(void)
         const char *e = getenv("RECOMP_CLIP_NEAR_Z");
         near_z = !(e && e[0] == '0');
     }
-    return near_z ? 2 : 1;
+    return near_z && !s_xf_zclamp ? 2 : 1;
 }
 
 static void xf_backend_vertex(const Nv2aVshOutput *v)
@@ -5586,6 +5616,8 @@ static void xf_backend_vertex(const Nv2aVshOutput *v)
     if (!o)
         return;
     backend_from_xf(v, o);
+    if (s_xf_zclamp)
+        o->z = xf_clamp_z(o->z);
     s_bcount++;
 }
 
@@ -6102,6 +6134,7 @@ static void xf_set_viewport(void)
     s_xf_o[0] = of[0] * s_gpu.aa_sx;
     s_xf_o[1] = of[1] * s_gpu.aa_sy;
     s_xf_o[2] = reg_f(0x0394);                    /* SET_CLIP_MIN */
+    s_xf_zclamp = (int)depth_clamps();
 }
 
 static void raster_batch_program(void)
@@ -8688,6 +8721,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     case 0x0354: s_gpu.depth_func = param; break; /* DEPTH_FUNC */
     case 0x0394:                                  /* SET_CLIP_MIN: the near plane */
     case 0x0398:                                  /* SET_CLIP_MAX */
+    case 0x1D78:                                  /* SET_ZMIN_MAX_CONTROL */
         break;                                    /* read from s_reg */
     case 0x035C: s_gpu.depth_mask = param; break; /* DEPTH_MASK */
     case 0x0214: s_gpu.zeta_offset = param; break;/* SURFACE_ZETA_OFFSET */

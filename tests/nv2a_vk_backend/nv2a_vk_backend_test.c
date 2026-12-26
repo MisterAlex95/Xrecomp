@@ -1355,6 +1355,8 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         rnd_pixel(&p, flags);
         if (rnd(3) == 0)
             s_rs.depth_min = rndf(0, 0.5f) * zmax;
+        s_rs.depth_clamp = i % 5 == 2;  /* no draw of the generator: the other batches stay as they were */
+        s_rs.depth_max = zmax;
         memset(&pb, 0, sizeof pb);
         memset(&b, 0, sizeof b);
         if (ffp) {

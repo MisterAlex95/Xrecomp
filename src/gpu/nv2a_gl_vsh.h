@@ -22,7 +22,7 @@
  *       SET_CLIP_MIN, the fog factor from oFog.x (the executor's fog_factor),
  *       and the varyings the fragment shaders read (v_d0, v_d1, v_fog,
  *       v_t0..v_t3). Uniforms: u_vp = (2/width, 2/height, 2/(zmax - zmin),
- *       0), u_xf = (anti-aliasing x, y, zmin, 0), u_fog (see
+ *       clamp low), u_xf = (anti-aliasing x, y, zmin, clamp high or 0), u_fog (see
  *       nv2a_gl_vsh_fog_uniform). With NV2A_GL_VSH_CLIP_DISTANCE the near
  *       plane is gl_ClipDistance[0] (desktop GL, depth clamp stays on);
  *       without it the caller turns depth clamp off and GL's own near plane

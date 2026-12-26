@@ -126,6 +126,9 @@ typedef struct {
     uint32_t cull_enable, cull_face, front_face;
     uint32_t zeta_va;                                    /* 0: no depth surface */
     float    depth_min, depth_max;                       /* SET_CLIP_MIN/MAX */
+    /* SET_ZMIN_MAX_CONTROL's ZCLAMP_EN: 1, a program's window z is brought
+     * into [depth_min, depth_max] and nothing is cut at depth_min. */
+    uint32_t depth_clamp;
     /* SET_STENCIL_*: compare function as above; ops GL_KEEP 0x1E00, GL_ZERO 0,
      * GL_REPLACE 0x1E01, GL_INCR 0x1E02, GL_DECR 0x1E03, GL_INVERT 0x150A,
      * GL_INCR_WRAP 0x8507, GL_DECR_WRAP 0x8508. Reset values GL_ALWAYS, masks

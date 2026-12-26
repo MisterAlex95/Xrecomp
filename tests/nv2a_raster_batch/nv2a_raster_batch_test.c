@@ -586,10 +586,21 @@ int main(void)
         draw_quads(0, 1);
         bad = verify(0, &drawn);
         printf("same quad with CLIP_MIN 0.5: %d pixels written\n", bad);
+        if (bad) {
+            printf("FAIL -- a quad below SET_CLIP_MIN was drawn\n");
+            return 1;
+        }
+        /* Unless SET_ZMIN_MAX_CONTROL clamps the depth: then it is drawn. */
+        m(0x1D78, 0x10);
+        clear_surface();
+        draw_quads(0, 1);
+        bad = verify(1, &drawn);
+        printf("and with the depth clamp: %d covered, %d wrong\n", drawn, bad);
+        m(0x1D78, 1);
         mf(0x0394, 0.0f);
         m(0x1E94, 0);
         if (bad) {
-            printf("FAIL -- a quad below SET_CLIP_MIN was drawn\n");
+            printf("FAIL -- a clamped quad was cut at SET_CLIP_MIN\n");
             return 1;
         }
     }
