@@ -5,6 +5,8 @@
  *   - a small target after the frame, on the frame's pitch or not: the frame;
  *   - an anti-aliased 1280x960 frame, then a small target: the frame;
  *   - a frame and an anti-aliased scene of its size, in either order: the frame;
+ *   - a frame at the address the display was pointed at, then a surface of its
+ *     pitch and size, or taller: the frame; a part of one there: the other;
  *   - before a display mode is set: linear before swizzled, then the biggest;
  *   - only a swizzled surface drawn: that one, there is nothing else. */
 #include <stddef.h>
@@ -135,6 +137,20 @@ int main(void)
     flip("the frame an anti-aliased scene went into", FRAME, 640, 480);
     draw(TARGET, SWZ(10, 9), 2560, 1024, 512);
     flip("only a swizzled surface", TARGET, 1024, 512);
+
+    nv2a_pb_set_display_address(FRAME);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 640);
+    flip("work surfaces of the frame's shape after it", FRAME, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 480);
+    draw(FRAME, LINEAR, 2560, 640, 480);
+    flip("the same before it", FRAME, 640, 480);
+    draw(TARGET, LINEAR, 2560, 640, 480);
+    flip("the title's other buffer", TARGET, 640, 480);
+    draw(FRAME, LINEAR, 2560, 320, 100);
+    draw(TARGET, LINEAR, 2560, 640, 480);
+    flip("the other buffer after a part of the first", TARGET, 640, 480);
 
     if (!s_fail)
         puts("NV2A presented surface: ok");

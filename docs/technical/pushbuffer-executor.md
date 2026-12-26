@@ -230,6 +230,8 @@ Sizes are compared without the anti-aliasing (`frame_size`), and at equal size
 the surface that has none wins: D3D may stall for the flip after the next
 anti-aliased scene is drawn, and Beyond Good & Evil then showed that scene
 instead of the frame, without the menu labels it adds to the frame.
+A whole frame at the address `AvSetDisplayMode` named (`held_is_display`) keeps its place whatever is drawn
+after it: Psychonauts copies its scene there first and then runs its glow through surfaces of the same shape.
 
 ## Index Width
 

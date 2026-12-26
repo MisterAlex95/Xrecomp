@@ -829,6 +829,27 @@ static uint32_t s_display_pitch;
 
 void nv2a_pb_set_display_pitch(uint32_t pitch) { s_display_pitch = pitch; }
 
+/* Where that mode scans out, resolved; 0: none yet. */
+static uint32_t s_display_fb;
+
+void nv2a_pb_set_display_address(uint32_t va) { s_display_fb = va; }
+
+static uint32_t dma_resolve(uint32_t offset);
+
+/* The surface held for the flip is a whole frame at the address the display
+ * was pointed at. Nothing drawn elsewhere takes its place: Psychonauts copies
+ * its scene there first, then runs its glow through surfaces of the frame's
+ * own pitch and size, or taller, and one of those was shown instead. Another
+ * buffer of the title's (drawn in a flip of its own) goes by rank and size. */
+static int held_is_display(void)
+{
+    return s_display_fb && s_display_pitch && s_gpu.drawn_pitch == s_display_pitch
+        && !((s_gpu.drawn_format >> 12) & 0xF)
+        && s_gpu.drawn_w * s_gpu.drawn_bpp >= s_display_pitch
+        && s_gpu.drawn_h * 8 >= s_gpu.drawn_w * 3      /* a field's 240 lines and up */
+        && dma_resolve(s_gpu.drawn_offset) == s_display_fb;
+}
+
 /* How likely a surface is the one a flip shows, before its size counts. The
  * display scans rows, so a swizzled surface is never on screen (0), and a
  * frame has the display mode's pitch, times the width its anti-aliasing
@@ -866,6 +887,9 @@ static void note_drawn(void)
      * left to count, its 768x768 surface became "the surface drawn" and the
      * flip presented colour offset 0 by luck of the size check below. */
     if (!surface_color_valid(1))
+        return;
+    if (!s_gpu.drawn_stale && s_gpu.drawn_offset && s_gpu.color_offset != s_gpu.drawn_offset
+        && held_is_display())
         return;
     rank = frame_rank(s_gpu.format, s_gpu.pitch);
     held = frame_rank(s_gpu.drawn_format, s_gpu.drawn_pitch);

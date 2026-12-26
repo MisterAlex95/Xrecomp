@@ -513,6 +513,10 @@ void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
  * the executor tells the frame from the title's other render targets. */
 void nv2a_pb_set_display_pitch(uint32_t pitch);
 
+/* The guest address that mode scans out, as the CPU sees it: a frame drawn
+ * there is the one shown, whatever else is drawn before the flip. */
+void nv2a_pb_set_display_address(uint32_t va);
+
 /* The surface a flip presents (FLIP_STALL): the biggest colour surface drawn
  * since the previous flip among those the display can show (linear, the
  * display mode's pitch first), as the CPU path presents it. */
