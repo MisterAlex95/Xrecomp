@@ -940,6 +940,30 @@ int main(int argc, char **argv)
         m(0x1E94, 0);
     }
 
+    /* 5c. The same vertex bytes drawn frame after frame, then rewritten between two draws of one frame: the second
+     * draw shows the new ones (Morrowind's title: the background's quad, then the text's, in one buffer). */
+    {
+        uint32_t f, i, left, right;
+
+        for (f = 0; f < 4; f++) {
+            for (i = 0; i < 4; i++)
+                vtx(i, nx(i == 1 || i == 2 ? 24 : 8), ny(i >= 2 ? 24 : 8), 0.5f, 0xFFFF0000u, 0, 0);
+            clear_black();
+            draw(8, 0, 4);
+            if (f == 3) {
+                for (i = 0; i < 4; i++)
+                    vtx(i, nx(i == 1 || i == 2 ? 56 : 40), ny(i >= 2 ? 24 : 8), 0.5f, 0xFF00FF00u, 0, 0);
+                draw(8, 0, 4);
+            }
+            s_backend.flip();
+        }
+        readback();
+        left = px(16, 16);
+        right = px(48, 16);
+        printf("5c. a buffer rewritten within a frame: %06X then %06X\n", left, right);
+        CHECK(left == 0xFF0000u && right == 0x00FF00u);
+    }
+
     /* 7. A mip chain: a 16x16 swizzled A8R8G8B8 texture with 5 levels, each
      * level one colour, drawn over 4x4 pixels (LOD 2). */
     {

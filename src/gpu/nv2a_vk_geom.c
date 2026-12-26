@@ -11,7 +11,7 @@
 
 typedef struct {
     uint32_t va, len;                   /* len 0: empty */
-    uint64_t hash;
+    uint64_t hash, probe;               /* host_hash4, host_probe4 */
     uint32_t since;                     /* the frame these bytes were first seen in */
     uint32_t checked, used;             /* frames */
     HostVkPiece kept;                     /* kept.buf: these bytes, from frame to frame */
@@ -73,6 +73,13 @@ static uint64_t hash(const uint8_t *p, uint32_t n)
     return host_hash4(p, n);
 }
 
+static uint64_t probe(const uint8_t *p, uint32_t n)
+{
+    s_st.hashed += host_probe4_bytes(n);
+    host_tally(HOST_COUNT_HASHED_BYTES, host_probe4_bytes(n));
+    return host_probe4(p, n);
+}
+
 static void sent(uint32_t n)
 {
     s_st.sent++;
@@ -101,13 +108,15 @@ int nv_vk_geom_get(const uint8_t *guest, uint32_t va, uint32_t len, uint32_t fra
         e->va = va;
         e->len = len;
         e->hash = hash(guest, len);
+        e->probe = probe(guest, len);
         e->since = frame;
         s_n++;
-    } else if (!e->kept.buf || e->checked != frame) {
+    } else if (!e->kept.buf || e->checked != frame || probe(guest, len) != e->probe) {
         h = hash(guest, len);
         if (h != e->hash) {
             forget(e);
             e->hash = h;
+            e->probe = probe(guest, len);
             e->since = frame;
             e->in = 0;
         }
