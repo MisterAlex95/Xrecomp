@@ -43,8 +43,8 @@ set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp" CACHE PATH
 # (The Android app shell has added it already, and set XBOXRECOMP_DIR.)
 if(NOT XBOXRECOMP_SHELL_TITLE)
     # Frame generation (on by default on POSIX hosts, -DXBOXRECOMP_LSFG=OFF to leave it out) links a C++20 library:
-    # CXX must be enabled at this level, which also turns the toolkit's default on.
-    if(NOT WIN32 AND (NOT DEFINED XBOXRECOMP_LSFG OR XBOXRECOMP_LSFG))
+    # CXX must be enabled at this level, which also turns the toolkit's default on. The Vulkan renderer needs it too.
+    if(NOT WIN32 AND (NOT DEFINED XBOXRECOMP_LSFG OR XBOXRECOMP_LSFG OR XBR_NV2A_VULKAN))
         enable_language(CXX)
     endif()
     add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
