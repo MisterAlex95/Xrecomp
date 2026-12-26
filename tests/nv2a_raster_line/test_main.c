@@ -17,6 +17,7 @@
 #include <time.h>
 
 uint32_t xbox_NvRasterAt(uint32_t va);
+int xbox_Nv2aPollHold(int hold, int loaded);
 
 typedef void (*recomp_func_t)(void);
 recomp_func_t recomp_lookup(unsigned int va) { (void)va; return 0; }
@@ -147,6 +148,27 @@ int main(int argc, char **argv)
         check(v >= lo && v <= lo + 1, k ? "a two-line window of the picture is met" : "a two-line window of the blank is met");
     }
     check(xbox_NvRasterAt(0x1234u) == 0x1234u, "another address is left alone");
+#ifndef _WIN32
+    /* KeTickCount goes on by milliseconds while the poll thread is away (a long draw, the frame cap's sleep). */
+    {
+        volatile uint32_t *tick = (volatile uint32_t *)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
+                                                        + xbox_GetMemoryOffset());
+        uint32_t first, last, now, steps = 0, back = 0;
+        int held = xbox_Nv2aPollHold(1, 0);
+        first = last = *tick;
+        end = now_s() + 0.2;
+        while (now_s() < end) {
+            now = *tick;
+            if (now != last) steps++;
+            if ((int32_t)(now - last) < 0) back++;
+            last = now;
+        }
+        check(held == 1, "the poll thread is held");
+        check(last - first >= 150 && last - first <= 260 && steps >= 20 && !back,
+              "KeTickCount runs on without the poll thread, in small steps");
+        (void)xbox_Nv2aPollHold(0, 0);
+    }
+#endif
     xbox_MemoryLayoutShutdown();
     free(xbe);
     printf("%s\n", failures ? "FAILED" : "all passed");

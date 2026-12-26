@@ -2012,7 +2012,7 @@ static int nv2a_ack_wanted(volatile uint32_t *regs, uint32_t put_seen)
  *     clock, not on the title), it sleeps in steps of NV2A_ACK_STEP_US,
  *     looking at PUT and the busy bits after each, for at most
  *     RECOMP_ACK_IDLE_US before running a pass anyway, which keeps the
- *     clocks this thread ticks (KeTickCount, the counter mirrors) moving.
+ *     clocks this thread ticks (the counter mirrors) moving.
  * A kick that lands in an idle period waits one step (tens of microseconds,
  * more on a loaded host) more than before.
  *
@@ -2286,6 +2286,37 @@ uint32_t xbox_NvRasterAt(uint32_t va)
     return va;
 }
 
+/* KeTickCount (kernel data, a word the title reads with a plain load): the
+ * host's milliseconds plus what fast-forward has gained (XBA-240,
+ * guest_clock.h; 0 until it first runs). */
+static void tick_count_write(void)
+{
+    *(volatile uint32_t *)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
+                           + g_memory_offset)
+        = GetTickCount() + (uint32_t)xbox_GuestClockExtraUnits(1000);
+}
+
+/* Its own thread, every millisecond, as the console's clock interrupt. The
+ * ack thread used to write it, once a pass, and a pass lasts as long as what
+ * it draws and the frame cap's sleep: the word stood still for a frame, then
+ * jumped two. A title that takes its time step from it saw 33 ms, 0, 33 ms;
+ * Beyond Good & Evil counts a 0 as 10 ms and ran 30 % fast at a steady 60 fps.
+ * Windows sleeps in steps of a scheduler tick, so there (and if the thread
+ * cannot start) the ack thread goes on writing it. One writer only: two would
+ * let the count step back. */
+static HANDLE g_tick_thread = NULL;
+#ifndef _WIN32
+static DWORD WINAPI tick_count_thread(LPVOID unused)
+{
+    (void)unused;
+    while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
+        tick_count_write();
+        xbox_HostSleepNs(1000000u);
+    }
+    return 0;
+}
+#endif
+
 static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
@@ -2509,13 +2540,11 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
          * waits on a tick deadline that never arrives and spins forever bringing
          * up XNet. A live clock is also just the truth -- KeTickCount ticks on
          * hardware whether or not anyone is asleep. GetTickCount() shares the
-         * millisecond unit, so the rate matches. Plus what fast-forward has
-         * gained (XBA-240, guest_clock.h; 0 until it first runs), whose
-         * speed this thread's passes also pick up. */
+         * millisecond unit, so the rate matches. tick_count_thread does it
+         * where there is one; fast-forward's speed is picked up here. */
         xbox_FastForwardPoll();
-        *(volatile uint32_t *)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
-                               + g_memory_offset)
-            = GetTickCount() + (uint32_t)xbox_GuestClockExtraUnits(1000);
+        if (!g_tick_thread)
+            tick_count_write();
 
         nv2a_ack_wait(regs, flip_held);
     }
@@ -2528,6 +2557,9 @@ static void xbox_Nv2aAckStart(void)
     dsp_ack_init();
     poke_init();
     g_nv2a_ack_stop = 0;
+#ifndef _WIN32
+    g_tick_thread = CreateThread(NULL, 0, tick_count_thread, NULL, 0, NULL);
+#endif
     g_nv2a_ack_thread = CreateThread(NULL, 0, nv2a_ack_thread,
                                      g_nv2a_memory, 0, NULL);
     if (g_nv2a_ack_thread) {
@@ -4816,8 +4848,8 @@ int xbox_GuestWindowHeld(void)
 void xbox_MemoryLayoutShutdown(void)
 {
     xbox_SmcReset();                /* no code page left read-only (XBA-118) */
-    /* The ack thread first: every tick writes the NV2A aperture and guest RAM
-     * (KeTickCount), so nothing it touches may go before it has stopped. It
+    /* The ack and tick threads first: they write the NV2A aperture and guest RAM
+     * (KeTickCount), so nothing they touch may go before they have stopped. It
      * used to be given 1000 ms and then left running, with g_kernel_memory
      * already released. */
     if (g_nv2a_ack_thread) {
@@ -4829,6 +4861,12 @@ void xbox_MemoryLayoutShutdown(void)
         }
         CloseHandle(g_nv2a_ack_thread);
         g_nv2a_ack_thread = NULL;
+    }
+    if (g_tick_thread) {
+        InterlockedExchange(&g_nv2a_ack_stop, 1);
+        WaitForSingleObject(g_tick_thread, INFINITE);   /* at most its 1 ms sleep */
+        CloseHandle(g_tick_thread);
+        g_tick_thread = NULL;
     }
     /* Inside the span (POSIX), layout_release only forgets a window: the span
      * release below unmaps them all in one call, so no hole opens in the span
