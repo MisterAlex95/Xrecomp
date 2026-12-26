@@ -2246,6 +2246,35 @@ static void raster_line_tick(volatile uint32_t *regs)
         regs[NV2A_PCRTC_RASTER / 4] = line;
 }
 
+/* recomp_types.h: an APU register at an address lifted code has as a constant.
+ * The same model the trapped accesses reach (apu_mmio_hook.c); without one
+ * (no APU yet) the access is the plain one, which traps or not as before. */
+uint32_t recomp_apu_read(uint32_t va, unsigned size)
+{
+    const volatile uint8_t *p = (const volatile uint8_t *)((uintptr_t)va + (uintptr_t)g_memory_offset);
+
+    if (g_apu_state)
+        return (uint32_t)mcpx_apu_mmio_read(g_apu_state, va - MMIO_APU_BASE, size)
+               & (size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1u);
+    return size == 4 ? *(const volatile uint32_t *)p : size == 2 ? *(const volatile uint16_t *)p : *p;
+}
+
+void recomp_apu_write(uint32_t va, uint32_t value, unsigned size)
+{
+    volatile uint8_t *p = (volatile uint8_t *)((uintptr_t)va + (uintptr_t)g_memory_offset);
+
+    if (size < 4)
+        value &= (1u << (8 * size)) - 1u;
+    if (g_apu_state)
+        mcpx_apu_mmio_write(g_apu_state, va - MMIO_APU_BASE, value, size);
+    else if (size == 4)
+        *(volatile uint32_t *)p = value;
+    else if (size == 2)
+        *(volatile uint16_t *)p = (uint16_t)value;
+    else
+        *p = (uint8_t)value;
+}
+
 /* Lifted code about to read [reg + 0x600808] (tools/recomp/lifter.py): when
  * that is the register, it holds this moment's line. Returns va. */
 uint32_t xbox_NvRasterAt(uint32_t va)

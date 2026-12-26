@@ -819,6 +819,11 @@ uint64_t xbox_ReadDtr(int which);
 void     xbox_WriteDtr(int which, uint64_t value);
 /* A read of [reg + 0x600808], the NV2A's scanline: the register is brought up to this moment first. Returns va. */
 uint32_t xbox_NvRasterAt(uint32_t va);
+/* An APU register (0xFE800000 - 0xFE82FFFF) whose address the lifter knows:
+ * the register model called at once, where a plain access is a host fault that
+ * the runtime decodes. size: 1, 2 or 4 bytes. */
+uint32_t recomp_apu_read(uint32_t va, unsigned size);
+void     recomp_apu_write(uint32_t va, uint32_t value, unsigned size);
 
 /* A branch the generated code expects never to take: the divide error below,
  * and other faults the CPU would raise. */

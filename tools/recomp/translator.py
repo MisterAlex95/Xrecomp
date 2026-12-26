@@ -637,6 +637,44 @@ def _mark_poll_loops(bb, stmts):
     return stmts
 
 
+# A register of the APU at a constant address: _fmt_mem writes it as the signed
+# number. Up to 0xFE82FFFF the runtime traps the accesses (a host fault each,
+# microseconds); above lie the DSPs' memories, plain RAM.
+_APU_REG = re.compile(r"(?<![A-Za-z0-9_&])MEM(8|16|32)\((-\d+)\)")
+_APU_REG_WRITE = re.compile(r"MEM(8|16|32)\((-\d+)\) = ([^;]*);")
+
+
+def _direct_apu(stmt):
+    """`stmt` with its accesses to APU registers at constant addresses made calls
+    of the runtime (recomp_apu_read / recomp_apu_write) instead of loads and
+    stores that fault. DirectSound's register code is all of this shape. A
+    statement of any other shape is left as it is: the trap serves it."""
+    code, sep, note = stmt.partition("/*")
+    if "MEM" not in code or not any(0xFE800000 <= int(a) & 0xFFFFFFFF < 0xFE830000
+                                    for _, a in _APU_REG.findall(code)):
+        return stmt
+
+    def read(m):
+        va = int(m[2]) & 0xFFFFFFFF
+        if not 0xFE800000 <= va < 0xFE830000:
+            return m[0]
+        return f"recomp_apu_read(0x{va:08X}u, {int(m[1]) // 8})"
+
+    head = ""
+    w = _APU_REG_WRITE.match(code)
+    if w:
+        va = int(w[2]) & 0xFFFFFFFF
+        value = _APU_REG.sub(read, w[3])
+        if 0xFE800000 <= va < 0xFE830000:
+            head = f"recomp_apu_write(0x{va:08X}u, (uint32_t)({value}), {int(w[1]) // 8});"
+        else:
+            head = f"MEM{w[1]}({w[2]}) = {value};"
+        code = code[w.end():]
+    if re.search(r"MEM(?:8|16|32)\(-\d+\)\s*(?:=(?!=)|\+\+|--|[-+*/&|^]=|<<=|>>=)|(?:\+\+|--)MEM", code):
+        return stmt
+    return head + _APU_REG.sub(read, code) + sep + note
+
+
 class FunctionTranslator:
     """Translates individual x86 functions to C source code."""
 
@@ -3967,7 +4005,7 @@ class FunctionTranslator:
 
             first = len(lines)
             for stmt in stmts:
-                lines.append(f"    {stmt}")
+                lines.append(f"    {_direct_apu(stmt)}")
             last = bb.instructions[-1] if bb.instructions else None
             block_lines[bb.start] = (first, len(lines),
                                      bool(last and (last.is_branch or last.is_ret)))
