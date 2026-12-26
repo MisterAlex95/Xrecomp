@@ -1550,7 +1550,7 @@ static void unswizzle_row(uint8_t *NV_RESTRICT row, const uint8_t *NV_RESTRICT p
 int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
 {
     Texture saved = s_gpu.texs[0];
-    uint32_t x, y;
+    uint32_t y;
     int ok = 1;
 
     s_gpu.texs[0].offset = tex->offset;
