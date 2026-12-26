@@ -894,6 +894,7 @@ int      xbox_GuestCpuWaiting(void);            /* threads queued for it */
  * relaxed load in lifted code (templates/runtime/recomp_types.h), the
  * Interlocked calls here. */
 extern int32_t g_xbox_guest_cpu_preempt;
+extern int32_t g_xbox_guest_cpu_yields;    /* the title's code has the back-edge check */
 typedef struct {
     long turns;         /* turns ended by a hand-off or by another thread taking the CPU */
     long releases;      /* kernel calls that let go (soft) */

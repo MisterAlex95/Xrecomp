@@ -4680,6 +4680,8 @@ class BatchTranslator:
     entry_stubs = False     # --entry-stubs; see translate_batch_split
     seh_anchors = True      # --no-seh-anchors turns it off (XBA-112)
 
+    back_edge_yield = False     # --back-edge-yield
+
     def __init__(self, xbe_path, func_json_path, labels_json_path=None,
                  identified_json_path=None, abi_json_path=None,
                  output_dir=None, seh_prolog=None, seh_epilog=None,
@@ -5518,6 +5520,17 @@ class BatchTranslator:
             "static size_t g_flat_overrides = 0;   /* slots holding a manual override */",
             f"recomp_flat_dispatch_t g_recomp_flat = {{ NULL, 0x{flat_base:08X}u, 0u, 0u }};",
             "",
+            *([
+                "/* Lifted with --back-edge-yield: the runtime may run one guest",
+                " * thread at a time (kernel_guest_cpu.c). */",
+                "#if defined(__GNUC__)",
+                "__attribute__((constructor)) static void recomp_say_yields(void)",
+                "{",
+                "    g_xbox_guest_cpu_yields = 1;",
+                "}",
+                "#endif",
+                "",
+            ] if self.back_edge_yield else []),
             "/* ----------------------------------------------------------------",
             " * Call sites (XBA-247): return VA, function VA, flags (Lifter",
             " * CALL_SITE_*, kernel_park.h XBOX_CALL_SITE_*), sorted by return",

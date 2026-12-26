@@ -1,5 +1,5 @@
 /*
- * kernel_guest_cpu.c - the guest CPU (RECOMP_GUEST_LOCK=1).
+ * kernel_guest_cpu.c - the guest CPU (RECOMP_GUEST_LOCK).
  *
  * The Xbox has one CPU: two guest threads never run guest code at the same
  * instant, and titles lean on that without knowing it -- a worker fills a
@@ -60,6 +60,19 @@
  * check costs is the price of a turn bounded without a kernel call. */
 int32_t g_xbox_guest_cpu_preempt;
 
+/* Set before main by code lifted with --back-edge-yield: its loops hand the
+ * guest CPU over, so the lock cannot leave one spinning on a thread that
+ * never runs. */
+int32_t g_xbox_guest_cpu_yields;
+
+/* On where the title's threads cannot be pinned to one core (macOS) and the
+ * code can be preempted; off elsewhere, the pin does the job. */
+#if defined(__APPLE__)
+#define GUEST_LOCK_DEFAULT (g_xbox_guest_cpu_yields != 0)
+#else
+#define GUEST_LOCK_DEFAULT 0
+#endif
+
 static int32_t preempt_get(void)
 {
     return (int32_t)InterlockedCompareExchange(
@@ -114,7 +127,7 @@ static void guest_cpu_config(void)
     const char *q = getenv("RECOMP_GUEST_QUANTUM");
     long qms = q && *q ? strtol(q, NULL, 0) : 4;
 
-    s_on = e && *e == '1';
+    s_on = e && *e ? *e == '1' : GUEST_LOCK_DEFAULT;
     s_trace_ns = t ? (uint64_t)(*t ? strtoul(t, NULL, 0) : 1) * 1000000ull : 0;
     s_quantum_ns = (uint64_t)(qms >= 0 ? qms : 4) * 1000000ull;   /* 0: hand over at every call */
     if (s_on) {
