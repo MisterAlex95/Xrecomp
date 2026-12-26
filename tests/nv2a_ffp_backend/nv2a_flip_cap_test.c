@@ -117,6 +117,22 @@ int main(void)
     t = frame(3 * MS);
     CHECK(near(t, PERIOD - 3 * MS));
 
+    /* Two frames in one segment (no walk starts between the flips): the
+     * second waits for the first one's slot, then has its own. */
+    for (i = 0; i < 4; i++) {
+        uint64_t before = s_slept;
+        s_now += 2 * MS;
+        nv2a_pb_exec_method(0, 0x0130, 0);
+        CHECK(s_slept == before);
+        s_now += 2 * MS;
+        before = s_slept;
+        nv2a_pb_exec_method(0, 0x0130, 0);
+        CHECK(near(s_slept - before, PERIOD - 4 * MS));
+        before = s_slept;
+        (void)nv2a_pb_exec_flip_poll();
+        CHECK(near(s_slept - before, PERIOD));
+    }
+
     if (!s_fail)
         puts("NV2A GPU frame cap: ok");
     return s_fail;

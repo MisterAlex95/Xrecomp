@@ -7519,6 +7519,7 @@ void nv2a_pb_exec_walk_begin(void)
 static int s_cap_value = -1;             /* gpu_fps_cap's, once computed */
 static int s_cap_pre_fg;                 /* the cap before frame generation lowered it */
 static int pacing_auto(void);
+static void flip_cap_wait(void);
 #ifdef XBOXRECOMP_LSFG
 static int s_fg_cap;                     /* frame generation's cap, kept until the gate opens */
 static int s_fg_gate_wait;               /* frame generation waits for the lock verdict */
@@ -8548,6 +8549,13 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         return;
 
     case NV097_FLIP_STALL: {
+        /* The segment's second flip: the slot the first one booked is still
+         * to come, and no walk starts in between to wait for it. Without
+         * this the two frames went by at once and the next waited two
+         * periods, for good: a title one frame ahead queues two more during
+         * that wait (Beyond Good & Evil: 6 ms, 27 ms, 6 ms ... at a perfect
+         * 60 fps average). */
+        flip_cap_wait();
         /* The flip is measured from the vblank the title swapped in (the
          * walk's start, s_walk_vbl); the hold's clock starts here, before
          * the present below: a vsynced present can hold this thread for a

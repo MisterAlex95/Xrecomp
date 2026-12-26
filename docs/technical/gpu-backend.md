@@ -530,7 +530,10 @@ per second of host time:
 - the executor sleeps until the slot before it walks the next segment
   (`flip_cap_wait`, from `nv2a_pb_exec_flip_poll` at the top of the ack
   loop). The segment holding the flip finishes first, so `DMA_GET` reaches
-  `PUT` and the title builds its next frame while the executor sleeps;
+  `PUT` and the title builds its next frame while the executor sleeps. A
+  second flip in the same segment waits for the first one's slot before it
+  is shown: they used to go by together, and the next pair two periods
+  later, an uneven 60 fps;
 - absolute, so a sleep that wakes late (macOS wakes an ordinary thread's
   nanosleep 3–5 ms late) shortens the next one and the average stays at the
   cap without spinning; a frame that took longer than a whole period is not
