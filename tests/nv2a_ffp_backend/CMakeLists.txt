@@ -71,10 +71,10 @@ set_tests_properties(nv2a-zpass-deferred PROPERTIES ENVIRONMENT "RECOMP_GPU_ZPAS
 # RECOMP_GPU_FPS_CAP on a fake clock: fast frames held, slow frames not.
 add_test(NAME nv2a-flip-cap COMMAND nv2a-flip-cap-test)
 # RECOMP_PACING=auto (XBA-107, XBA-135): synthetic titles of 10, 20, 40 ms, a flip-locked one,
-# a fixed cap that wins, PAL 50 Hz vblanks, the CPU rasteriser, flips in phase with a display
+# a fixed cap that wins, the launcher's Off (the title's own rate) and no limit at all, PAL 50 Hz vblanks, the CPU rasteriser, flips in phase with a display
 # grid (XBA-136) and RECOMP_PACING_ALIGN=0, auto as the default (unset) and RECOMP_PACING=off
 # (WP4); one case per process.
-foreach(case fast slow slower locked capwins pal cpu align alignoff default off)
+foreach(case fast slow slower locked capwins capoff nocap pal cpu align alignoff default off)
     add_test(NAME nv2a-pacing-${case} COMMAND nv2a-pacing-test ${case})
 endforeach()
 # Frame generation's gate (WP4): a locked title never capped, a free one capped once judged, a title
