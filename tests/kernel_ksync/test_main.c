@@ -514,6 +514,8 @@ static void test_device_queue(void)
 
 static volatile LONG rw_stage;
 
+static volatile LONG rw_writer_may_leave;
+
 static DWORD WINAPI rw_writer(LPVOID p)
 {
     uint32_t a[1] = { RW_VA };
@@ -521,7 +523,8 @@ static DWORD WINAPI rw_writer(LPVOID p)
     become_thread(6);
     call(S_RWEXCL, a, 1);
     InterlockedExchange(&rw_stage, 1);
-    Sleep(50);
+    while (!rw_writer_may_leave)    /* the test has seen the reader wait */
+        Sleep(1);
     call(S_RWREL, a, 1);
     return 0;
 }
@@ -596,9 +599,11 @@ static void test_rwlock(void)
     check(rw_stage == 1 && M32(RW_VA + 4) == 0,
           "the last reader leaving hands the lock to the writer", NULL);
     th2 = CreateThread(NULL, 0, rw_reader, NULL, 0, NULL);
-    Sleep(20);
+    for (i = 0; i < 2000 && rw_stage == 1 && M32(RW_VA + 8) != 1; i++)
+        Sleep(1);
     check(rw_stage == 1 && M32(RW_VA + 8) == 1,
           "a reader waits while the writer holds it", NULL);
+    InterlockedExchange(&rw_writer_may_leave, 1);
     WaitForSingleObject(th, 5000);
     WaitForSingleObject(th2, 5000);
     CloseHandle(th); CloseHandle(th2);
