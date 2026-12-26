@@ -381,7 +381,8 @@ def boot(exe, work, seconds, run_index=0):
     with open(log, errors="replace") as f:
         log_text = f.read()
     keep_last_shot(shots, os.path.join(work, "shot-%d.bmp" % run_index))
-    return read_jsonl(status_path), presses, exit_info, run_s, log_text
+    # One clock over a quick reboot: the restarted title counts from 0 again.
+    return device.monotonic(read_jsonl(status_path)), presses, exit_info, run_s, log_text
 
 
 def toolkit_commit():
