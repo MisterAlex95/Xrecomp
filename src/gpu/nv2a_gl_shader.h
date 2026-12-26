@@ -110,7 +110,8 @@ const char *nv2a_gl_vertex_body(void);
 
 /* Write the fragment shader body for `key` into buf (without the header).
  * Returns the length, or 0 if it did not fit. Uniforms it declares:
- *   sampler2D/samplerCube/sampler2DShadow u_t0..u_t3, vec2 u_tscale[4],
+ *   sampler2D/samplerCube/sampler2DShadow u_t0..u_t3, vec4 u_tscale[4],
+ *   (.xy scale, .zw largest coordinate: nv2a_gl_tex_edge)
  *   vec4 u_c0[8], u_c1[8], u_fc0, u_fc1, u_fogc, float u_aref,
  *   vec4 u_bm[4] (bump-env matrix per stage: m00, m01, m10, m11),
  *   vec2 u_bso[4] (bump-env luminance scale, offset per stage), vec4 u_lodb
@@ -122,9 +123,17 @@ size_t nv2a_gl_fragment_body(const Nv2aGlShaderKey *key, char *buf, size_t cap);
  * u_t0..u_t3 at bindings 0-3 of set 0, and the constants in one std140 block, binding 0 of set 1, in this layout. */
 size_t nv2a_vk_fragment_text(const Nv2aGlShaderKey *key, char *buf, size_t cap);
 
+/* Texture t read out of a render target's image of w x h guest pixels, at
+ * scale sc: the image can be larger (a linear target is as wide as its pitch
+ * and as tall as the clip it was drawn with), and the sampler clamps at the
+ * image's edge. s[2], s[3]: the coordinate of t's last texel in the image,
+ * where t clamps; else (or without t) no limit. */
+void nv2a_gl_tex_edge(const Nv2aTexture *t, uint32_t w, uint32_t h, float sc, float s[4]);
+
 typedef struct {
     float c0[8][4], c1[8][4], fc0[4], fc1[4], fogc[4], bm[4][4];
-    float bso[4][4], tscale[4][4];      /* two floats of each four */
+    float bso[4][4];                    /* two floats of each four */
+    float tscale[4][4];                 /* scale, largest coordinate */
     float lodb[4], eye[3], aref;
 } Nv2aVkUniforms;
 

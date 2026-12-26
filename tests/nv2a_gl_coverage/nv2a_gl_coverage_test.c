@@ -1201,6 +1201,51 @@ int main(int argc, char **argv)
         m(0x1B00, 0);
     }
 
+    /* 10b. A 5:6:5 target taller than the texture read out of it (Oddworld's shadow maps: 128x128 of a 128x2048
+     * surface). Its clear value is a 5:6:5 pixel, 0x0000FFFF white; and the texture clamps at its own last row, not
+     * at the target's, which is black below. */
+    {
+        const uint32_t map = TEX + 0x20000u;
+        uint32_t k, white;
+
+        m(0x0208, 0x0003);                      /* R5G6B5, linear */
+        m(0x0200, 16u << 16);
+        m(0x0204, 64u << 16);
+        m(0x020C, 32);
+        m(0x0210, map);
+        m(0x1D90, 0);
+        m(0x1D94, 0xF0);
+        m(0x1D98, 15u << 16);                   /* SET_CLEAR_RECT: the texture's rows */
+        m(0x1D9C, 15u << 16);
+        m(0x1D90, 0x0000FFFFu);
+        m(0x1D94, 0xF0);
+        surface();
+        m(0x1D98, (uint32_t)(W - 1) << 16);
+        m(0x1D9C, (uint32_t)(H - 1) << 16);
+        clear_black();
+        m(0x1E70, 1);                           /* stage 0 PROJECT2D */
+        m(0x1784, 2 | (2 << 4) | (32 << 8));
+        m(0x1B00, map);
+        m(0x1B04, (0x11u << 8) | (2u << 4) | (1u << 16));      /* LU_IMAGE_R5G6B5 */
+        m(0x1B08, 0x0303);                      /* clamp to edge */
+        m(0x1B0C, 1u << 30);
+        m(0x1B10, 32u << 16);
+        m(0x1B14, (2u << 16) | (2u << 24));     /* linear filter */
+        m(0x1B1C, (16u << 16) | 16u);
+        for (k = 0; k < 4; k++)
+            vtx(k, nx(k == 1 || k == 2 ? 24 : 8), ny(k >= 2 ? 24 : 8), 0.5f, 0xFFFFFFFFu,
+                k == 1 || k == 2 ? 16.0f : 0.0f, k >= 2 ? 48.0f : 0.0f);
+        draw(8, 0, 4);
+        readback();
+        white = count(0xFFFFFFu, 8, 8, 24, 24);
+        printf("10b. a texture of a taller 5:6:5 target: %u of 256 pixels white (%06X, %06X)\n", white, px(10, 9),
+               px(10, 22));
+        CHECK(white == 256);
+        m(0x1B14, (1u << 16) | (1u << 24));
+        m(0x1E70, 0);
+        m(0x1B00, 0);
+    }
+
     /* 14. Stage modes 8 and up (XBA-311) and bump-env, the CPU rasteriser
      * against the GL back end: the same batch drawn both ways over a 16x16
      * quad, every pixel compared. Stage 0 reads a one-colour normal N;

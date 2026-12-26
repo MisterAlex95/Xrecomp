@@ -2610,7 +2610,7 @@ typedef struct {
      * (allocated at the first sync_constants). */
     GLuint us_prog;
     uint32_t us_ok;
-    float us[129];
+    float us[137];
     float (*cshadow)[4];
     uint32_t cvalid[6];
 } GlProg;
@@ -4335,6 +4335,7 @@ static void rt_bind_as_texture(GlRT *r, const Nv2aPixelState *ps, const Nv2aText
         tscale[0] = (float)t->width / (float)r->gw;
         tscale[1] = (float)t->height / (float)r->gh;
     }
+    nv2a_gl_tex_edge(t, r->gw, r->gh, tex == r->tex ? r->sc : 1.0f, tscale);
     r->sampled = s_frame;
     s_bound[unit] = NULL;
     s_stage_rt[unit] = r;
@@ -4393,6 +4394,7 @@ static int bind_shadow(const Nv2aPixelState *ps, const Nv2aTexture *t, int unit,
         tscale[0] = 1.0f / (float)d->w;
         tscale[1] = 1.0f / (float)d->h;
     }
+    nv2a_gl_tex_edge(t, d->w, d->h, d->sc, tscale);
     d->sampled = s_frame;
     s_bound[unit] = NULL;
     s_st.shadow_binds++;
@@ -4407,7 +4409,7 @@ static int bind_shadow(const Nv2aPixelState *ps, const Nv2aTexture *t, int unit,
     return 1;
 }
 
-static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], float tscale[8])
+static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], float tscale[16])
 {
     uint32_t st;
 
@@ -4419,7 +4421,8 @@ static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], floa
         GlRT *r;
         GLint alpha;
         kind[st] = NV2A_GL_TEX_NONE;
-        tscale[st * 2] = tscale[st * 2 + 1] = 1.0f;
+        tscale[st * 4] = tscale[st * 4 + 1] = 1.0f;
+        nv2a_gl_tex_edge(NULL, 0, 0, 1.0f, &tscale[st * 4]);
         s_stage_rt[st] = NULL;
         /* Combiners: 2D, 3D, cube, and from stage 1 on bump-env (6, 7)
          * and the dot-product and dependent-read modes that sample
@@ -4439,7 +4442,7 @@ static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], floa
             && shadow_kind(ts->tex.color)) {
             /* A shadow map. Not drawn by the GPU: white, as before (the
              * decoder knows no depth format). */
-            if (bind_shadow(ps, &ts->tex, (int)st, &tscale[st * 2]))
+            if (bind_shadow(ps, &ts->tex, (int)st, &tscale[st * 4]))
                 kind[st] = shadow_kind(ts->tex.color);
             continue;
         }
@@ -4455,7 +4458,7 @@ static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], floa
             continue;
         }
         if ((r = rt_for_texture(&ts->tex, cube, &alpha)) != NULL) {
-            rt_bind_as_texture(r, ps, &ts->tex, (int)st, alpha, &tscale[st * 2]);
+            rt_bind_as_texture(r, ps, &ts->tex, (int)st, alpha, &tscale[st * 4]);
             kind[st] = NV2A_GL_TEX_2D;
             continue;
         }
@@ -4466,8 +4469,8 @@ static void bind_stage_textures(const Nv2aPixelState *ps, uint32_t kind[4], floa
         kind[st] = cube ? NV2A_GL_TEX_CUBE : NV2A_GL_TEX_2D;
         /* Texel coordinates to normalised. */
         if (tex_coords_in_texels(ps, &ts->tex)) {
-            tscale[st * 2] = 1.0f / (float)ts->tex.width;
-            tscale[st * 2 + 1] = 1.0f / (float)ts->tex.height;
+            tscale[st * 4] = 1.0f / (float)ts->tex.width;
+            tscale[st * 4 + 1] = 1.0f / (float)ts->tex.height;
         }
     }
 }
@@ -4522,9 +4525,9 @@ enum {
     NV_GL_U_EYE,
     NV_GL_NU
 };
-/* Where each one's floats are in GlProg.us (sizes 4 4 4 8 4 32 32 4 4 4 16 8 1 1 3). */
+/* Where each one's floats are in GlProg.us (sizes 4 4 4 16 4 32 32 4 4 4 16 8 1 1 3). */
 static const uint8_t s_us_off[NV_GL_NU + 1] = {
-    0, 4, 8, 12, 20, 24, 56, 88, 92, 96, 100, 116, 124, 125, 126, 129
+    0, 4, 8, 12, 28, 32, 64, 96, 100, 104, 108, 124, 132, 133, 134, 137
 };
 static int s_ushadow = -1;          /* RECOMP_GPU_UNIFORM_SHADOW (default on), -1 not read */
 
@@ -4564,12 +4567,12 @@ static int us_same(GlProg *p, int u, const float *v)
 /* The fragment shader's uniforms (combiner constants, fog colour, alpha
  * reference, texture scales), those that changed. */
 static void set_pixel_uniforms(GlProg *p, const Nv2aPixelState *ps,
-                               const Nv2aRenderState *rs, const float tscale[8])
+                               const Nv2aRenderState *rs, const float tscale[16])
 {
     float c0[32], c1[32], v[4];
 
     if (!us_same(p, NV_GL_U_TSCALE, tscale))
-        glUniform2fv(p->u_tscale, 4, tscale);
+        glUniform4fv(p->u_tscale, 4, tscale);
     if (p->u_lodb >= 0 && !us_same(p, NV_GL_U_LODB, s_lodb))
         glUniform4fv(p->u_lodb, 1, s_lodb);
     if (ps->shade == NV2A_SHADE_COMBINERS) {
@@ -4863,7 +4866,7 @@ static void gl_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     const Nv2aPixelState *ps = b->pixel;
     const Nv2aRenderState *rs = b->state;
     uint32_t kind[4];
-    float tscale[8], v[4];
+    float tscale[16], v[4];
     Nv2aGlShaderKey key;
     GlProg *p;
     GlTarget t;
@@ -5538,7 +5541,7 @@ static int gl_draw_program(const Nv2aSurface *s, const Nv2aBatch *b)
     const Nv2aPixelState *ps = b->pixel;
     const Nv2aRenderState *rs = b->state;
     uint32_t kind[4], a, k, nstream = 0;
-    float tscale[8], v[4], zmax, zmin;
+    float tscale[16], v[4], zmax, zmin;
     Nv2aGlShaderKey key;
     GlVsh *vsh;
     GlProg *p;

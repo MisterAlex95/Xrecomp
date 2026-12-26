@@ -89,7 +89,7 @@ static int draw_stage_case(Nv2aPixelState *ps, const uint32_t kinds[4], const St
     Nv2aRenderState rs;
     Nv2aGlShaderKey k;
     Nv2aVertexFull quad[6];
-    float tscale[8] = {1, 1, 1, 1, 1, 1, 1, 1}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
+    float tscale[16] = {1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
     GLuint fs, prog;
     GLint ok = 0;
     unsigned i, st, j;
@@ -124,7 +124,7 @@ static int draw_stage_case(Nv2aPixelState *ps, const uint32_t kinds[4], const St
         glUniform1i(glGetUniformLocation(prog, nm), (GLint)i);
     }
     glUniform4fv(glGetUniformLocation(prog, "u_vp"), 1, vp);
-    glUniform2fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
+    glUniform4fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
     if (eye)
         glUniform3fv(glGetUniformLocation(prog, "u_eye"), 1, eye);
     for (i = 0; i < 6; i++) {
@@ -602,7 +602,7 @@ int main(void)
 
     for (prog_i = 0; prog_i < 400; prog_i++) {
         float v0[4], v1[4], fog[4], t[4][4], want[4], c0[32], c1[32], fc[8], fogc[4];
-        float tscale[8] = {1, 1, 1, 1, 1, 1, 1, 1}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
+        float tscale[16] = {1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
         uint8_t texel[4][4], got[4];
         uint32_t s, n, i;
         GLuint fs, prog;
@@ -695,7 +695,7 @@ int main(void)
         nv2a_rc_unpack(ps.rc.final_c0, &fc[0]);
         nv2a_rc_unpack(ps.rc.final_c1, &fc[4]);
         glUniform4fv(glGetUniformLocation(prog, "u_vp"), 1, vp);
-        glUniform2fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
+        glUniform4fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
         glUniform4fv(glGetUniformLocation(prog, "u_c0"), 8, c0);
         glUniform4fv(glGetUniformLocation(prog, "u_c1"), 8, c1);
         glUniform4fv(glGetUniformLocation(prog, "u_fc0"), 1, &fc[0]);
@@ -754,7 +754,7 @@ int main(void)
             { 3, 1, 255, 255 }, /* PROJECT2D: 0 <= both */
         };
         const uint32_t skinds[4] = { NV2A_GL_TEX_SHADOW16, 0, 0, 0 };
-        float tscale[8] = {0.5f, 1, 1, 1, 1, 1, 1, 1}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
+        float tscale[16] = {0.5f, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
         GLuint dtex, fs, prog;
         unsigned c, i;
 
@@ -798,7 +798,7 @@ int main(void)
                 glUniform1i(glGetUniformLocation(prog, nm), (GLint)i);
             }
             glUniform4fv(glGetUniformLocation(prog, "u_vp"), 1, vp);
-            glUniform2fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
+            glUniform4fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, (GLint)(GL_NEVER + cases[c].func));
             /* Texels 0..2 across the target (texel coordinates times
              * tscale 1/2), r = 32768 * q with q = 2 (projective). */
@@ -856,7 +856,7 @@ int main(void)
             { 6, 0x02, 0x00, 0, { 0.25f * 127.0f / 2.0f, 0, 0, 0 }, 0, 0, 0, 0, 1.0f, 1 },
         };
         const uint32_t bkinds[4] = { NV2A_GL_TEX_2D, NV2A_GL_TEX_2D, 0, 0 };
-        float tscale[8] = {1, 1, 1, 1, 1, 1, 1, 1}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
+        float tscale[16] = {1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9}, vp[4] = {0.5f, 0.5f, 1.0f / 8388607.5f, 0};
         uint8_t col[4 * 4 * 4];
         GLuint btex[2], fs, prog;
         unsigned c, i, x, y;
@@ -933,7 +933,7 @@ int main(void)
             bso[2] = cases[c].scale;
             bso[3] = cases[c].offset;
             glUniform4fv(glGetUniformLocation(prog, "u_vp"), 1, vp);
-            glUniform2fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
+            glUniform4fv(glGetUniformLocation(prog, "u_tscale"), 4, tscale);
             glUniform4fv(glGetUniformLocation(prog, "u_bm"), 4, bm);
             glUniform2fv(glGetUniformLocation(prog, "u_bso"), 4, bso);
             /* Coordinates 0..1 over the 4x4 target: pixel (x, y) at texel

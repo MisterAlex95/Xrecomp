@@ -1230,7 +1230,7 @@ static int in_texels(const Nv2aPixelState *ps, const Nv2aTexture *t)
 /* Stage st samples colour target r, which the batch draws into when it is `into`: it then reads a copy of it taken
  * before the batch. sc: the scale the batch draws at; one at the guest's size reads as many texels as the guest has. */
 static int stage_rt(Stage *g, Rt *r, const Nv2aPixelState *ps, const Nv2aTexture *t, VkComponentSwizzle alpha,
-                    const Rt *into, float sc, float scale[2])
+                    const Rt *into, float sc, float scale[4])
 {
     HostVkImg *img = &r->img;
     int res = 0;
@@ -1272,6 +1272,7 @@ static int stage_rt(Stage *g, Rt *r, const Nv2aPixelState *ps, const Nv2aTexture
     /* The image can be larger than the texture (a linear target is as wide as its pitch), at any scale. */
     scale[0] = (in_texels(ps, t) ? 1.0f : (float)t->width) / (float)r->gw;
     scale[1] = (in_texels(ps, t) ? 1.0f : (float)t->height) / (float)r->gh;
+    nv2a_gl_tex_edge(t, r->gw, r->gh, res ? 1.0f : r->sc, scale);
     s_st.rt_direct++;
     return g->view && g->samp;
 }
@@ -1287,7 +1288,7 @@ static uint32_t shadow_kind(uint32_t color)
 
 /* Stage st reads a depth surface the GPU holds through a depth compare (nv2a_gl.c's bind_shadow). Not the one the
  * batch draws into: white then, as for one nobody drew. */
-static int stage_shadow(Stage *g, const Nv2aPixelState *ps, const Nv2aTexture *t, const Depth *into, float scale[2])
+static int stage_shadow(Stage *g, const Nv2aPixelState *ps, const Nv2aTexture *t, const Depth *into, float scale[4])
 {
     Depth *d = NULL;
     int i, swz = d3d8_format_is_swizzled(t->color);
@@ -1310,6 +1311,7 @@ static int stage_shadow(Stage *g, const Nv2aPixelState *ps, const Nv2aTexture *t
     g->samp = nv_vk_sampler(t, ps->shade, 1, (int)(ps->shadow_func & 7));
     scale[0] = (swz ? (float)t->width : 1.0f) / (float)d->w;
     scale[1] = (swz ? (float)t->height : 1.0f) / (float)d->h;
+    nv2a_gl_tex_edge(t, d->w, d->h, d->sc, scale);
     s_st.shadows++;
     return g->view && g->samp;
 }
@@ -1332,6 +1334,7 @@ static void stages(const Nv2aPixelState *ps, const Rt *rt, const Depth *d, float
 
         kind[st] = NV2A_GL_TEX_NONE;
         u->tscale[st][0] = u->tscale[st][1] = 1.0f;
+        nv2a_gl_tex_edge(NULL, 0, 0, 1.0f, u->tscale[st]);
         /* Combiners: 2D, 3D, cube, and from stage 1 on the modes that read another stage and sample. */
         if (rc ? !((mode >= 1 && mode <= 3)
                    || (st && nv2a_stage_mode_reads_stage(mode) && mode != 0x0A && mode != 0x11))

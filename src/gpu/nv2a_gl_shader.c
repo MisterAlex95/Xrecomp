@@ -351,7 +351,7 @@ static void emit_cube(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
     if (k->tex_kind[st] == NV2A_GL_TEX_CUBE)
         sb(b, "  vec4 T%u = texture(u_t%u, V%u, u_lodb[%u]);\n", st, st, st, st);
     else if (k->tex_kind[st] == NV2A_GL_TEX_2D)
-        sb(b, "  vec4 T%u = texture(u_t%u, V%u.xy * u_tscale[%u], u_lodb[%u]);\n",
+        sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(V%u.xy, u_tscale[%u]), u_lodb[%u]);\n",
            st, st, st, st, st);
     else
         sb(b, "  vec4 T%u = vec4(%s);\n", st,
@@ -382,7 +382,7 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
                    st, st, st, zmax, zmax);
             else
                 sb(b, "  float r%u = 0.0;\n", st);
-            sb(b, "  vec4 T%u = vec4(texture(u_t%u, vec3(v_t%u.xy / q%u * u_tscale[%u], r%u)));\n",
+            sb(b, "  vec4 T%u = vec4(texture(u_t%u, vec3(nv_tc(v_t%u.xy / q%u, u_tscale[%u]), r%u)));\n",
                st, st, st, st, st, st);
             return;
         }
@@ -392,19 +392,19 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
         }
         if (kind == NV2A_GL_TEX_3D) {
             sb(b, "  float q%u = v_t%u.w != 0.0 ? v_t%u.w : 1.0;\n", st, st, st);
-            sb(b, "  vec4 T%u = texture(u_t%u, vec3(v_t%u.xy / q%u * u_tscale[%u], v_t%u.z / q%u),"
+            sb(b, "  vec4 T%u = texture(u_t%u, vec3(nv_tc(v_t%u.xy / q%u, u_tscale[%u]), v_t%u.z / q%u),"
                   " u_lodb[%u]);\n", st, st, st, st, st, st, st, st);
             return;
         }
         sb(b, "  float q%u = v_t%u.w != 0.0 ? v_t%u.w : 1.0;\n", st, st, st);
-        sb(b, "  vec4 T%u = texture(u_t%u, v_t%u.xy / q%u * u_tscale[%u], u_lodb[%u]);\n",
+        sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(v_t%u.xy / q%u, u_tscale[%u]), u_lodb[%u]);\n",
            st, st, st, st, st, st);
         return;
     case 3:                                       /* CUBEMAP */
         if (kind == NV2A_GL_TEX_CUBE)
             sb(b, "  vec4 T%u = texture(u_t%u, v_t%u.xyz, u_lodb[%u]);\n", st, st, st, st);
         else if (kind == NV2A_GL_TEX_2D)          /* not a cube: plain 2D, no divide */
-            sb(b, "  vec4 T%u = texture(u_t%u, v_t%u.xy * u_tscale[%u], u_lodb[%u]);\n",
+            sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(v_t%u.xy, u_tscale[%u]), u_lodb[%u]);\n",
                st, st, st, st, st);
         else
             sb(b, "  vec4 T%u = vec4(1.0);\n", st);
@@ -430,7 +430,7 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
             return;
         }
         if (f & NV2A_GL_DSDT_TEXEL)
-            sb(b, "  vec3 B%u = nv_dsdtl(u_t%u, v_t%u.xy / q%u * u_tscale[%u], %s, bvec2(%s, %s));\n",
+            sb(b, "  vec3 B%u = nv_dsdtl(u_t%u, nv_tc(v_t%u.xy / q%u, u_tscale[%u]), %s, bvec2(%s, %s));\n",
                st, src, src, src, src, (f & NV2A_GL_DSDT_LINEAR) ? "true" : "false",
                (f & NV2A_GL_DSDT_WRAP_U) ? "true" : "false",
                (f & NV2A_GL_DSDT_WRAP_V) ? "true" : "false");
@@ -442,7 +442,7 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
             return;
         }
         sb(b, "  vec2 D%u = mat2(u_bm[%u].xy, u_bm[%u].zw) * B%u.xy;\n", st, st, st, st);
-        sb(b, "  vec4 T%u = texture(u_t%u, (v_t%u.xy + D%u) * u_tscale[%u], u_lodb[%u]);\n",
+        sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(v_t%u.xy + D%u, u_tscale[%u]), u_lodb[%u]);\n",
            st, st, st, st, st, st);
         if (mode == 7)
             sb(b, "  T%u *= u_bso[%u].x * B%u.z + u_bso[%u].y;\n", st, st, st, st);
@@ -451,7 +451,7 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
     case 0x09:                                    /* DOT_ST */
         emit_dot(b, k, st);
         if (kind == NV2A_GL_TEX_2D && st > 0)
-            sb(b, "  vec4 T%u = texture(u_t%u, vec2(P%u, P%u) * u_tscale[%u], u_lodb[%u]);\n",
+            sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(vec2(P%u, P%u), u_tscale[%u]), u_lodb[%u]);\n",
                st, st, st - 1, st, st, st);
         else
             sb(b, "  vec4 T%u = vec4(%s);\n", st, kind == NV2A_GL_TEX_NONE ? "1.0" : "0.0");
@@ -498,10 +498,10 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
     case 0x0D:                                    /* DOT_STR_3D */
         emit_dot(b, k, st);
         if (st == 3 && kind == NV2A_GL_TEX_3D)
-            sb(b, "  vec4 T%u = texture(u_t%u, vec3(vec2(P1, P2) * u_tscale[%u], P3), u_lodb[%u]);\n",
+            sb(b, "  vec4 T%u = texture(u_t%u, vec3(nv_tc(vec2(P1, P2), u_tscale[%u]), P3), u_lodb[%u]);\n",
                st, st, st, st);
         else if (st == 3 && kind == NV2A_GL_TEX_2D)
-            sb(b, "  vec4 T%u = texture(u_t%u, vec2(P1, P2) * u_tscale[%u], u_lodb[%u]);\n",
+            sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(vec2(P1, P2), u_tscale[%u]), u_lodb[%u]);\n",
                st, st, st, st);
         else
             sb(b, "  vec4 T%u = vec4(%s);\n", st, kind == NV2A_GL_TEX_NONE ? "1.0" : "0.0");
@@ -518,7 +518,7 @@ static void emit_fetch(Sb *b, const Nv2aGlShaderKey *k, uint32_t st)
     case 0x0F: case 0x10:                         /* DPNDNT_AR / _GB */
         if (kind == NV2A_GL_TEX_2D) {
             if (k->dep_src[st] & 0x10)
-                sb(b, "  vec4 T%u = texture(u_t%u, T%u.%s * u_tscale[%u], u_lodb[%u]);\n",
+                sb(b, "  vec4 T%u = texture(u_t%u, nv_tc(T%u.%s, u_tscale[%u]), u_lodb[%u]);\n",
                    st, st, k->dep_src[st] & 0xF, mode == 0x0F ? "ar" : "gb", st, st);
             else
                 sb(b, "  vec4 T%u = texture(u_t%u, vec2(0.0), u_lodb[%u]);\n", st, st, st);
@@ -617,6 +617,12 @@ static const char *sampler_type(uint32_t kind)
     }
 }
 
+void nv2a_gl_tex_edge(const Nv2aTexture *t, uint32_t w, uint32_t h, float sc, float s[4])
+{
+    s[2] = t && t->addr_u >= 3 && t->width < w ? ((float)t->width * sc - 0.5f) / ((float)w * sc) : 1e9f;
+    s[3] = t && t->addr_v >= 3 && t->height < h ? ((float)t->height * sc - 0.5f) / ((float)h * sc) : 1e9f;
+}
+
 /* What the shader reads and writes, for GL and for Vulkan. */
 static void emit_io_gl(Sb *b, const Nv2aGlShaderKey *k)
 {
@@ -626,7 +632,7 @@ static void emit_io_gl(Sb *b, const Nv2aGlShaderKey *k)
           "in vec4 v_t0;\nin vec4 v_t1;\nin vec4 v_t2;\nin vec4 v_t3;\n", k->flat ? "flat " : "", k->flat ? "flat " : "");
     for (st = 0; st < 4; st++)
         sb(b, "uniform %s u_t%u;\n", sampler_type(k->tex_kind[st]), st);
-    sb(b, "uniform vec2 u_tscale[4];\nuniform vec4 u_c0[8];\nuniform vec4 u_c1[8];\n"
+    sb(b, "uniform vec4 u_tscale[4];\nuniform vec4 u_c0[8];\nuniform vec4 u_c1[8];\n"
           "uniform vec4 u_fc0;\nuniform vec4 u_fc1;\nuniform vec4 u_fogc;\n"
           "uniform float u_aref;\n"
           "uniform vec4 u_bm[4];\nuniform vec2 u_bso[4];\n"
@@ -639,7 +645,7 @@ static void emit_io_gl(Sb *b, const Nv2aGlShaderKey *k)
     if (k->point_sprite)
         for (st = 0; st < 4; st++)
             sb(b, "#define v_t%u vec4(vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)"
-                  " / u_tscale[%u], 0.0, 1.0)\n", st, st);
+                  " / u_tscale[%u].xy, 0.0, 1.0)\n", st, st);
 }
 
 /* The same names over Vulkan's interface (nv2a_vk_draw.c): locations 0-6, the four textures in set 0, every constant
@@ -658,12 +664,12 @@ static void emit_io_vk(Sb *b, const Nv2aGlShaderKey *k)
     sb(b, "layout(set = 1, binding = 0, std140) uniform U {\n"
           "  vec4 u_c0[8];\n  vec4 u_c1[8];\n  vec4 u_fc0;\n  vec4 u_fc1;\n  vec4 u_fogc;\n  vec4 u_bm[4];\n"
           /* a column each, a vec4 apart: u_tscale[i] is stage i's pair */
-          "  mat4x2 u_bso;\n  mat4x2 u_tscale;\n"
+          "  mat4x2 u_bso;\n  mat4 u_tscale;\n"
           "  vec4 u_lodb;\n  vec3 u_eye;\n  float u_aref;\n};\n"
           "layout(location = 0) out vec4 o_color;\n");
     if (k->point_sprite)
         for (st = 0; st < 4; st++)
-            sb(b, "#define v_t%u vec4(gl_PointCoord / u_tscale[%u], 0.0, 1.0)\n", st, st);
+            sb(b, "#define v_t%u vec4(gl_PointCoord / u_tscale[%u].xy, 0.0, 1.0)\n", st, st);
 }
 
 static size_t fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap, void (*io)(Sb *, const Nv2aGlShaderKey *))
@@ -676,6 +682,9 @@ static size_t fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap, voi
         return 0;
     buf[0] = 0;
     io(&b, k);
+    /* A stage's coordinates in the image it reads, not past the texture's
+     * edge in a larger one (nv2a_gl_tex_edge). */
+    sb(&b, "vec2 nv_tc(vec2 c, vec4 s) { return min(c * s.xy, s.zw); }\n");
     if (k->shade == NV2A_SHADE_COMBINERS
         && (k->bump_src[1] | k->bump_src[2] | k->bump_src[3]
             | k->tex_signed[0] | k->tex_signed[1] | k->tex_signed[2] | k->tex_signed[3]))
@@ -730,16 +739,16 @@ static size_t fragment_body(const Nv2aGlShaderKey *k, char *buf, size_t cap, voi
         /* xf_rows without combiners: stage 0 texel * diffuse. */
         if (k->tex_kind[0] != NV2A_GL_TEX_NONE)
             sb(&b, "  o = texture(u_t0, %s, u_lodb[0]) * clamp(v_d0, 0.0, 1.0);\n",
-               k->tex_kind[0] == NV2A_GL_TEX_3D ? "vec3(v_t0.xy * u_tscale[0], v_t0.z)"
-                                                : "v_t0.xy * u_tscale[0]");
+               k->tex_kind[0] == NV2A_GL_TEX_3D ? "vec3(nv_tc(v_t0.xy, u_tscale[0]), v_t0.z)"
+                                                : "nv_tc(v_t0.xy, u_tscale[0])");
         else
             sb(&b, "  o = clamp(v_d0, 0.0, 1.0);\n");
     } else {
         /* raster_triangle: the texel as it is, else the flat colour. */
         if (k->tex_kind[0] != NV2A_GL_TEX_NONE)
             sb(&b, "  o = texture(u_t0, %s, u_lodb[0]);\n",
-               k->tex_kind[0] == NV2A_GL_TEX_3D ? "vec3(v_t0.xy * u_tscale[0], v_t0.z)"
-                                                : "v_t0.xy * u_tscale[0]");
+               k->tex_kind[0] == NV2A_GL_TEX_3D ? "vec3(nv_tc(v_t0.xy, u_tscale[0]), v_t0.z)"
+                                                : "nv_tc(v_t0.xy, u_tscale[0])");
         else
             sb(&b, "  o = clamp(v_d0, 0.0, 1.0);\n");
     }

@@ -934,6 +934,22 @@ static uint32_t surface_bpp(void)
     return s_gpu.pitch / s_gpu.clip_w;
 }
 
+/* SET_COLOR_CLEAR_VALUE is a pixel in the surface's own format, not a colour:
+ * Oddworld clears its 5:6:5 shadow maps to white with 0x0000FFFF, which read
+ * as A8R8G8B8 is cyan, and tinted every shadowed floor. For the back ends,
+ * the same pixel as A8R8G8B8. */
+static uint32_t clear_argb(void)
+{
+    uint32_t v = s_gpu.clear_color, r, g, b;
+
+    if (surface_bpp() != 2)
+        return v;
+    r = (v >> 11) & 0x1F;
+    g = (v >> 5) & 0x3F;
+    b = v & 0x1F;
+    return 0xFF000000u | (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+}
+
 
 /* Write the current surface out as a 24-bit BMP.
  *
@@ -1767,7 +1783,7 @@ static void clear_surface(uint32_t param)
             surf.width = x1 - x0;
             surf.height = y1 - y0;
         }
-        s_backend->clear(&surf, &rs, param, s_gpu.clear_color,
+        s_backend->clear(&surf, &rs, param, clear_argb(),
                          s_gpu.zstencil_clear);
         s_gpu.clears++;
         return;
@@ -1796,9 +1812,7 @@ static void clear_surface(uint32_t param)
         uint32_t sh = 1u << ((s_gpu.format >> 24) & 0xF);
         uint32_t x0 = s_gpu.clip_x, x1 = s_gpu.clip_x + s_gpu.clip_w;
         uint32_t y0 = s_gpu.clip_y, y1 = s_gpu.clip_y + s_gpu.clip_h;
-        uint16_t v16 = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
-                                | ((s_gpu.clear_color >> 5) & 0x07E0)
-                                | ((s_gpu.clear_color >> 3) & 0x001F));
+        uint16_t v16 = (uint16_t)s_gpu.clear_color;
         if ((s_gpu.clear_rect_set & 3) == 3) {
             x0 = s_gpu.clear_rect_h & 0xFFFF; x1 = (s_gpu.clear_rect_h >> 16) + 1;
             y0 = s_gpu.clear_rect_v & 0xFFFF; y1 = (s_gpu.clear_rect_v >> 16) + 1;
@@ -1825,11 +1839,7 @@ static void clear_surface(uint32_t param)
             for (x = x0; x < x1; x++)
                 p[x] = s_gpu.clear_color;
         } else if (bpp == 2) {
-            /* The clear value is always given as A8R8G8B8; a 16-bit surface
-             * takes the same colour reduced to 5:6:5. */
-            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
-                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
-                                  | ((s_gpu.clear_color >> 3) & 0x001F));
+            uint16_t v = (uint16_t)s_gpu.clear_color;     /* see clear_argb */
             uint16_t *p = (uint16_t *)row;
             for (x = x0; x < x1; x++)
                 p[x] = v;

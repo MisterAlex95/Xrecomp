@@ -949,6 +949,16 @@ context refuses wider ones; the NV2A's own line width is not modelled
 neither. The statistics line gains `[GPUGL] N point batches, M line
 batches` when there were any.
 
+**A target read as a smaller texture.** The image can be larger than the
+texture (as wide as the pitch, as tall as the clip it was drawn with), and the
+sampler only knows the image's edge: `u_tscale[i].zw` is the last texel's
+coordinate where the texture clamps (`nv2a_gl_tex_edge`, both back ends).
+Oddworld reads 128x128 shadow maps out of a 128x2048 surface.
+
+**Clear values.** `SET_COLOR_CLEAR_VALUE` is a pixel in the surface's own
+format: 5:6:5 in its low half for a 16-bit surface (`clear_argb` in the
+executor turns it into the A8R8G8B8 the back ends take).
+
 **Render targets.** One RGBA8 texture + FBO per colour surface address and
 bytes per pixel, up to 16, least recently drawn evicted. Created from the
 guest bytes (a title may draw over a picture the CPU put there). The GL
