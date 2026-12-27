@@ -440,6 +440,67 @@ static void test_f12(void)
     s_gl.DeleteTextures(1, &t);
 }
 
+/* A save state's picture: the texture's, asked from another thread, and the one read as the app leaves the screen,
+ * given while the presenting thread neither presents nor pumps, until the next picture. */
+typedef struct {
+    pthread_t th;
+    int got, w, h, done;   /* done: atomic */
+    uint64_t ms;
+    uint16_t px[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];
+} Pic;
+
+static void *pic_main(void *arg)
+{
+    Pic *p = arg;
+    uint64_t t0 = now_ms();
+    p->got = host_window_state_picture(p->px, &p->w, &p->h);
+    p->ms = now_ms() - t0;
+    __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static int near565(uint16_t v, const uint8_t *c)
+{
+    return abs((int)(v >> 11) - (c[0] >> 3)) <= 1 && abs((int)(v >> 5 & 63) - (c[1] >> 2)) <= 1
+        && abs((int)(v & 31) - (c[2] >> 3)) <= 1;
+}
+
+static int pic_shows(int pump, const uint8_t *top, const uint8_t *bottom)
+{
+    static Pic p;
+    memset(&p, 0, sizeof p);
+    pthread_create(&p.th, NULL, pic_main, &p);
+    for (uint64_t t0 = now_ms(); pump && !__atomic_load_n(&p.done, __ATOMIC_ACQUIRE) && now_ms() - t0 < 5000;) {
+        host_window_pump();
+        SDL_Delay(4);
+    }
+    pthread_join(p.th, NULL);
+    return p.got && p.w == 160 && p.h == 120 && near565(p.px[30 * 160 + 80], top) && near565(p.px[90 * 160 + 80], bottom)
+        && (pump || p.ms < 100);
+}
+
+static void test_state_picture(void)
+{
+    printf("a save state's picture, also from the background\n");
+    unsigned t = texture(1280, 960, TOP, BOTTOM, 1), u = texture(640, 480, OTHER, TOP, 1);
+    CHECK(host_window_present_texture(t, 1280, 960, 1));
+    CHECK(pic_shows(1, TOP, BOTTOM));
+    SDL_Event e;
+    memset(&e, 0, sizeof e);
+    e.type = SDL_APP_WILLENTERBACKGROUND;
+    SDL_PushEvent(&e);
+    host_window_pump();
+    CHECK(pic_shows(0, TOP, BOTTOM));   /* nobody presents or pumps */
+    e.type = SDL_APP_DIDENTERFOREGROUND;
+    SDL_PushEvent(&e);
+    host_window_pump();
+    CHECK(host_window_present_texture(u, 640, 480, 1));
+    CHECK(pic_shows(1, OTHER, TOP));    /* the new one, not the one kept */
+    CHECK(s_gl.GetError() == 0);
+    s_gl.DeleteTextures(1, &t);
+    s_gl.DeleteTextures(1, &u);
+}
+
 /* host_window_close releases a screenshot waiting for a presenting thread that will not come. */
 static void test_close_releases(void)
 {
@@ -487,6 +548,7 @@ int main(void)
     test_stale();
     test_deleted();
     test_no_pump();
+    test_state_picture();
     test_window_unchanged();
     test_aspect_and_cap();
     test_f12();

@@ -407,7 +407,7 @@ public class SecondScreenTest {
         public void touch(TouchPad.State s) {
             touch = s;
         }
-        int volume = 80;
+        int volume = 80, pictureless;
 
         @Override
         public boolean states() {
@@ -436,7 +436,7 @@ public class SecondScreenTest {
 
         @Override
         public Bitmap slotPicture(int slot) {
-            return GamePageTest.scene(160, 120, 40 * slot);
+            return slot == pictureless ? null : GamePageTest.scene(160, 120, 40 * slot);
         }
 
         @Override
@@ -670,6 +670,7 @@ public class SecondScreenTest {
             TestSupport.device(l + "-w1240dp-h1080dp-land-mdpi");
             FakeGame g = new FakeGame();
             g.times[3] = 1;
+            g.pictureless = 3;   // saved by an older version
             GamePanel p = inGame(g, new PanelTesting.Sink());
             p.tickNow();
             shot(p, "game-" + l);

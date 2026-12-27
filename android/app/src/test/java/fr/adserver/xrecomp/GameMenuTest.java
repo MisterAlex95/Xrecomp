@@ -1124,6 +1124,9 @@ public class GameMenuTest {
         assertEquals(120, rows.get(1).thumb.getHeight());
         assertEquals(0xFF3366CC, rows.get(1).thumb.getPixel(10, 10));
         assertNull("no thumbnail from the host", rows.get(3).thumb);
+        assertTrue("saved without a picture: a stand-in", rows.get(3).pictureless);
+        assertFalse(rows.get(1).pictureless);
+        assertFalse("an empty slot has none", rows.get(0).pictureless);
         assertTrue(rows.get(3).subtitle, rows.get(3).subtitle.length() > today.length());   // a date, then the time
         assertTrue(rows.get(3).subtitle.endsWith(
                 android.text.format.DateFormat.getTimeFormat(activity).format(new java.util.Date(host.times[4]))));

@@ -426,7 +426,7 @@ final class GamePanel extends CompanionPanel {
         }
     }
 
-    /** A slot: its picture over the whole of it, its number and when it was saved; empty: a dashed frame and « + ». */
+    /** A slot: its picture over the whole of it, its number and when it was saved (without one: a stand-in); empty: a dashed frame and « + ». */
     private void drawSlot(Canvas c, Button b) {
         Bitmap p = pictures[b.id - SLOT];
         boolean full = b.kind == Kind.HOLD;
@@ -449,9 +449,20 @@ final class GamePanel extends CompanionPanel {
         } else {
             fill.setColor(Theme.alpha(isHeld(b) ? Theme.ACCENT_DEEP : Theme.PANEL, a));
             c.drawRoundRect(box, 40, 40, fill);
-            dash.setColor(Theme.alpha(Theme.TEXT_DIM, a));
-            box.inset(3, 3);
-            c.drawRoundRect(box, 37, 37, dash);
+            if (full) {   // saved without a picture (an older version's): not an empty slot
+                box.bottom -= 104;
+                box.inset(16, 16);
+                Widgets.noPicture(c, box, 26);
+                float hf = holdFraction(b);
+                if (hf > 0) {
+                    fill.setColor(Theme.alpha(Theme.ERROR, 0.6f));
+                    c.drawRoundRect(box.left, box.top, box.left + box.width() * hf, box.bottom, 26, 26, fill);
+                }
+            } else {
+                dash.setColor(Theme.alpha(Theme.TEXT_DIM, a));
+                box.inset(3, 3);
+                c.drawRoundRect(box, 37, 37, dash);
+            }
             if (page == Page.SAVE && !full) {
                 words(96, Theme.ACCENT);
                 centred(c, "+", b.r.centerX(), b.r.centerY() - 10, 200);

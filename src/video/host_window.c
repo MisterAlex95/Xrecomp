@@ -5,6 +5,7 @@
 #include "perf_overlay.h"
 #include "host_shader_progress.h"
 #include "recomp_lifecycle.h"
+#include "recomp_states.h" /* a state's picture; frame generation: states loaded */
 #include "recomp_window_keys.h" /* F11 / Alt+Enter fullscreen, F12 screenshot (XBA-278) */
 
 #include <SDL.h>
@@ -21,7 +22,6 @@
  * with XBOXRECOMP_LSFG (the root CMakeLists defines it on xbr_host), active under RECOMP_LSFG=1. */
 #include "framegen_console.h"
 #include "framegen_policy.h"
-#include "recomp_states.h"
 #if defined(XBOXRECOMP_LSFG_BRIDGE)
 #include "lsfg_generator.h"
 #endif
@@ -179,8 +179,10 @@ static pthread_cond_t s_grab_cv = PTHREAD_COND_INITIALIZER;
 static int s_grab_req;              /* atomic: a request waits */
 static unsigned s_grab_asked, s_grab_served;
 static int s_grab_ok;               /* the last service read the picture into s_last */
+static int s_grab_kept;             /* under s_last_mu: s_last holds the texture shown, read as the app left the screen */
 static pthread_t s_present_thread;  /* the thread that opened the window */
 static void grab_service(void);
+static void grab_keep(void);
 
 static int env_set(const char *name)
 {
@@ -568,6 +570,9 @@ int host_window_pump(void)
             if (ev.window.event == SDL_WINDOWEVENT_CLOSE)
                 s_quit = 1;
             break;
+        case SDL_APP_WILLENTERBACKGROUND:
+            grab_keep();
+            break;
         case SDL_RENDER_DEVICE_RESET:
             __atomic_store_n(&s_read_lost, 1, __ATOMIC_RELEASE);
             break;
@@ -932,8 +937,9 @@ int host_window_present_texture(unsigned tex, int w, int h, int top_down)
     s_gpu_last.anum = s_aspect_num;
     s_gpu_last.aden = s_aspect_den;
     s_gpu_last.ctx = SDL_GL_GetCurrentContext();
-    if (s_last_kind != LAST_GPU) {   /* the presenting thread is the only writer: read without the lock */
+    if (s_last_kind != LAST_GPU || s_grab_kept) {   /* the presenting thread is the only writer: read without the lock */
         pthread_mutex_lock(&s_last_mu);
+        s_grab_kept = 0;
         s_last_kind = LAST_GPU;
         s_last_fn = NULL;
         pthread_mutex_unlock(&s_last_mu);
@@ -1391,6 +1397,17 @@ static int grab_now(void)
     }
     fprintf(stderr, "  [HOST] window: screenshot: the picture shown cannot be read (%s)\n", why);
     return 0;
+}
+
+/* The app leaves the screen: Android's SDL stops this thread at its next event poll, and the automatic slot is saved
+ * after that. The texture shown is read now, for whoever asks until the next one. */
+static void grab_keep(void)
+{
+    if (s_last_kind != LAST_GPU || !grab_now())
+        return;
+    pthread_mutex_lock(&s_last_mu);
+    s_grab_kept = 1;
+    pthread_mutex_unlock(&s_last_mu);
 }
 
 /* A screenshot asked from another thread, read here on the presenting thread; one atomic load when none is. */
@@ -1881,6 +1898,8 @@ int host_window_stats(uint32_t *fps_centi, uint64_t *frames)
  * it cannot be had (the texture gone, nothing presenting or pumping for GRAB_WAIT_MS, the window closed). */
 static int grab_wait(void)
 {
+    if (s_grab_kept)
+        return 1;
     if (pthread_equal(pthread_self(), s_present_thread)) {
         pthread_mutex_unlock(&s_last_mu);
         int ok = grab_now();
@@ -1908,17 +1927,17 @@ static int grab_wait(void)
     return s_last_kind != LAST_GPU || s_grab_ok;
 }
 
-int host_window_screenshot_bmp(const char *path)
+/* A copy of the picture shown last (RGBA, packed, row 0 at the top; the caller frees it) and the shape it was shown
+ * at (0 / 0: its own). NULL: none. */
+static uint8_t *last_copy(int *pw, int *ph, int *panum, int *paden)
 {
-    uint8_t *px = NULL, hdr[54], *line;
+    uint8_t *px = NULL;
     int w, h, anum, aden;
 
-    if (!path || !path[0])
-        return -1;
     pthread_mutex_lock(&s_last_mu);
     if ((s_last_kind == LAST_GPU && !grab_wait()) || s_last_kind == LAST_NONE) {
         pthread_mutex_unlock(&s_last_mu);
-        return -1;
+        return NULL;
     }
     host_window_last_fn fn = s_last_fn;
     void *user = s_last_user;
@@ -1935,8 +1954,37 @@ int host_window_screenshot_bmp(const char *path)
     }
     if (!px || w <= 0 || h <= 0) {
         free(px);
-        return -1;
+        return NULL;
     }
+    *pw = w;
+    *ph = h;
+    *panum = anum;
+    *paden = aden;
+    return px;
+}
+
+int host_window_state_picture(uint16_t *out, int *tw, int *th)
+{
+    int w, h, anum, aden;
+    uint8_t *px = last_copy(&w, &h, &anum, &aden);
+
+    *tw = *th = 0;
+    if (px)
+        recomp_states_thumb(px, w, h, w * 4, anum, aden, out, tw, th);
+    free(px);
+    return *tw > 0;
+}
+
+int host_window_screenshot_bmp(const char *path)
+{
+    uint8_t *px, hdr[54], *line;
+    int w, h, anum, aden;
+
+    if (!path || !path[0])
+        return -1;
+    px = last_copy(&w, &h, &anum, &aden);
+    if (!px)
+        return -1;
 
     /* The shape it was shown at: the height kept and the width following, or the width kept when that would
      * make it narrower than it is. */
@@ -2039,6 +2087,7 @@ void host_window_close(void)
     pthread_cond_broadcast(&s_grab_cv);
     pthread_mutex_unlock(&s_last_mu);
     memset(&s_gpu_last, 0, sizeof s_gpu_last);
+    s_grab_kept = 0;
     SDL_DelEventWatch(lifecycle_watch, NULL);
     host_pad_shutdown();
     if (s_ctx) {

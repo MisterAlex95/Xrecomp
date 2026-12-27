@@ -128,12 +128,30 @@ static void auto_why(const char *slot_path, const char *why)
 
 static int resume_available(int attached, char *why, size_t why_n);
 
+/* The slot's picture: what the window showed last, taken before the hold is lifted and the threads freeze (the
+ * window's thread reads it, the game's do not wait for it). Without one the state is saved all the same. Under
+ * recomp_states' lock, as the operations are: one at a time. */
+static uint16_t s_thumb[RECOMP_STATE_THUMB_W * RECOMP_STATE_THUMB_H];
+
+static const uint16_t *slot_picture(int *w, int *h)
+{
+    uint64_t t0 = xbox_HostNowNs();
+    int got = recomp_states_picture(s_thumb, w, h);
+
+    if (got)
+        printf("xbox: state picture %dx%d in %.1f ms\n", *w, *h, (double)(xbox_HostNowNs() - t0) / 1e6);
+    else
+        printf("xbox: no picture for this state (none shown yet, or the window did not answer)\n");
+    return got ? s_thumb : NULL;
+}
+
 static int op_save(int slot, void *user)
 {
     char path[1200];
     XboxStateStats st;
     unsigned held;
-    int rc;
+    const uint16_t *thumb;
+    int rc, tw, th;
     (void)user;
 
     if (recomp_states_slot_path(s_dir, slot, path, sizeof path) != 0)
@@ -150,12 +168,13 @@ static int op_save(int slot, void *user)
             /* No capture: it could not be resumed anyway (code without resume entries, no states yet). */
             rc = XBOX_STATE_ECHAIN;
         } else {
+            thumb = slot_picture(&tw, &th);
             held = unhold();
             rc = xbox_StateCapture(OP_TIMEOUT_MS, &blob, &n, &st);
             if (rc == XBOX_STATE_OK && !xbox_StateResumable(blob, n, why, sizeof why))
                 rc = XBOX_STATE_ECHAIN;
             else if (rc == XBOX_STATE_OK) {
-                rc = xbox_StateWriteSlot(path, blob, n, NULL, 0, 0);
+                rc = xbox_StateWriteSlot(path, blob, n, thumb, tw, th);
                 st.blob_bytes = n;
                 if (rc != XBOX_STATE_OK) {
                     /* Captured and resumable, but not on the disk: say so (why is empty here, and an empty
@@ -175,8 +194,9 @@ static int op_save(int slot, void *user)
         }
         auto_why(path, rc == XBOX_STATE_OK ? NULL : why);
     } else {
+        thumb = slot_picture(&tw, &th);
         held = unhold();
-        rc = xbox_StateSaveSlot(path, OP_TIMEOUT_MS, NULL, 0, 0, &st);
+        rc = xbox_StateSaveSlot(path, OP_TIMEOUT_MS, thumb, tw, th, &st);
         rehold(held);
     }
     if (rc == XBOX_STATE_OK)
