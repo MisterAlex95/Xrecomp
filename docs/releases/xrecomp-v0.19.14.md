@@ -1,14 +1,14 @@
 # XRecomp 0.19.14
 
+**Before you update, save inside your original Xbox games.** A saved state of an original Xbox game loads only in the version
+of the app that made it, as with every update so far: the ones you have stay on the device, but this version cannot load
+them, and « Resume » starts the game from its beginning.
+
 A saved state now shows a picture of the game, and several original Xbox games draw and run closer to the console.
 Android only.
 
 Install it over the version you have. Your settings, prepared games and the games' own saves are kept. The app may offer to
 prepare a game again; none of the fixes below needs it.
-
-**Before you update, save inside your original Xbox games.** A saved state of an original Xbox game loads only in the version
-of the app that made it, as with every update so far: the ones you have stay on the device, but this version cannot load
-them, and « Resume » starts the game from its beginning.
 
 - **Saved states have their picture.** An original Xbox game keeps the picture of the moment you save, without the menu or
   the touch controls: from the menu, the buttons, the bottom screen, and when you leave the game. You see it in the in-game
@@ -37,15 +37,15 @@ them, and « Resume » starts the game from its beginning.
 
 ## En français
 
+**Avant de mettre à jour, sauvez à l'intérieur de vos jeux de la première Xbox.** Une sauvegarde d'état d'un jeu de la
+première Xbox ne se charge que dans la version de l'app qui l'a faite, comme à chaque mise à jour jusqu'ici : les vôtres
+restent sur l'appareil, mais cette version ne peut pas les charger, et « Reprendre » relance le jeu depuis le début.
+
 Une sauvegarde d'état montre maintenant une image du jeu, et plusieurs jeux de la première Xbox s'affichent et tournent plus
 près de la console. Android seulement.
 
 Installez-la par-dessus votre version. Vos réglages, vos jeux préparés et les sauvegardes faites dans les jeux sont gardés.
 L'app peut proposer de préparer un jeu à nouveau ; aucune correction ci-dessous n'en a besoin.
-
-**Avant de mettre à jour, sauvez à l'intérieur de vos jeux de la première Xbox.** Une sauvegarde d'état d'un jeu de la
-première Xbox ne se charge que dans la version de l'app qui l'a faite, comme à chaque mise à jour jusqu'ici : les vôtres
-restent sur l'appareil, mais cette version ne peut pas les charger, et « Reprendre » relance le jeu depuis le début.
 
 - **Les sauvegardes d'état ont leur image.** Un jeu de la première Xbox garde l'image du moment où vous sauvez, sans le menu
   ni les commandes tactiles : par le menu, les boutons, l'écran du bas, et quand vous quittez le jeu. Vous la voyez dans le
