@@ -895,6 +895,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
     }
     /* Contended: the holder is a guest thread that needs the CPU to leave
      * it (RECOMP_GUEST_LOCK), so tell the waiters the CPU is free now. */
+    xbox_GuestPriorityEnter(1);
     xbox_GuestCpuBlocked();
     EnterCriticalSection(cs);
     xbox_cs_note_owner(cs);

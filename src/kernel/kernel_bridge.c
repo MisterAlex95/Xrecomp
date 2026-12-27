@@ -7427,6 +7427,7 @@ static void bridge_KeSetBasePriorityThread(void)
 {
     HANDLE h = bridge_thread_host(STACK_ARG(0));
     g_eax = h ? (uint32_t)xbox_KeSetBasePriorityThread(h, (LONG)STACK_ARG(1)) : 0;
+    xbox_GuestPrioritySet(STACK_ARG(0), STACK_ARG(0) == g_thread_obj_va, (int32_t)STACK_ARG(1));
 }
 
 /* ── KeStallExecutionProcessor (ordinal 151, 1 arg) */
@@ -11493,6 +11494,7 @@ static void bridge_KeSetPriorityThread(void)
     h = bridge_thread_host(t);
     if (h)
         xbox_KeSetBasePriorityThread(h, pri - 8);
+    xbox_GuestPrioritySet(t, t == g_thread_obj_va, pri - 8);
 }
 
 /* --- KeTestAlertThread (ordinal 155, 1 arg = 4 bytes)
@@ -14431,10 +14433,12 @@ static void kernel_thunk_dispatch_body(void);
 void guest_cpu_join(void)
 {
     xbox_GuestCpuJoin();
+    xbox_GuestPriorityJoin(g_thread_obj_va);
 }
 
 void guest_cpu_part(void)
 {
+    xbox_GuestPriorityPart();
     xbox_GuestCpuPart();
 }
 
@@ -14453,7 +14457,9 @@ static void kernel_thunk_dispatch(void)
     if (xbox_ResumeKernelPending() && xbox_ResumeKernelArrive(ordinal))
         return;
     for (;;) {
-        int held = xbox_GuestCpuRelease(XBOX_GUEST_CPU_KERNEL, ordinal);
+        int held;
+        xbox_GuestPriorityEnter(ordinal == 238 || ordinal == 258 || xbox_GuestCpuMayBlock(ordinal));
+        held = xbox_GuestCpuRelease(XBOX_GUEST_CPU_KERNEL, ordinal);
         /* A kernel boundary: the thread is parked for a snapshot (XBA-244) until
          * it runs guest code again, so also while it queues for the guest CPU;
          * a freeze holds it at the end. */
@@ -14464,8 +14470,7 @@ static void kernel_thunk_dispatch(void)
         xbox_SehRuntimeLeave();
         ks_thread_kernel_leave();
         xbox_ParkKernelReturned();   /* back from the bridge, maybe queued for the guest CPU next */
-        if (held)
-            xbox_GuestCpuAcquire();
+        xbox_GuestPriorityLeave(held);
         xbox_ParkKernelLeave();
         /* A same-run state load (XBA-294) whose state has this thread at another call chain: it leaves these
          * host frames for its routine's start and re-enters the state's chain (no return). */

@@ -19,6 +19,7 @@ set(KERNEL_SOURCES
     kernel_stub_table.c
     kernel_hal.c
     kernel_guest_cpu.c
+    kernel_guest_priority.c
     kernel_xbox.c
     kernel_reboot.c
     kernel_ob.c

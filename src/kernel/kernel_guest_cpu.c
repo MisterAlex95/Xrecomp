@@ -238,7 +238,9 @@ static void guest_cpu_acquire(int barge)
     BOOL woken = TRUE;      /* the last wait ended on a wake, not at its timeout */
 
     EnterCriticalSection(&s_lock);
-    if (s_free && !s_granted && (barge || !s_waiting)) {
+    /* A thread at the top priority goes on past the queue
+     * (kernel_guest_priority.c). */
+    if (s_free && ((!s_granted && (barge || !s_waiting)) || xbox_GuestPriorityMine())) {
         s_free = 0;
     } else {
         my = s_next_ticket++;
@@ -246,7 +248,7 @@ static void guest_cpu_acquire(int barge)
         t0 = xbox_HostNowNs();
         if (barge && !s_free)
             preempt_set(1);
-        while (!(s_free && my == s_head)) {
+        while (!(s_free && my == s_head) || xbox_GuestPriorityOther()) {
             woken = SleepConditionVariableCS(&s_cv, &s_lock, GUEST_CPU_POLL_MS);
             /* Ask the holder to hand over at its next loop back edge
              * (RECOMP_BACK_EDGE) or kernel call: a woken thread at once,
@@ -323,7 +325,7 @@ static void guest_cpu_soft_release(int kind, uint32_t where, int wake)
 
 /* The kernel calls that can block the caller: the waits and sleeps, file
  * I/O, a thread suspend. NtYieldExecution is a hand-off in its own right. */
-static int ordinal_may_block(uint32_t ordinal)
+int xbox_GuestCpuMayBlock(uint32_t ordinal)
 {
     switch (ordinal) {
     case 99:                            /* KeDelayExecutionThread */
@@ -383,12 +385,12 @@ int xbox_GuestCpuRelease(int kind, uint32_t where)
          * gate. The call soft-releases and barges back, as the back edge
          * refuses to hand over there. */
         else if (where == 238 /* NtYieldExecution */
-            || (s_waiting && !xbox_IrqlThisThreadBlocksDpcs()
+            || (s_waiting && !xbox_IrqlThisThreadBlocksDpcs() && !xbox_GuestPriorityMine()
                 && (preempt_get()
                     || xbox_HostNowNs() - t_turn_ns >= s_quantum_ns)))
             guest_cpu_handoff(kind, where);
         else
-            guest_cpu_soft_release(kind, where, ordinal_may_block(where));
+            guest_cpu_soft_release(kind, where, xbox_GuestCpuMayBlock(where));
     } else {
         guest_cpu_soft_release(kind, where, 0);
     }
@@ -427,7 +429,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
 {
     if (!t_held)
         return;
-    if (!s_waiting || xbox_IrqlThisThreadBlocksDpcs()) {
+    if (!s_waiting || xbox_IrqlThisThreadBlocksDpcs() || xbox_GuestPriorityMine()) {
         preempt_set(0);
         return;
     }

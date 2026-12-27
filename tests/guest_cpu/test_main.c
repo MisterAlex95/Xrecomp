@@ -677,6 +677,114 @@ static void default_for_yielding_code(void)
     g_xbox_guest_cpu_yields = 0;
 }
 
+/* ── A lock made of priorities ────────────────────────────────────── */
+
+/* A server one above normal wakes from a wait, works and waits again; the
+ * main thread raises itself to the top, works on the same data over a few
+ * kernel calls, and lowers itself. On one CPU neither meets the other half
+ * way. */
+static volatile LONG s_in_server, s_in_main, s_met, s_server_runs, s_stop;
+
+static void busy_us(uint64_t us)
+{
+    uint64_t t0 = xbox_HostNowNs();
+    while (xbox_HostNowNs() - t0 < us * 1000u)
+        ;
+}
+
+/* Guest code between two kernel calls, in the other's way or not. */
+static void work(volatile LONG *mine, volatile LONG *other, uint64_t us)
+{
+    InterlockedExchange(mine, 1);
+    if (InterlockedCompareExchange(other, 0, 0))
+        InterlockedIncrement(&s_met);
+    busy_us(us);
+    if (InterlockedCompareExchange(other, 0, 0))
+        InterlockedIncrement(&s_met);
+}
+
+static int call_enter(uint32_t ordinal)
+{
+    xbox_GuestPriorityEnter(xbox_GuestCpuMayBlock(ordinal));
+    return xbox_GuestCpuRelease(XBOX_GUEST_CPU_KERNEL, ordinal);
+}
+
+static void set_priority(uint32_t obj, int32_t priority)
+{
+    int held = call_enter(143);
+    xbox_GuestPrioritySet(obj, 1, priority);
+    xbox_GuestPriorityLeave(held);
+}
+
+static DWORD WINAPI priority_server(LPVOID p)
+{
+    (void)p;
+    xbox_GuestCpuJoin();
+    xbox_GuestPriorityJoin(0x2000);
+    set_priority(0x2000, 1);
+    while (!InterlockedCompareExchange(&s_stop, 0, 0)) {
+        int held = call_enter(159);     /* KeWaitForSingleObject */
+        xbox_HostSleepNs(150000);
+        xbox_GuestPriorityLeave(held);
+        work(&s_in_server, &s_in_main, 100);
+        InterlockedExchange(&s_in_server, 0);
+        InterlockedIncrement(&s_server_runs);
+    }
+    xbox_GuestPriorityPart();
+    xbox_GuestCpuPart();
+    return 0;
+}
+
+static LONG priority_run(const char *lock, const char *on, int rounds)
+{
+    HANDLE t;
+    int i, k;
+
+    set_lock(lock);
+    set_env("RECOMP_GUEST_PRIORITY", on);
+    xbox_GuestPriorityReloadConfig();
+    s_in_server = s_in_main = s_met = s_server_runs = s_stop = 0;
+    xbox_GuestCpuJoin();
+    xbox_GuestPriorityJoin(0x1000);
+    t = CreateThread(NULL, 0, priority_server, NULL, 0, NULL);
+    for (i = 0; i < rounds; i++) {
+        set_priority(0x1000, 16);
+        for (k = 0; k < 4; k++) {
+            int held;
+            work(&s_in_main, &s_in_server, 40);
+            held = call_enter(145);     /* KeSetEvent: returns at once */
+            xbox_GuestPriorityLeave(held);
+        }
+        InterlockedExchange(&s_in_main, 0);
+        set_priority(0x1000, 0);
+        busy_us(100);
+    }
+    InterlockedExchange(&s_stop, 1);
+    xbox_GuestPriorityPart();
+    xbox_GuestCpuPart();
+    join(t);
+    set_env("RECOMP_GUEST_PRIORITY", NULL);
+    xbox_GuestPriorityReloadConfig();
+    return s_met;
+}
+
+static void priority_lock(void)
+{
+    static const char *const lock[2] = { "0", "1" };
+    LONG off, on;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        off = priority_run(lock[i], "0", 1000);
+        on = priority_run(lock[i], NULL, 1000);
+        printf("  priority: guest CPU lock %s: the two met %ld times without the rule, %ld with it (%ld server"
+               " runs)\n", lock[i], (long)off, (long)on, (long)s_server_runs);
+        /* A host that stops a thread for longer than the rule waits lets a few through. */
+        check(on <= 10, "priority: a thread at the top priority runs alone");
+        check(s_server_runs >= 50, "priority: the server still gets its turns");
+    }
+}
+
 int main(void)
 {
     HANDLE wd;
@@ -700,8 +808,10 @@ int main(void)
     short_call();
     back_edge();
     wake();
-    dispatch_call();
     callback();
+    priority_lock();
+    set_lock("1");
+    dispatch_call();
 
     /* The dispatch case reset the counters last, so only it and the
      * callback case are in here. */
