@@ -931,12 +931,14 @@ static int sig_batch(const Nv2aSurface *s, const Nv2aBatch *b, const uint32_t ki
                         t->tex.width, t->tex.height, t->tex.offset, t->tex.addr_u,
                         t->tex.addr_v, t->tex.filter >> 16);
         }
-        SIG_PUT(" | bl %u %X/%X eq %X at %u/%X ref %u z %u/%X w%u cm %08X st %u"
+        SIG_PUT(" | bl %u %X/%X eq %X at %u/%X ref %u z %u/%X w%u cm %08X st %u %X/%u/%02X %X/%X/%X w%02X cull %u/%X"
                 " | rc n%u fin %08X %08X fog %08X shf %u zeta %08X",
                 rs->blend_enable, rs->blend_src, rs->blend_dst, rs->blend_eq,
                 rs->alpha_test_enable, rs->alpha_func, rs->alpha_ref,
                 rs->depth_test_enable, rs->depth_func, rs->depth_write, rs->color_mask,
-                rs->stencil_enable, ps->rc.control & 0xF, ps->rc.final0, ps->rc.final1,
+                rs->stencil_enable, rs->stencil_func, rs->stencil_ref & 0xFF, rs->stencil_func_mask & 0xFF,
+                rs->stencil_fail, rs->stencil_zfail, rs->stencil_zpass, rs->stencil_write_mask & 0xFF,
+                rs->cull_enable, rs->cull_face, ps->rc.control & 0xF, ps->rc.final0, ps->rc.final1,
                 ps->fog_color, ps->shadow_func, rs->zeta_va);
 #undef SIG_PUT
     }
