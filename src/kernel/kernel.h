@@ -878,7 +878,8 @@ enum {
 int      xbox_GuestCpuOn(void);
 void     xbox_GuestCpuReloadConfig(void);       /* tests, after changing the environment */
 void     xbox_GuestCpuJoin(void);
-void     xbox_GuestThreadStopPoint(void);       /* waits here while another thread has this one suspended */
+int      xbox_RtlCriticalSectionsHeld(void);    /* how many the calling thread is in */
+void     xbox_GuestThreadStopPoint(void);       /* waits here while another thread has this one suspended, unless it is in one */
 void     xbox_GuestCpuAskStop(void);            /* the threads look at that at their next loop back edge */
 void     xbox_GuestCpuPart(void);
 int      xbox_GuestCpuHeld(void);

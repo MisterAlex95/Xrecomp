@@ -790,7 +790,18 @@ static void xbox_cs_clear_owner(CRITICAL_SECTION* cs)
     }
 }
 
-VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+/* Critical sections the thread is in: one that another thread suspends goes on
+ * until it has left them all (xbox_GuestThreadStopPoint). On the console a
+ * title that suspends a lower thread never catches it inside one, for that
+ * thread has not run; here it may have. */
+static XBOX_THREAD_LOCAL int t_cs_in;
+
+int xbox_RtlCriticalSectionsHeld(void)
+{
+    return t_cs_in;
+}
+
+static void cs_enter(PRTL_CRITICAL_SECTION CriticalSection)
 {
     if (g_cs_single_mode == 2) {           /* guest-struct mode */
         uint8_t* g = (uint8_t*)CriticalSection;
@@ -920,7 +931,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
  * thread TryEnters, the main thread Enters, and both found the request
  * without a buffer and allocated one. The loader read the file into its
  * buffer, the main thread parsed the other one. */
-BOOLEAN __stdcall xbox_RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+static BOOLEAN cs_try_enter(PRTL_CRITICAL_SECTION CriticalSection)
 {
     CRITICAL_SECTION* cs;
 
@@ -953,7 +964,7 @@ BOOLEAN __stdcall xbox_RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION Critical
     return TRUE;
 }
 
-VOID __stdcall xbox_RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+static void cs_leave(PRTL_CRITICAL_SECTION CriticalSection)
 {
     if (g_cs_single_mode == 2 && cs_guest_is_cs((const uint8_t*)CriticalSection)) {
         uint8_t* g = (uint8_t*)CriticalSection;
@@ -996,6 +1007,27 @@ VOID __stdcall xbox_RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
         LeaveCriticalSection(cs);
     }
     }
+}
+
+VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+{
+    cs_enter(CriticalSection);
+    t_cs_in++;
+}
+
+BOOLEAN __stdcall xbox_RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+{
+    BOOLEAN in = cs_try_enter(CriticalSection);
+    if (in)
+        t_cs_in++;
+    return in;
+}
+
+VOID __stdcall xbox_RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+{
+    cs_leave(CriticalSection);
+    if (t_cs_in > 0)
+        t_cs_in--;
 }
 
 VOID __stdcall xbox_RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)

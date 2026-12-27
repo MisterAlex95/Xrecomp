@@ -781,6 +781,55 @@ static DWORD WINAPI spins(LPVOID p)
     return 0;
 }
 
+/* Suspended inside a critical section it goes on until it has left it, then stops: Soulcalibur II stopped a new
+ * thread in the lock every thread's start takes, and the two that came after it waited for good. */
+static RTL_CRITICAL_SECTION s_cs;
+static volatile LONG s_step;
+
+static DWORD WINAPI holds_a_lock(LPVOID p)
+{
+    (void)p;
+    xbox_RtlEnterCriticalSection(&s_cs);
+    xbox_RtlEnterCriticalSection(&s_cs);
+    InterlockedExchange(&s_step, 1);
+    while (InterlockedCompareExchange(&s_step, 0, 0) != 2)
+        xbox_HostSleepNs(100000);
+    xbox_GuestThreadStopPoint();
+    xbox_RtlLeaveCriticalSection(&s_cs);
+    xbox_GuestThreadStopPoint();
+    InterlockedExchange(&s_step, 3);        /* still inside: it came this far */
+    xbox_RtlLeaveCriticalSection(&s_cs);
+    xbox_GuestThreadStopPoint();
+    InterlockedExchange(&s_step, 4);
+    return 0;
+}
+
+static void suspended_in_a_lock(void)
+{
+    HANDLE t;
+    int i;
+
+    xbox_RtlInitializeCriticalSection(&s_cs);
+    t = CreateThread(NULL, 0, holds_a_lock, NULL, 0, NULL);
+    while (InterlockedCompareExchange(&s_step, 0, 0) != 1)
+        xbox_HostSleepNs(100000);
+    SuspendThread(t);
+    InterlockedExchange(&s_step, 2);
+    for (i = 0; i < 2000 && InterlockedCompareExchange(&s_step, 0, 0) != 3; i++)
+        xbox_HostSleepNs(1000000);
+    check(s_step == 3, "suspend: a thread in a critical section goes on until it leaves it");
+    for (i = 0; i < 2000 && !xbox_RtlTryEnterCriticalSection(&s_cs); i++)
+        xbox_HostSleepNs(1000000);
+    check(i < 2000, "suspend: so another can enter it");
+    if (i < 2000)
+        xbox_RtlLeaveCriticalSection(&s_cs);
+    xbox_HostSleepNs(50000000);
+    check(s_step == 3, "suspend: it stops once it has left");
+    ResumeThread(t);
+    join(t);
+    check(s_step == 4, "suspend: and goes on when resumed");
+}
+
 /* One above, in a loop without a kernel call: waited for while it runs, not once it is suspended
  * (CRI's timing thread, for good: every raise in Soulcalibur II took the 2 ms). */
 static void priority_suspended(void)
@@ -867,6 +916,7 @@ int main(void)
     priority_lock();
 #ifndef _WIN32
     priority_suspended();
+    suspended_in_a_lock();
 #endif
     set_lock("1");
     dispatch_call();

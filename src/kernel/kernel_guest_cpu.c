@@ -428,7 +428,8 @@ void xbox_GuestCpuBlocked(void)
 void xbox_GuestThreadStopPoint(void)
 {
 #ifndef _WIN32
-    recomp_thread_stop_point();
+    if (!xbox_RtlCriticalSectionsHeld())
+        recomp_thread_stop_point();
 #endif
 }
 
@@ -447,7 +448,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
 #ifndef _WIN32
     {
         const int *w = recomp_thread_suspend_word();
-        if (w && __atomic_load_n(w, __ATOMIC_RELAXED) > 0 && !xbox_IrqlThisThreadBlocksDpcs()) {
+        if (w && __atomic_load_n(w, __ATOMIC_RELAXED) > 0 && !xbox_RtlCriticalSectionsHeld() && !xbox_IrqlThisThreadBlocksDpcs()) {
             do {
                 xbox_ParkHostWaitEnter(XBOX_PARK_SITE_PREEMPT, va);
                 guest_cpu_handoff(XBOX_GUEST_CPU_PREEMPT, va);
