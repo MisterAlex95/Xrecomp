@@ -697,9 +697,14 @@ int main(int argc, char **argv)
               "a call site is found by its return VA, an unknown one is not", NULL);
     }
 
+    /* One after the other: a load checks them in the order they arrived, and phase_load wants the deep one's refusal
+     * before the fiber one's. */
     spawn(0, K_RENDER);
+    wait_threads(1, 3000);
     spawn(1, K_AUDIO);
+    wait_threads(2, 3000);
     spawn(2, K_DEEP);
+    wait_threads(3, 3000);
     spawn(3, K_FIBER);
     check(wait_threads(K_COUNT, 3000), "four workers start", NULL);
     usleep(50000);
