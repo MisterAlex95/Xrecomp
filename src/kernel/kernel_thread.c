@@ -610,9 +610,18 @@ void xbox_GuestThreadPin(const char *role)
         return;
     while (!((mask >> core) & 1))
         core++;
-    if (SetThreadAffinityMask(GetCurrentThread(), mask))
-        recomp_host_cpus_track((uint64_t)mask);   /* restored after a resume (XBA-50) */
-    else {
+#if defined(__linux__)
+    /* Together from now on, whatever the host does with that core, and
+     * restored after a resume (XBA-50). */
+    {
+        DWORD_PTR proc = mask, sys = 0;
+        GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys);
+        core = recomp_host_cpus_gang_join((uint64_t)mask, (uint64_t)proc);
+    }
+    if (core < 0) {
+#else
+    if (!SetThreadAffinityMask(GetCurrentThread(), mask)) {
+#endif
         if (!failed) {
             failed = 1;
             fprintf(stderr, "  [KERNEL] guest threads: this host sets no thread"

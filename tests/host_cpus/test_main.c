@@ -5,6 +5,8 @@
 #define _GNU_SOURCE   /* sched_getaffinity, CPU_* (XBA-50) */
 #endif
 #include "host_cpus.h"
+#include <errno.h>
+#include <pthread.h>
 #include <sched.h>
 
 #include <stdio.h>
@@ -38,6 +40,113 @@ static void clean(void)
     if (system(cmd) != 0) { /* best effort */ }
 }
 
+#if defined(__linux__)
+/* A host that pauses cores: a paused one is refused, and a thread pinned to it is given every core. */
+static uint64_t f_mask[4], f_paused;
+static int f_tid[4], f_n;
+
+static uint64_t *f_of(int tid)
+{
+    int i;
+    for (i = 0; i < f_n; i++)
+        if (f_tid[i] == tid) return &f_mask[i];
+    f_tid[f_n] = tid;
+    f_mask[f_n] = 0xFF;
+    return &f_mask[f_n++];
+}
+static uint64_t f_get(int tid) { return *f_of(tid); }
+static int f_set(int tid, uint64_t m)
+{
+    if (!(m & ~f_paused)) { errno = EINVAL; return -1; }
+    *f_of(tid) = m;
+    return 0;
+}
+static void f_pause(uint64_t cores)
+{
+    int i;
+    f_paused = cores;
+    for (i = 0; i < f_n; i++)
+        if (!(f_mask[i] & ~cores)) f_mask[i] = 0xFF;
+}
+
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
+static int g_joined, g_end;
+static void *gang_thread(void *unused)
+{
+    (void)unused;
+    recomp_host_cpus_gang_join(0x80, 0xF8);
+    pthread_mutex_lock(&g_mu);
+    g_joined++;
+    pthread_cond_broadcast(&g_cv);
+    while (!g_end) pthread_cond_wait(&g_cv, &g_mu);
+    pthread_mutex_unlock(&g_mu);
+    recomp_host_cpus_untrack();
+    return NULL;
+}
+
+static int all_on(uint64_t m)
+{
+    int i;
+    for (i = 0; i < f_n; i++)
+        if (f_mask[i] != m) return 0;
+    return 1;
+}
+
+static void gang(void)
+{
+    pthread_t t[2];
+    int i, k;
+
+    recomp_host_cpus_set_sysfs_root(root);
+    recomp_host_cpus_set_calls(f_get, f_set);
+    CHECK(recomp_host_cpus_gang_join(0x80, 0xF8) == 7, "gang: the first on the prime core");
+    f_pause(0x80 | 0x40);
+    CHECK(f_mask[0] == 0xFF, "gang: the fake host widens a paused core's threads");
+    for (i = 0; i < 2; i++) {           /* they join while it is paused */
+        pthread_create(&t[i], NULL, gang_thread, NULL);
+        pthread_mutex_lock(&g_mu);
+        while (g_joined < i + 1) pthread_cond_wait(&g_cv, &g_mu);
+        pthread_mutex_unlock(&g_mu);
+    }
+    CHECK(f_n == 3 && all_on(0x08), "gang: all on the next fastest core (%#llx)", (unsigned long long)f_mask[0]);
+    for (i = 0; i < 100; i++) recomp_host_cpus_gang_look();
+    CHECK(all_on(0x08), "gang: they stay there while it is paused");
+    f_pause(0);
+    for (i = 0; i < 40 && !all_on(0x80); i++) recomp_host_cpus_gang_look();
+    CHECK(all_on(0x80), "gang: back on the prime core within a second");
+    f_pause(0x80);
+    CHECK(recomp_host_cpus_gang_look() == 3 && all_on(0x08), "gang: one look after a pause they are together again");
+    CHECK(recomp_host_cpus_restore() == 0, "gang: a resume finds nothing to put back");
+    f_mask[1] = 0xFF;                   /* a cpuset move, of one of them */
+    CHECK(recomp_host_cpus_gang_look() == 3 && all_on(0x08), "gang: the one moved is put back");
+    f_pause(0x80 | 0x08);
+    CHECK(recomp_host_cpus_gang_look() == 4 && all_on(0x10), "gang: the second core paused too: the third");
+    for (k = 0; k < 6; k++) {           /* lost each time it comes back: asked for less and less often */
+        f_pause(0);
+        for (i = 0; i < 600 && !all_on(0x80); i++) recomp_host_cpus_gang_look();
+        CHECK(all_on(0x80), "gang: back again, time %d", k);
+        f_pause(0x80);
+        recomp_host_cpus_gang_look();
+    }
+    f_pause(0);
+    for (i = 0; !all_on(0x80) && i < 1000; i++) recomp_host_cpus_gang_look();
+    CHECK(i >= 400 && i <= 480, "gang: after losing it again and again it is asked for every 8 s (%d frames)", i);
+    f_pause(0xFF);
+    CHECK(recomp_host_cpus_gang_look() == -1, "gang: no core at all");
+    f_pause(0);
+    CHECK(recomp_host_cpus_gang_look() == 7 && all_on(0x80), "gang: and the prime core at the next look");
+    pthread_mutex_lock(&g_mu);
+    g_end = 1;
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
+    for (i = 0; i < 2; i++) pthread_join(t[i], NULL);
+    recomp_host_cpus_untrack();
+    recomp_host_cpus_set_calls(NULL, NULL);
+    recomp_host_cpus_set_sysfs_root(NULL);
+}
+#endif
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -57,6 +166,9 @@ int main(void)
     CHECK(m == 0xF8, "8 Gen 2: want cpus 3-7 (0xF8), got %#llx", (unsigned long long)m);
     CHECK(lo == 2016000 && hi == 3187200, "8 Gen 2 maxima: %lu %lu", lo, hi);
 
+#if defined(__linux__)
+    gang();
+#endif
     /* the guest's one core (RECOMP_GUEST_CPUS=one, WP-E): the prime core, not
      * the lowest fast one; with capacities alongside, the maxima decide */
     put(0, "cpu_capacity", 280); put(1, "cpu_capacity", 280); put(2, "cpu_capacity", 280);

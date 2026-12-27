@@ -174,14 +174,19 @@ uint64_t recomp_host_cpus_init(void)
 
 #if defined(__linux__)
 #define TRACK_MAX 256
-static struct { pid_t tid; uint64_t mask; } s_track[TRACK_MAX];
+static struct { pid_t tid; uint64_t mask; int gang; } s_track[TRACK_MAX];
 static int s_track_n;
 static pthread_mutex_t s_track_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t (*s_get_call)(int);
+static int (*s_set_call)(int, uint64_t);
 
 static uint64_t mask_of(pid_t tid)
 {
     cpu_set_t set;
     uint64_t m = 0;
+    if (s_get_call)
+        return s_get_call((int)tid);
     if (sched_getaffinity(tid, sizeof set, &set) != 0)
         return 0;
     for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++)
@@ -192,6 +197,8 @@ static uint64_t mask_of(pid_t tid)
 static int set_mask(pid_t tid, uint64_t m)
 {
     cpu_set_t set;
+    if (s_set_call)
+        return s_set_call((int)tid, m);
     CPU_ZERO(&set);
     for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++)
         if (m >> cpu & 1) CPU_SET(cpu, &set);
@@ -228,6 +235,7 @@ void recomp_host_cpus_track(uint64_t mask)
     }
     s_track[i].tid = tid;
     s_track[i].mask = mask;
+    s_track[i].gang = 0;
     pthread_mutex_unlock(&s_track_lock);
 #else
     (void)mask;
@@ -276,6 +284,136 @@ int recomp_host_cpus_restore(void)
     return changed;
 #else
     return 0;
+#endif
+}
+
+/* ── The title's threads, on one core together ───────────────────────────── */
+
+void recomp_host_cpus_set_calls(uint64_t (*get)(int), int (*set)(int, uint64_t))
+{
+#if defined(__linux__)
+    s_get_call = get;
+    s_set_call = set;
+#else
+    (void)get;
+    (void)set;
+#endif
+}
+
+#if defined(__linux__)
+/* Frames before the wanted core is asked for again; twice as many each time it was lost soon after, up to the last. */
+#define GANG_WAIT_FIRST 30u
+#define GANG_WAIT_MOST 480u
+
+static uint64_t s_gang_want, s_gang_allowed, s_gang_now;    /* all under s_track_lock */
+static uint32_t s_gang_wait = GANG_WAIT_FIRST, s_gang_left, s_gang_held;
+static unsigned s_gang_said;
+
+static int core_of(uint64_t m)
+{
+    int c = 0;
+    if (!m)
+        return -1;
+    while (!(m >> c & 1))
+        c++;
+    return c;
+}
+
+/* The whole gang on `to`; 0 when the host refuses it (nobody is left behind: the caller tries another core). */
+static int gang_move(uint64_t to)
+{
+    int i;
+    for (i = 0; i < s_track_n; i++)
+        if (s_track[i].gang && set_mask(s_track[i].tid, to) != 0 && errno != ESRCH)
+            return 0;
+    for (i = 0; i < s_track_n; i++)
+        if (s_track[i].gang)
+            s_track[i].mask = to;       /* what a resume puts back */
+    s_gang_now = to;
+    return 1;
+}
+
+/* On the wanted core, or the fastest other one the host gives. */
+static void gang_place(void)
+{
+    uint64_t left = s_gang_allowed & ~s_gang_want;
+
+    if (gang_move(s_gang_want)) {
+        s_gang_held = 0;
+        return;
+    }
+    s_gang_left = s_gang_wait;
+    while (left) {
+        uint64_t next = (uint64_t)1 << recomp_fastest_core(NULL, left, NULL, NULL), was = s_gang_now;
+        if (gang_move(next)) {
+            if (next != was && s_gang_said++ < 3)
+                fprintf(stderr, "  [KERNEL] the host has paused cpu %d: the guest threads are on cpu %d until it"
+                                " is back%s\n", core_of(s_gang_want), core_of(next),
+                        s_gang_said == 3 ? " (not said again)" : "");
+            return;
+        }
+        left &= ~next;
+    }
+    s_gang_now = 0;                     /* no core at all: every look tries again */
+}
+#endif
+
+int recomp_host_cpus_gang_join(uint64_t want, uint64_t allowed)
+{
+#if defined(__linux__)
+    pid_t tid = (pid_t)syscall(SYS_gettid);
+    int core;
+
+    recomp_host_cpus_track(want);
+    pthread_mutex_lock(&s_track_lock);
+    if (s_gang_want != want)
+        s_gang_now = 0;
+    s_gang_want = want;
+    s_gang_allowed = allowed;
+    for (int i = 0; i < s_track_n; i++)
+        if (s_track[i].tid == tid)
+            s_track[i].gang = 1;
+    if (!s_gang_now || !gang_move(s_gang_now))
+        gang_place();
+    core = core_of(s_gang_now);
+    pthread_mutex_unlock(&s_track_lock);
+    return core;
+#else
+    (void)want;
+    (void)allowed;
+    return -1;
+#endif
+}
+
+int recomp_host_cpus_gang_look(void)
+{
+#if defined(__linux__)
+    int core, moved = 0;
+
+    pthread_mutex_lock(&s_track_lock);
+    for (int i = 0; i < s_track_n && !moved; i++)
+        if (s_track[i].gang) {
+            uint64_t m = mask_of(s_track[i].tid);
+            moved = m && m != s_gang_now;
+        }
+    if (s_gang_now == s_gang_want) {
+        if (moved) {
+            s_gang_wait = s_gang_held > 600 ? GANG_WAIT_FIRST
+                        : s_gang_wait < GANG_WAIT_MOST ? s_gang_wait * 2 : GANG_WAIT_MOST;
+            gang_place();
+        } else if (s_gang_held < 0xFFFFFFFFu) {
+            s_gang_held++;
+        }
+    } else if (s_gang_want && (!s_gang_left || !--s_gang_left)) {
+        gang_place();
+    } else if (moved && !gang_move(s_gang_now)) {
+        gang_place();
+    }
+    core = core_of(s_gang_now);
+    pthread_mutex_unlock(&s_track_lock);
+    return core;
+#else
+    return -1;
 #endif
 }
 

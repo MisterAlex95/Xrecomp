@@ -64,6 +64,21 @@ void recomp_host_cpus_set_sysfs_root(const char *root);
  * call from the same thread replaces the first. */
 void recomp_host_cpus_track(uint64_t mask);
 
+/* The calling thread with the others that called this, on one core: `want`
+ * (one bit), or while the host refuses it the fastest other one of `allowed`.
+ * Android pauses a core it finds idle (the AYN Thor's prime core, half the
+ * time in a light game): it then refuses the core and widens the mask of a
+ * thread pinned to it to every core, for good, so that the title's threads
+ * ran in parallel, on the little cores too. Returns the core, -1: none. */
+int recomp_host_cpus_gang_join(uint64_t want, uint64_t allowed);
+
+/* Once a frame, from any thread: the gang back together when one of them was
+ * moved, and back to `want` when the host has it again. Returns the core. */
+int recomp_host_cpus_gang_look(void);
+
+/* Tests: stand-ins for sched_getaffinity and sched_setaffinity (NULL: the real ones). */
+void recomp_host_cpus_set_calls(uint64_t (*get)(int tid), int (*set)(int tid, uint64_t mask));
+
 /* The calling thread is ending: forget it, so its tid, once the kernel
  * hands it to another thread (ART's, a binder's), is never moved. */
 void recomp_host_cpus_untrack(void);

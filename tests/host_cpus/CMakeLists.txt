@@ -7,6 +7,10 @@ endif()
 # host_cpus.c only: the fast-core mask from a fake sysfs tree, a tracked thread put back after a resume.
 add_executable(host_cpus_test test_main.c ../../src/platform/host_cpus.c)
 target_include_directories(host_cpus_test PRIVATE ../../src/platform)
+if(NOT ANDROID)
+    find_package(Threads REQUIRED)
+    target_link_libraries(host_cpus_test PRIVATE Threads::Threads)
+endif()
 enable_testing()
 add_test(NAME host_cpus COMMAND host_cpus_test)
 

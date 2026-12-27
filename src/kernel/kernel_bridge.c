@@ -36,6 +36,7 @@
 #include "xbox_memory_layout.h"
 #include "xbox_seh.h"
 #include "xbox_xbe_sections.h"
+#include "platform/host_cpus.h"
 #include "platform/host_time.h"
 #include "guest_clock.h"            /* fast-forward (XBA-240) */
 #include "recomp_icall_feedback.h"
@@ -4076,6 +4077,9 @@ static void kernel_vblank_hook(void)
 {
     void (*hook)(void) = s_vblank_hook;
     xbox_CheatsVblank();
+#if defined(__linux__)
+    recomp_host_cpus_gang_look();       /* the title's threads on one core, still */
+#endif
     if (hook)
         hook();
 }
