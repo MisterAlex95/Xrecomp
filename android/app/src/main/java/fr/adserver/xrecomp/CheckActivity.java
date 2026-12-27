@@ -41,6 +41,7 @@ import java.util.Map;
  */
 public class CheckActivity extends Activity {
     static final String TAG = "xboxrecomp";
+    /** The title ID of the game the library showed: « Check <game> only » is that one. */
     static final String EXTRA_ONLY = "fr.adserver.xrecomp.CHECK_ONLY";
     static final long POLL_MS = 500, CONFIRM_MS = 5000;
     /** A Prepare's rough length for the estimate (docs/android/prepare.md « Measurements »: 8-10 min on a Thor). */
@@ -241,7 +242,9 @@ public class CheckActivity extends Activity {
             if (t.bootable())
                 boot++;
         }
-        String sel = Library.read(Library.gamesFile(f)).selected;
+        String sel = getIntent().getStringExtra(EXTRA_ONLY);
+        if (sel == null)
+            sel = Library.read(Library.gamesFile(f)).selected;
         selected = null;
         for (LibraryCheck.Title t : planAll) {
             if (t.tid.equals(sel))

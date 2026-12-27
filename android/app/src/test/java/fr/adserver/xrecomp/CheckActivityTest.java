@@ -135,6 +135,21 @@ public class CheckActivityTest {
         }
     }
 
+    /** The game the library showed, imported or not, is the one offered alone. */
+    @Test
+    public void theLibrarysGameIsOfferedAlone() throws Exception {
+        CheckActivity a = Robolectric.buildActivity(CheckActivity.class,
+                CheckActivity.intent(app).putExtra(CheckActivity.EXTRA_ONLY, "58420004")).setup().get();
+        idle(600);
+        String b = labels(a.buttonsForTest());
+        assertTrue(b, b.startsWith("Check all 4|Check " + NAMES[3] + " only|"));
+        a.buttonsForTest().getChildAt(1).performClick();
+        idle(600);
+        LibraryCheck.State s = LibraryCheck.read(files);
+        assertEquals(1, s.titles.size());
+        assertEquals("58420004", s.titles.get(0).tid);
+    }
+
     @Test
     public void startWritesTheCheckAndStartsTheService() throws Exception {
         CheckActivity a = open();

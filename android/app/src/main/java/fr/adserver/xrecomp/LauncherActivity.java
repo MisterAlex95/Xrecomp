@@ -8568,7 +8568,10 @@ public class LauncherActivity extends Activity {
                           : sources.size() == 1 ? sources.get(0).name
                           : getString(R.string.NET_SOURCES_N, sources.size()));
         if (Toolchain.available(this))   // XBA-130: prepares and boots every game, a report
-            sheetRow(getString(R.string.CHECK_LIBRARY), () -> startActivity(CheckActivity.intent(this)));
+            sheetRow(getString(R.string.CHECK_LIBRARY), () -> {
+                LibraryScreen.Entry e = focusedEntry();
+                startActivity(CheckActivity.intent(this).putExtra(CheckActivity.EXTRA_ONLY, e == null ? null : e.tid));
+            });
         sheetRow(getString(R.string.SETTINGS), () -> go(Screen.SETTINGS));
         sheetRow(getString(R.string.ABOUT), () -> go(Screen.ABOUT));
         sheetReady();
