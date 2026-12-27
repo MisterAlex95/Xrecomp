@@ -680,9 +680,10 @@ static void default_for_yielding_code(void)
 /* ── A lock made of priorities ────────────────────────────────────── */
 
 /* A server one above normal wakes from a wait, works and waits again; the
- * main thread raises itself to the top, works on the same data over a few
+ * main thread raises itself above it, works on the same data over a few
  * kernel calls, and lowers itself. On one CPU neither meets the other half
  * way. */
+static int32_t s_server_priority = 1;
 static volatile LONG s_in_server, s_in_main, s_met, s_server_runs, s_stop;
 
 static void busy_us(uint64_t us)
@@ -721,7 +722,7 @@ static DWORD WINAPI priority_server(LPVOID p)
     (void)p;
     xbox_GuestCpuJoin();
     xbox_GuestPriorityJoin(0x2000);
-    set_priority(0x2000, 1);
+    set_priority(0x2000, s_server_priority);
     while (!InterlockedCompareExchange(&s_stop, 0, 0)) {
         int held = call_enter(159);     /* KeWaitForSingleObject */
         xbox_HostSleepNs(150000);
@@ -735,7 +736,7 @@ static DWORD WINAPI priority_server(LPVOID p)
     return 0;
 }
 
-static LONG priority_run(const char *lock, const char *on, int rounds)
+static LONG priority_run(const char *lock, const char *on, int32_t raised, int rounds)
 {
     HANDLE t;
     int i, k;
@@ -748,7 +749,7 @@ static LONG priority_run(const char *lock, const char *on, int rounds)
     xbox_GuestPriorityJoin(0x1000);
     t = CreateThread(NULL, 0, priority_server, NULL, 0, NULL);
     for (i = 0; i < rounds; i++) {
-        set_priority(0x1000, 16);
+        set_priority(0x1000, raised);
         for (k = 0; k < 4; k++) {
             int held;
             work(&s_in_main, &s_in_server, 40);
@@ -771,18 +772,25 @@ static LONG priority_run(const char *lock, const char *on, int rounds)
 static void priority_lock(void)
 {
     static const char *const lock[2] = { "0", "1" };
+    static const int32_t raised[2] = { 16, 2 };
     LONG off, on;
     int i;
 
-    for (i = 0; i < 2; i++) {
-        off = priority_run(lock[i], "0", 1000);
-        on = priority_run(lock[i], NULL, 1000);
-        printf("  priority: guest CPU lock %s: the two met %ld times without the rule, %ld with it (%ld server"
-               " runs)\n", lock[i], (long)off, (long)on, (long)s_server_runs);
+    for (i = 0; i < 4; i++) {
+        off = priority_run(lock[i & 1], "0", raised[i / 2], 600);
+        on = priority_run(lock[i & 1], NULL, raised[i / 2], 600);
+        printf("  priority: raised to %d, guest CPU lock %s: the two met %ld times without the rule, %ld with it (%ld server"
+               " runs)\n", (int)raised[i / 2], lock[i & 1], (long)off, (long)on, (long)s_server_runs);
         /* A host that stops a thread for longer than the rule waits lets a few through. */
-        check(on <= 10, "priority: a thread at the top priority runs alone");
+        check(on <= 10, "priority: a thread that raised itself runs alone");
         check(s_server_runs >= 50, "priority: the server still gets its turns");
     }
+    /* One above the raised thread is not held: they meet, as without the rule. */
+    s_server_priority = 16;
+    on = priority_run("0", NULL, 2, 600);
+    printf("  priority: a server above it: they met %ld times (%ld server runs)\n", (long)on, (long)s_server_runs);
+    check(on > 10, "priority: a thread above the raised one is not held");
+    s_server_priority = 1;
 }
 
 int main(void)

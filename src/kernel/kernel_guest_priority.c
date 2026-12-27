@@ -1,11 +1,13 @@
 /*
- * kernel_guest_priority.c - a guest thread at the top priority runs alone.
+ * kernel_guest_priority.c - a guest thread that raises its priority runs alone.
  *
- * On the console's one CPU a thread that raises itself to time critical is
- * not switched away from before it lowers itself or waits, and middleware
- * locks that way, without a lock: CRI's sound library brackets its lists with
- * SetThreadPriority(15) and back, and its vertical-blank thread, one above
- * normal, reads them. The host's scheduler gives no such promise, neither on
+ * On the console's one CPU a thread that raises itself is not switched away
+ * from, for one that is not above it, before it lowers itself or waits, and
+ * titles lock that way, without a lock: CRI's sound library brackets its lists
+ * with SetThreadPriority(15) and back, and its vertical-blank thread, one above
+ * normal, reads them. Grand Theft Auto San Andreas goes to 2 to see that a read
+ * is not over and to note that it waits; the streaming thread, in between,
+ * ended the read and saw nobody to wake, and the game waited for good. The host's scheduler gives no such promise, neither on
  * one core (a nice level is a share, not an order) nor under the guest CPU
  * lock (round robin). Now and then the server met a decoder half set up:
  * Dead or Alive 3 and Soulcalibur II stopped on a division by zero.
@@ -14,10 +16,11 @@
  * its work (it wakes from a wait) and where the bracket begins and ends:
  *  - a thread raising itself first lets those above its old priority finish
  *    what they are at: on the console it would not have been running;
- *  - until it lowers itself, waits or ends, the others stay in their kernel
- *    calls, and with the guest CPU lock none takes the CPU from it.
+ *  - until it lowers itself, waits or ends, the others that are not above it
+ *    stay in their kernel calls, and with the guest CPU lock none of them
+ *    takes the CPU from it.
  * Both give up after 2 ms: brackets last microseconds, and a thread that
- * lives at the top priority must not stop the rest.
+ * raises itself for good must not stop the rest.
  *
  * RECOMP_GUEST_PRIORITY=0 turns it off.
  */
@@ -26,8 +29,8 @@
 #include <stdlib.h>
 
 #define SLOTS 64
-#define TOP_PRIORITY 15
 #define GIVE_UP_US 2000
+#define SLOT_BITS 7
 #define LOOK_NS 50000u
 
 typedef struct {
@@ -44,8 +47,8 @@ static XBOX_THREAD_LOCAL int t_slot;    /* 1 + the thread's slot, 0: no guest th
 static XBOX_THREAD_LOCAL LONG t_alone;  /* what it put in s_alone */
 
 static LONG get(volatile LONG *v) { return InterlockedCompareExchange(v, 0, 0); }
-static LONG stamp(void) { return (LONG)((uint32_t)(xbox_HostNowNs() / 1000u) << 7 | (uint32_t)t_slot); }
-static int past(LONG since) { return (((uint32_t)stamp() >> 7) - ((uint32_t)since >> 7) & 0x1FFFFFFu) > GIVE_UP_US; }
+static LONG stamp(void) { return (LONG)((uint32_t)(xbox_HostNowNs() / 1000u) << SLOT_BITS | (uint32_t)t_slot); }
+static int past(LONG since) { return (((uint32_t)stamp() >> SLOT_BITS) - ((uint32_t)since >> SLOT_BITS) & 0x1FFFFFFu) > GIVE_UP_US; }
 
 void xbox_GuestPriorityReloadConfig(void)
 {
@@ -94,6 +97,9 @@ int xbox_GuestPriorityOther(void)
 
     if (!who || who == t_alone)
         return 0;
+    if (t_slot && get(&s_slot[t_slot - 1].priority)
+                      > get(&s_slot[((uint32_t)who & ((1u << SLOT_BITS) - 1)) - 1].priority))
+        return 0;                       /* above it: the console would run this one */
     if (past(who)) {
         InterlockedCompareExchange(&s_alone, 0, who);
         return 0;
@@ -117,11 +123,11 @@ void xbox_GuestPrioritySet(uint32_t obj, int self, int32_t priority)
         return;
     InterlockedExchange(&s_slot[t_slot - 1].obj, (LONG)obj);
     was = InterlockedExchange(&s_slot[t_slot - 1].priority, priority);
-    if (priority < TOP_PRIORITY) {
+    if (priority < was) {
         alone_end();
         return;
     }
-    if (was >= TOP_PRIORITY || s_off || xbox_IrqlThisThreadBlocksDpcs())
+    if (priority == was || xbox_GuestPriorityMine() || s_off || xbox_IrqlThisThreadBlocksDpcs())
         return;
     t0 = stamp();
     while (t_alone = stamp(), InterlockedCompareExchange(&s_alone, t_alone, 0) != 0) {

@@ -910,8 +910,8 @@ void     xbox_GuestCpuStatsGet(XboxGuestCpuStats *out, int reset);
 void     xbox_GuestCpuReport(void);     /* the [GUEST] line, once per 600 vblanks */
 int      xbox_GuestCpuMayBlock(uint32_t ordinal);       /* a kernel call that can block its caller */
 
-/* A guest thread that raises itself to the top priority runs alone until it
- * lowers itself or waits (kernel_guest_priority.c), with the guest CPU lock
+/* A guest thread that raises its priority runs alone, but for those above it,
+ * until it lowers itself or waits (kernel_guest_priority.c), with the guest CPU lock
  * or without. The kernel thunk dispatch brackets every call with Enter and
  * Leave (which takes the guest CPU back when `held`). */
 void     xbox_GuestPriorityJoin(uint32_t obj);  /* obj: the thread's KTHREAD, 0 if not known yet */

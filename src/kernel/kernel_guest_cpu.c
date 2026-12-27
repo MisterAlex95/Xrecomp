@@ -238,7 +238,7 @@ static void guest_cpu_acquire(int barge)
     BOOL woken = TRUE;      /* the last wait ended on a wake, not at its timeout */
 
     EnterCriticalSection(&s_lock);
-    /* A thread at the top priority goes on past the queue
+    /* A thread that raised itself goes on past the queue
      * (kernel_guest_priority.c). */
     if (s_free && ((!s_granted && (barge || !s_waiting)) || xbox_GuestPriorityMine())) {
         s_free = 0;
