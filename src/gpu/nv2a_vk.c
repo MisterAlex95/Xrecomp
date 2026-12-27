@@ -1190,6 +1190,46 @@ static int rt_compatible(const Rt *r, uint32_t color, VkComponentSwizzle *alpha)
     return color == 0x02 || color == 0x10;
 }
 
+int nv_vk_copy_faces(HostVkImg *img, const Nv2aTexture *t, uint32_t stride, uint32_t serial)
+{
+    Rt *face[6] = { NULL };
+    VkComponentSwizzle alpha;
+    uint32_t i, f;
+
+    if (!s_rt_direct || !d3d8_format_is_swizzled(t->color))
+        return 0;
+    for (i = 0; i < MAX_RT; i++) {
+        Rt *r = &s_rt[i];
+        if (!r->img.img || r->serial <= serial || t->offset >= r->l.va + nv2a_rt_len(&r->l)
+            || r->l.va >= t->offset + 6 * stride)
+            continue;
+        f = (r->l.va - t->offset) / stride;
+        if (r->l.va < t->offset || (r->l.va - t->offset) % stride || !r->l.swz || r->l.w != t->width
+            || r->l.h != t->height || !rt_compatible(r, t->color, &alpha) || alpha != VK_COMPONENT_SWIZZLE_IDENTITY)
+            return 0;
+        face[f] = r;
+    }
+    for (f = 0; f < 6; f++) {
+        VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { 0, 0, 0 }, { (int32_t)t->width, (int32_t)t->height, 1 } },
+                          { VK_IMAGE_ASPECT_COLOR_BIT, 0, f, 1 }, { { 0, 0, 0 }, { (int32_t)t->width, (int32_t)t->height, 1 } } };
+        HostVkImg *from;
+        if (!face[f])
+            continue;
+        rt_cpu_check(face[f], 1);
+        rt_seed(face[f]);
+        if (!(from = rt_resolve(face[f])))
+            return 0;
+        (void)cmd_out();
+        host_vk_img_to(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        host_vk_img_to(img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);      /* a blit: the two order their bytes differently */
+        vk.CmdBlitImage(host_vk_cmd(), from->img, from->layout, img->img, img->layout, 1, &b, VK_FILTER_NEAREST);
+        s_st.rt_copies++;
+    }
+    (void)cmd_out();
+    host_vk_img_to(img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return 1;
+}
+
 /* The colour target a texture is, when the GPU can sample it without a read-back (nv2a_gl.c's rt_for_texture). */
 static Rt *rt_for_texture(const Nv2aTexture *t, uint32_t cube, VkComponentSwizzle *alpha)
 {

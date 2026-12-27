@@ -234,6 +234,11 @@ static NvVkTex *entry_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_
         if (ov == 2 || (ov == 1 && serial <= e->serial))
             return e;                   /* depth the GPU keeps, or a target nobody drew into since */
         if (ov == 1) {
+            if (cube && !e->failed && e->img.img && t->levels <= 1
+                && nv_vk_copy_faces(&e->img, t, e->bytes / 6, e->serial)) {
+                e->serial = nv_vk_write_serial();
+                return e;
+            }
             nv_vk_readback_overlapping(t->offset, e->bytes);
             e->serial = nv_vk_write_serial();
             e->checked = frame;

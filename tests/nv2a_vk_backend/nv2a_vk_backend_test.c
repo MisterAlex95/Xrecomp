@@ -994,6 +994,83 @@ static Nv2aPixelState plain(const Nv2aSurface *of, uint32_t color, uint32_t line
     return p;
 }
 
+/* Cube map p, a square of the picture for each of its faces. */
+static void cube_faces(const char *name, const Nv2aSurface *s, const Nv2aPixelState *p)
+{
+    static const float at[6][3][3] = {      /* towards the middle of a face, then along its two sides */
+        { { 1, 0, 0 }, { 0, 0, -1 }, { 0, -1, 0 } }, { { -1, 0, 0 }, { 0, 0, 1 }, { 0, -1, 0 } },
+        { { 0, 1, 0 }, { 1, 0, 0 }, { 0, 0, 1 } }, { { 0, -1, 0 }, { 1, 0, 0 }, { 0, 0, -1 } },
+        { { 0, 0, 1 }, { 1, 0, 0 }, { 0, -1, 0 } }, { { 0, 0, -1 }, { -1, 0, 0 }, { 0, -1, 0 } } };
+    Nv2aVertexFull v[6];
+    uint32_t f, i, k;
+
+    clear(*s, 0xF0, 0xFF000000u, 0);
+    for (f = 0; f < 6; f++) {
+        float x = 2.3f + 52 * (float)(f % 3), y = 3.7f + 58 * (float)(f / 3);
+        rect(v, x, y, x + 49.1f, y + 51.2f, 0, 1, 1);
+        for (i = 0; i < 6; i++) {
+            float a = v[i].tex[0][0] * 1.8f - 0.9f, b = v[i].tex[0][1] * 1.8f - 0.9f;
+            for (k = 0; k < 3; k++)
+                v[i].tex[0][k] = at[f][0][k] + a * at[f][1][k] + b * at[f][2][k];
+        }
+        send(s, p, v, 6, 0, 1, 0);
+    }
+    keep(name, s);
+}
+
+/* Faces of a cube map drawn as targets and sampled at once: they stay on the GPU, and what is seen is what the same
+ * bytes give once they are in memory. */
+static void scene_cube(void)
+{
+    static const struct { uint32_t bpp, format, color; } use[] = {
+        { 2, 0x0203 | 6u << 16 | 6u << 24, 0x05 }, { 4, 0x0208 | 6u << 16 | 6u << 24, 0x06 } };
+    static const uint32_t drawn_in[3] = { 0x12, 0x01, 0x3F };       /* the faces, a bit each */
+    static uint8_t was[64 * 64 * 4];
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
+    uint32_t i, k, f, n;
+
+    for (i = 0; i < sizeof use / sizeof use[0]; i++) {
+        uint32_t va = 0x200000 + i * 0x40000, face = 64 * 64 * use[i].bpp;
+        Nv2aSurface t = surf(va, 64, 64, 64 * use[i].bpp, use[i].bpp, use[i].format);
+        Nv2aPixelState p = plain(&t, use[i].color, 0);
+        p.stage[0].tex.cube = 1;
+        p.stage[0].mode = p.rc.stage_program = 3;
+        for (k = 0; k < 6 * face; k += 4)
+            put32(va + k, 0xFF000000u | k * 0x0101u);
+        memset(&s_rs, 0, sizeof s_rs);
+        s_rs.color_mask = 0x01010101u;
+        cube_faces("a cube map", &s, &p);
+        for (k = 0; k < 3; k++) {
+            const Picture *a;
+            uint32_t *px, far_off = 0, first = 0;
+            for (f = 0; f < 6; f++)
+                if (drawn_in[k] >> f & 1) {
+                    t.color_va = va + f * face;
+                    clear(t, 0xF0, 0xFF000000u | rnd32(), 0);
+                    batches("into a face", t, R_BLEND, 3, 1000000);
+                    first = f;
+                }
+            memset(&s_rs, 0, sizeof s_rs);
+            s_rs.color_mask = 0x01010101u;
+            memcpy(was, s_mem + va + first * face, face);
+            cube_faces("faces the GPU drew", &s, &p);
+            CHECK(memcmp(was, s_mem + va + first * face, face) == 0);       /* never read back */
+            n = s_npic[s_side] - 1;
+            s_be->state(NV2A_BACKEND_STATE_FLUSH);
+            CHECK(memcmp(was, s_mem + va + first * face, face) != 0);
+            s_be->state(NV2A_BACKEND_STATE_DROP);
+            cube_faces("faces out of memory", &s, &p);
+            a = &s_pic[s_side][n];
+            px = s_pic[s_side][n + 1].px;
+            for (f = 0; f < 160 * 120 * 4; f++)     /* 5:6:5 once in memory */
+                far_off += abs((int)((const uint8_t *)a->px)[f] - (int)((const uint8_t *)px)[f]) >
+                    (use[i].bpp == 2 ? 8 : 2);
+            printf("    cube %u.%u: %u bytes differ from the faces read back\n", i, k, far_off);
+            CHECK(far_off == 0);
+        }
+    }
+}
+
 static void scene_targets(void)
 {
     /* A target drawn, then read as a texture of each format that can, and of some that cannot. */
@@ -1359,8 +1436,10 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         s_rs.depth_clamp = i % 5 == 2;  /* no draw of the generator: the other batches stay as they were */
         s_rs.depth_max = zmax;
         deep = zmax < 65536.0f && i % 5 == 3 ? 8.0f : 1.0f;     /* 24-bit depths on a 16-bit surface: not cut */
-        if (deep > 1.0f)
+        if (deep > 1.0f) {              /* many end on the far plane, where the two round their own way */
             s_rs.depth_max = 16777215.0f;
+            s_rs.depth_test_enable = 0;
+        }
         memset(&pb, 0, sizeof pb);
         memset(&b, 0, sizeof b);
         if (ffp) {
@@ -1563,7 +1642,8 @@ static const struct { const char *name; void (*run)(void); uint32_t plain; } sce
     { "combiners", scene_combiners, 0 }, { "stage modes", scene_modes, 0 }, { "points and lines", scene_points, 0 },
     { "targets as textures", scene_targets, 0 }, { "shadow maps", scene_shadow, 4 },
     { "textures rewritten", scene_changing, 0 }, { "vertex programs", scene_programs, 0 },
-    { "fixed function", scene_ffp, 0 }, { "visibility counts", scene_visible, 0 } };
+    { "fixed function", scene_ffp, 0 }, { "visibility counts", scene_visible, 0 },
+    { "cube faces as targets", scene_cube, 0 } };
 #define SCENES (sizeof scenes / sizeof scenes[0])
 
 static void run_scene(uint32_t i)

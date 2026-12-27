@@ -29,6 +29,9 @@ void nv_vk_tex_drop(void);              /* every texture and sampler, once the G
 int nv_vk_gpu_overlap(uint32_t va, uint32_t bytes, uint32_t *serial);
 void nv_vk_readback_overlapping(uint32_t va, uint32_t bytes);
 uint32_t nv_vk_write_serial(void);      /* the last colour write of all */
+/* The faces of cube map t, `stride` bytes apart, that targets were drawn into since `serial`, copied into img by the
+ * GPU (nv2a_gl.c's tex_copy_faces). 0: something else than whole faces was drawn there, nothing is copied. */
+int nv_vk_copy_faces(HostVkImg *img, const Nv2aTexture *t, uint32_t stride, uint32_t serial);
 
 /* Uploads since the last call: textures, kilobytes. */
 void nv_vk_tex_stats(uint32_t *uploads, uint32_t *kb);

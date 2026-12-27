@@ -2356,6 +2356,41 @@ static int tex_gpu_overlap(uint32_t va, uint32_t bytes, uint32_t *serial)
     return ov;
 }
 
+/* Cube map e when what the GPU drew since its last upload is whole faces: they are copied into it by the GPU. 0:
+ * something else, for the read-back. Project Gotham Racing draws two faces of its cars' reflections every frame, and
+ * both were read back, then all six decoded and sent again. */
+static int tex_copy_faces(GlTex *e, const Nv2aTexture *t)
+{
+    GlRT *face[6] = { NULL };
+    uint32_t stride = e->bytes / 6, i, f;
+    GLint alpha;
+
+    if (!e->cube || e->failed || e->depth || t->levels > 1 || s_rt_direct_off || !d3d8_format_is_swizzled(t->color))
+        return 0;
+    for (i = 0; i < NV_GL_MAX_RT; i++) {
+        GlRT *r = &s_rt[i];
+        uint32_t span = r->swz ? r->w * r->h * r->bpp : r->pitch * r->h;
+        if (!r->tex || r->serial <= e->serial || t->offset >= r->va + span || r->va >= t->offset + e->bytes)
+            continue;
+        f = (r->va - t->offset) / stride;
+        if (r->va < t->offset || (r->va - t->offset) % stride || !r->swz || r->w != t->width || r->h != t->height
+            || !rt_format_compatible(r, t->color, &alpha) || alpha != GL_ALPHA)
+            return 0;
+        face[f] = r;
+    }
+    for (f = 0; f < 6; f++) {
+        if (!face[f])
+            continue;
+        rt_cpu_check(face[f], 1);
+        rt_seed(face[f]);
+        sh_fbo(rt_resolve(face[f]));
+        sh_tex_scratch(GL_TEXTURE_CUBE_MAP, e->tex);
+        glCopyTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, 0, 0, 0, 0, (GLsizei)t->width, (GLsizei)t->height);
+        s_st.rt_copies++;
+    }
+    return 1;
+}
+
 /* The GL texture for `t`, current with guest memory. NULL: not samplable. */
 static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
 {
@@ -2397,6 +2432,10 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
              * upload again, without hashing (render to texture). */
             if (serial <= e->serial)
                 return e->failed ? NULL : e;
+            if (tex_copy_faces(e, t)) {
+                e->serial = s_rt_serial;
+                return e;
+            }
             readback_overlapping(t->offset, e->bytes);
             e->serial = s_rt_serial;
             e->checked = s_frame;
