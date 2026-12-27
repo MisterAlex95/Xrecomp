@@ -20,7 +20,7 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -56,7 +56,7 @@ jobs:
     if: needs.detect.outputs.tag != ''
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     env:
       TAG: ${{ needs.detect.outputs.tag }}
     steps:

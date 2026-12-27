@@ -15,7 +15,7 @@
 set -eu
 
 NAME=${XBA_LOCK_NAME:-xba-ci-heavy}
-IMAGE=${XBA_LOCK_IMAGE:-docker:29.8.1-cli}   # the job containers' image: always on the host
+IMAGE=${XBA_LOCK_IMAGE:-docker:29.10.2-cli}   # the job containers' image: always on the host
 MAX_AGE=${XBA_LOCK_MAX_AGE:-14400}
 POLL=${XBA_LOCK_POLL:-30}
 TOKEN="${GITHUB_REPOSITORY:-local}#${GITHUB_RUN_ID:-0}#${GITHUB_JOB:-job}#${GITHUB_RUN_ATTEMPT:-1}"
