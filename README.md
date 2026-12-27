@@ -19,7 +19,8 @@ XRecomp is a free Android app that plays games of the **original Xbox** (2001) f
 emulator that interprets the game while you play: it translates the game's code once, on your device, then runs the
 result as native code.
 
-**No game is included**, and the app is **experimental**: a few games are playable today, many are not yet.
+**No game is included**, and the app is **experimental**: the 23 games we check all start on our test device, but none was
+played to its end yet ([results](#games-we-checked)).
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/readme/how-it-works-light.svg"><img src="docs/images/readme/how-it-works-dark.svg" alt="1. Your game, from a disc you own. 2. Prepare, once: the app translates the game's code and compiles it on your device. 3. Play: the game's code runs natively."></picture>
 
@@ -61,8 +62,9 @@ from your own disc: a disc image (`.iso`, `.xiso`) or the disc's extracted folde
    [latest release](https://github.com/MisterAlex95/Xrecomp/releases/latest) and open it on your device. Android asks
    once to allow installs from your browser or file manager.
 2. **Choose your games folder.** The app lists the games it finds there.
-3. **Prepare.** Open a game and press **Prepare**. Keep the device plugged in: it takes about 20 to 30 minutes on a fast
-   handheld with enough memory, up to an hour on a device with less than 6 GB. You can leave the app meanwhile. It is
+3. **Prepare.** Open a game and press **Prepare**. Keep the device plugged in: on an AYN Thor it takes about 6 minutes
+   for most games and up to 22 for the largest; expect more on a slower chip, up to an hour with less
+   than 6 GB. You can leave the app meanwhile. It is
    done once per game, and again after some updates.
 4. **Play**, with the device's buttons, a controller or the touch controls.
 
@@ -74,12 +76,97 @@ data.
 
 | | State |
 |---|---|
-| **Games** | A few original Xbox games are playable on the one device we test on, others only start, many fail. There is no code made for one game: a fix helps every game |
+| **Games** | The 23 original Xbox games we check all start on the one device we test on, and 21 keep running ([list](#games-we-checked)). Others may fail. There is no code made for one game: a fix helps every game |
 | **Prepare on the device** | Works, without a computer |
 | **Picture** | Higher resolution (2×, 3×…), widescreen, screen shaders. OpenGL ES by default, a Vulkan renderer as an experiment |
 | **Controls** | Built-in buttons, controllers, touch controls you can move and resize |
 | **Comfort** | Settings per game, cheats, mods, fast-forward, copies of your saves, a panel on the second screen of dual-screen handhelds |
 | **Save states, resume, rewind** | For some games only: the app says when a game cannot |
+
+<!-- checked games: begin -->
+### Games we checked
+
+On 2026-12-27, on an AYN Thor (Snapdragon 8 Gen 2), the app's own **Check my library** prepared each of these 23 games
+on the device, then ran it for three minutes with a scripted controller. **All 23 start and show a picture; 21 get the
+best grade**: at the end they still ran, drew and read the controller. Star Wars: Knights of the Old Republic and Star
+Wars: Knights of the Old Republic II are one grade below.
+
+The figures are frames per second at 4 times the console's resolution. Many Xbox games aim for 30.
+
+| Game | OpenGL ×4 | Vulkan ×4 |
+|---|---|---|
+| Beyond Good & Evil | 40 | 58 |
+| Black | 30 | 30 |
+| Burnout 2: Point of Impact | 59 | 59 |
+| Burnout 3: Takedown | 59 | 60 |
+| Crash Bandicoot: The Wrath of Cortex | 59 | 59 |
+| Crimson Skies | 30 | 30 |
+| Dead or Alive 3 | 60 | 59 |
+| Doom 3 | 30 | 30 |
+| Fable: The Lost Chapters | 30 | 30 |
+| Forza Motorsport | 30 | 30 |
+| Grand Theft Auto: San Andreas | 30 | 30 |
+| Halo 2 | 30 | 30 |
+| Halo: Combat Evolved | 30 | 30 |
+| Jade Empire | 58 | 58 |
+| Jet Set Radio Future | 60 | 60 |
+| Max Payne | 59 | 59 |
+| Oddworld: Munch's Oddysee | 50 | 50 |
+| Project Gotham Racing | 58 | 59 |
+| Sonic Heroes | 59 | 60 |
+| Soulcalibur II | 56 | 55 |
+| Star Wars: Knights of the Old Republic | 54 | 53 |
+| Star Wars: Knights of the Old Republic II | 29 | 29 |
+| The Elder Scrolls III: Morrowind | 50 | 59 |
+
+<sub>Oddworld is a European disc: 50 is its full speed. The two Knights of the Old Republic spend most of the test in
+videos.</sub>
+
+**Which settings?** On this device, 4× costs nothing in nearly every game: start there, with OpenGL. Beyond Good & Evil
+is the exception: keep it at 2× in OpenGL, or take Vulkan for 4×.
+
+<details>
+<summary><b>Every setting, game by game</b></summary>
+
+GL is OpenGL ES, VK is Vulkan; ×1 is the console's own resolution; « max » is ×4 with widescreen and 16× texture
+filtering.
+
+| Game | GL ×1 | GL ×2 | GL ×3 | GL ×4 | GL max | VK ×1 | VK ×2 | VK ×3 | VK ×4 | VK max |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Beyond Good & Evil | 59 | 59 | 50 | 40 | 40 | 59 | 59 | 58 | 58 | 59 |
+| Black | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Burnout 2: Point of Impact | 60 | 59 | 59 | 59 | 59 | 59 | 60 | 59 | 59 | 59 |
+| Burnout 3: Takedown | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 60 | 60 |
+| Crash Bandicoot: The Wrath of Cortex | 59 | 59 | 59 | 59 | 60 | 58 | 60 | 60 | 59 | 60 |
+| Crimson Skies | 29 | 29 | 29 | 30 | 30 | 23 | 20 | 23 | 30 | 18 |
+| Dead or Alive 3 | 59 | 59 | 60 | 60 | 59 | 59 | 59 | 59 | 59 | 59 |
+| Doom 3 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Fable: The Lost Chapters | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Forza Motorsport | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Grand Theft Auto: San Andreas | 30 | 30 | stopped | 30 | stopped | stopped | stopped | 30 | 30 | stopped |
+| Halo 2 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Halo: Combat Evolved | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Jade Empire | 59 | 59 | 59 | 58 | 58 | 58 | 59 | 59 | 58 | 59 |
+| Jet Set Radio Future | 59 | 59 | 60 | 60 | 59 | 59 | 59 | 59 | 60 | 59 |
+| Max Payne | 60 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 |
+| Oddworld: Munch's Oddysee | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| Project Gotham Racing | 59 | 59 | 59 | 58 | 58 | 59 | 59 | 60 | 59 | 59 |
+| Sonic Heroes | 59 | 59 | 60 | 59 | 59 | 59 | 59 | 59 | 60 | 59 |
+| Soulcalibur II | 54 | 54 | 54 | 56 | 54 | 55 | 55 | 54 | 55 | 55 |
+| Star Wars: Knights of the Old Republic | 56 | 55 | 55 | 54 | 55 | 55 | 55 | 55 | 53 | 51 |
+| Star Wars: Knights of the Old Republic II | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 |
+| The Elder Scrolls III: Morrowind | – | – | – | 50 | – | – | – | – | 59 | – |
+
+<sub>Measured over two days with successive test builds; the ×4 columns are the most recent. « stopped »: the game
+froze in that run, with a build older than the fix for it; Crimson Skies' other Vulkan columns are also from before it
+was made faster. « – »: not measured.</sub>
+
+</details>
+
+**What this does not say.** Three minutes is the start of a game, and none was played to its end: a later level can
+still show a wrong picture, slow down or stop. The check measures speed, it does not judge the picture. Only one device
+was used. Psychonauts, tried on a computer only, reaches its first scenes.
+<!-- checked games: end -->
 
 **Other consoles.** The app shows the original Xbox only for now, to get it right first (release 0.19.11 and older still
 show others). The repository also holds work on other consoles at various stages ([list](consoles/README.md)); we make

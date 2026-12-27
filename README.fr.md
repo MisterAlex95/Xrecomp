@@ -12,8 +12,9 @@ XRecomp est une application Android gratuite qui fait tourner les jeux de la **p
 propres disques. Ce n'est pas un émulateur qui interprète le jeu pendant la partie : elle traduit le code du jeu une fois,
 sur votre appareil, puis exécute le résultat en code natif.
 
-**Aucun jeu n'est fourni**, et l'application est **expérimentale** : quelques jeux sont jouables aujourd'hui, beaucoup ne le
-sont pas encore.
+**Aucun jeu n'est fourni**, et l'application est **expérimentale** : les 23 jeux que nous
+vérifions démarrent tous sur notre appareil de test, mais aucun n'a encore été joué jusqu'au bout
+([résultats](#jeux-vérifiés)).
 
 *Traduction de la [version anglaise](README.md), qui fait foi si les deux diffèrent.*
 
@@ -46,8 +47,9 @@ votre propre disque : une image (`.iso`, `.xiso`) ou le dossier du disque (celui
    [dernière version](https://github.com/MisterAlex95/Xrecomp/releases/latest) et ouvrez-le sur l'appareil. Android demande
    une fois d'autoriser les installations depuis votre navigateur ou gestionnaire de fichiers.
 2. **Choisir le dossier de vos jeux.** L'application liste ceux qu'elle y trouve.
-3. **Préparer.** Ouvrez un jeu et appuyez sur **Préparer**. Laissez l'appareil branché : comptez 20 à 30 minutes sur une
-   console portable rapide avec assez de mémoire, jusqu'à une heure avec moins de 6 Go. Vous pouvez quitter l'application
+3. **Préparer.** Ouvrez un jeu et appuyez sur **Préparer**. Laissez l'appareil branché : sur une AYN Thor, comptez
+   environ 6 minutes pour la plupart des jeux et jusqu'à 22 pour les plus gros ; davantage avec une puce plus lente,
+   jusqu'à une heure avec moins de 6 Go. Vous pouvez quitter l'application
    pendant ce temps. C'est à faire une fois par jeu, et de nouveau après certaines mises à jour.
 4. **Jouer**, avec les boutons de l'appareil, une manette ou les commandes tactiles.
 
@@ -59,12 +61,97 @@ anglais si possible) : ce rapport ne contient aucune donnée de jeu.
 
 | | État |
 |---|---|
-| **Jeux** | Quelques jeux de la première Xbox sont jouables sur le seul appareil que nous testons, d'autres démarrent seulement, beaucoup échouent. Aucun code n'est fait pour un jeu précis : une correction profite à tous |
+| **Jeux** | Les 23 jeux de la première Xbox que nous vérifions démarrent tous sur le seul appareil que nous testons, et 21 tiennent ([liste](#jeux-vérifiés)). D'autres peuvent échouer. Aucun code n'est fait pour un jeu précis : une correction profite à tous |
 | **Préparation sur l'appareil** | Marche, sans ordinateur |
 | **Image** | Résolution supérieure (2×, 3×…), écran large, filtres d'image. OpenGL ES par défaut, Vulkan à titre d'essai |
 | **Commandes** | Boutons intégrés, manettes, commandes tactiles à déplacer et redimensionner |
 | **Confort** | Réglages par jeu, codes de triche, mods, avance rapide, copies de vos sauvegardes, panneau sur le second écran des consoles qui en ont deux |
 | **États sauvegardés, reprise, retour en arrière** | Pour certains jeux seulement : l'application dit quand un jeu ne le permet pas |
+
+<!-- checked games: begin -->
+### Jeux vérifiés
+
+Le 27 décembre 2026, sur une AYN Thor (Snapdragon 8 Gen 2), **Vérifier ma bibliothèque** a préparé chacun de ces 23
+jeux sur l'appareil, puis l'a fait tourner trois minutes avec une manette automatique. **Les 23 démarrent et affichent
+une image ; 21 ont la meilleure note** : à la fin, ils tournaient, dessinaient et lisaient toujours la manette. Star
+Wars: Knights of the Old Republic et Star Wars: Knights of the Old Republic II sont une note en dessous.
+
+Les chiffres sont des images par seconde, à 4 fois la résolution de la console. Beaucoup de jeux Xbox visent 30.
+
+| Jeu | OpenGL ×4 | Vulkan ×4 |
+|---|---|---|
+| Beyond Good & Evil | 40 | 58 |
+| Black | 30 | 30 |
+| Burnout 2: Point of Impact | 59 | 59 |
+| Burnout 3: Takedown | 59 | 60 |
+| Crash Bandicoot: The Wrath of Cortex | 59 | 59 |
+| Crimson Skies | 30 | 30 |
+| Dead or Alive 3 | 60 | 59 |
+| Doom 3 | 30 | 30 |
+| Fable: The Lost Chapters | 30 | 30 |
+| Forza Motorsport | 30 | 30 |
+| Grand Theft Auto: San Andreas | 30 | 30 |
+| Halo 2 | 30 | 30 |
+| Halo: Combat Evolved | 30 | 30 |
+| Jade Empire | 58 | 58 |
+| Jet Set Radio Future | 60 | 60 |
+| Max Payne | 59 | 59 |
+| Oddworld: Munch's Oddysee | 50 | 50 |
+| Project Gotham Racing | 58 | 59 |
+| Sonic Heroes | 59 | 60 |
+| Soulcalibur II | 56 | 55 |
+| Star Wars: Knights of the Old Republic | 54 | 53 |
+| Star Wars: Knights of the Old Republic II | 29 | 29 |
+| The Elder Scrolls III: Morrowind | 50 | 59 |
+
+<sub>Oddworld est un disque européen : 50 est sa pleine vitesse. Les deux Knights of the Old Republic passent
+l'essentiel du test dans des vidéos.</sub>
+
+**Quels réglages ?** Sur cet appareil, le 4× ne coûte rien dans presque tous les jeux : commencez par là, avec OpenGL.
+Beyond Good & Evil fait exception : gardez-le en 2× en OpenGL, ou prenez Vulkan pour le 4×.
+
+<details>
+<summary><b>Tous les réglages, jeu par jeu</b></summary>
+
+GL : OpenGL ES ; VK : Vulkan ; ×1 : la résolution de la console ; « max » : ×4 avec écran large et filtrage des
+textures 16×.
+
+| Jeu | GL ×1 | GL ×2 | GL ×3 | GL ×4 | GL max | VK ×1 | VK ×2 | VK ×3 | VK ×4 | VK max |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Beyond Good & Evil | 59 | 59 | 50 | 40 | 40 | 59 | 59 | 58 | 58 | 59 |
+| Black | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Burnout 2: Point of Impact | 60 | 59 | 59 | 59 | 59 | 59 | 60 | 59 | 59 | 59 |
+| Burnout 3: Takedown | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 60 | 60 |
+| Crash Bandicoot: The Wrath of Cortex | 59 | 59 | 59 | 59 | 60 | 58 | 60 | 60 | 59 | 60 |
+| Crimson Skies | 29 | 29 | 29 | 30 | 30 | 23 | 20 | 23 | 30 | 18 |
+| Dead or Alive 3 | 59 | 59 | 60 | 60 | 59 | 59 | 59 | 59 | 59 | 59 |
+| Doom 3 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Fable: The Lost Chapters | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Forza Motorsport | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Grand Theft Auto: San Andreas | 30 | 30 | arrêt | 30 | arrêt | arrêt | arrêt | 30 | 30 | arrêt |
+| Halo 2 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Halo: Combat Evolved | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 30 |
+| Jade Empire | 59 | 59 | 59 | 58 | 58 | 58 | 59 | 59 | 58 | 59 |
+| Jet Set Radio Future | 59 | 59 | 60 | 60 | 59 | 59 | 59 | 59 | 60 | 59 |
+| Max Payne | 60 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 | 59 |
+| Oddworld: Munch's Oddysee | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| Project Gotham Racing | 59 | 59 | 59 | 58 | 58 | 59 | 59 | 60 | 59 | 59 |
+| Sonic Heroes | 59 | 59 | 60 | 59 | 59 | 59 | 59 | 59 | 60 | 59 |
+| Soulcalibur II | 54 | 54 | 54 | 56 | 54 | 55 | 55 | 54 | 55 | 55 |
+| Star Wars: Knights of the Old Republic | 56 | 55 | 55 | 54 | 55 | 55 | 55 | 55 | 53 | 51 |
+| Star Wars: Knights of the Old Republic II | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 | 29 |
+| The Elder Scrolls III: Morrowind | – | – | – | 50 | – | – | – | – | 59 | – |
+
+<sub>Mesuré sur deux jours avec des versions de test successives ; les colonnes ×4 sont les plus récentes. « arrêt » :
+le jeu s'est figé pendant ce passage, avec une version d'avant la correction ; les autres colonnes Vulkan de Crimson
+Skies datent aussi d'avant son accélération. « – » : pas mesuré.</sub>
+
+</details>
+
+**Ce que cela ne dit pas.** Trois minutes, c'est le début d'un jeu, et aucun n'a été joué jusqu'au bout : un niveau
+plus loin peut encore s'afficher mal, ralentir ou s'arrêter. La vérification mesure la vitesse, elle ne juge pas
+l'image. Un seul appareil a servi. Psychonauts, essayé seulement sur ordinateur, atteint ses premières scènes.
+<!-- checked games: end -->
 
 **Autres consoles.** L'application ne montre que la première Xbox pour le moment, pour bien la réussir d'abord (la 0.19.11
 et les précédentes en montrent encore d'autres). Le dépôt contient aussi du travail sur d'autres consoles, plus ou moins
