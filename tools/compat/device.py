@@ -34,6 +34,9 @@ def check_env(run_dir, cfg_usb=None):
             "RECOMP_USB": cfg_usb if cfg_usb is not None else "1"}
 
 GPUGL_RE = re.compile(r"\[GPUGL\] ([^|\n]+?) \|")
+# RECOMP_GPU=vulkan, and OpenGL taking over after it (src/gpu/nv2a_gpu.c).
+GPUVK_RE = re.compile(r"\[GPUVK\] Vulkan [\d.]+ on ([^\n]+?), driver ")
+VK_FELL_BACK = "[GPUVK] OpenGL draws instead"
 NO_GL_RE = re.compile(r"\[GPUGL\] no GL context")
 # After the renderer line: the base shader did not compile, or the context was
 # lost too often (src/gpu/nv2a_gl.c); either way the CPU rasteriser drew.
@@ -102,10 +105,13 @@ def parse_exit(arg, log_text=""):
 
 def renderer_of(log_text):
     """What really drew, from the runtime's log (XBA-119's GPU default and its
-    CPU fallbacks): "GL: <GL_RENDERER>", "CPU rasteriser (<why>)", "GPU selected
+    CPU fallbacks): "Vulkan: <device>", "GL: <GL_RENDERER>", "CPU rasteriser (<why>)", "GPU selected
     (no frame drawn)" when the run ended before the context was made, or None
     for a log from before these lines."""
     t = log_text or ""
+    m = GPUVK_RE.search(t)
+    if m and VK_FELL_BACK not in t[m.end():]:
+        return "Vulkan: " + m.group(1)
     m = GPUGL_RE.search(t)
     if m:
         name = m.group(1).strip()

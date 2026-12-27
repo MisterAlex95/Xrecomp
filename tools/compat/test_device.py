@@ -189,6 +189,9 @@ def test_the_renderer_is_what_really_drew():
         == "CPU rasteriser (no GL context)"
     assert renderer_of("  [GPUGL] CPU rasteriser selected (RECOMP_GPU=0)\n") == "CPU rasteriser (RECOMP_GPU=0)"
     assert renderer_of(gl) == "GPU selected (no frame drawn)"
+    vk = "  [GPUVK] Vulkan 1.3 on Adreno (TM) 740, driver 512.762.0, depth 24 bits (experimental)\n"
+    assert renderer_of(vk) == "Vulkan: Adreno (TM) 740"
+    assert renderer_of(vk + "  [GPUVK] OpenGL draws instead\n" + gl + line) == "GL: Adreno (TM) 740"
     assert renderer_of("no GPU lines at all\n") is None
 
 
