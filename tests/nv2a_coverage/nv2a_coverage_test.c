@@ -396,6 +396,17 @@ static void check_levels(void)
     CHECK(nv2a_backend_texture_level(&t, 0, &l) && !nv2a_backend_texture_level(&t, 1, &l));
     t.color = 0x28; t.width = t.height = 4; t.levels = 2;   /* SZ_G8B8: 2 bytes */
     CHECK(nv2a_backend_texture_level(&t, 1, &l) && l.offset == 0x10000 + 32);
+    /* A texture's bytes end with its last level (a heap word follows it in
+     * Crimson Skies, written for every draw); a cube's faces are 128 bytes
+     * aligned. */
+    memset(&t, 0, sizeof t);
+    t.offset = 0x10000; t.color = 0x0C; t.width = t.height = 256; t.levels = 9;
+    CHECK(nv2a_backend_texture_bytes(&t) == 43704);
+    CHECK(nv2a_backend_texture_level(&t, 8, &l) && l.offset + 8 == 0x10000 + 43704);
+    t.cube = 1;
+    CHECK(nv2a_backend_texture_bytes(&t) == 43776 * 6);
+    t.cube = 0; t.color = 0x0B; t.width = 2048; t.height = 1024; t.levels = 12;
+    CHECK(nv2a_backend_texture_bytes(&t) == nv2a_backend_texture_level(&t, 11, &l) * (l.offset - 0x10000 + 1));
     /* Volumes: xemu's 3D Morton order takes one bit of x, y, z in turn
      * while each axis has bits left; levels halve all three sizes. */
     CHECK(xbox_swizzle_offset_3d(1, 0, 0, 4, 4, 4) == 1 && xbox_swizzle_offset_3d(0, 1, 0, 4, 4, 4) == 2

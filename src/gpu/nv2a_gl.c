@@ -2359,7 +2359,7 @@ static int tex_gpu_overlap(uint32_t va, uint32_t bytes, uint32_t *serial)
 /* The GL texture for `t`, current with guest memory. NULL: not samplable. */
 static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
 {
-    uint32_t slot = tex_slot(t, cube), i, bytes;
+    uint32_t slot = tex_slot(t, cube), i, bytes, pitch = nv2a_tex_key_pitch(t), palette = nv2a_tex_key_palette(t);
     GlTex *e = NULL;
 
     if (!t->width || !t->height || t->width > 4096 || t->height > 4096)
@@ -2371,8 +2371,8 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
             break;
         }
         if (c->offset == t->offset && c->color == t->color && c->width == t->width
-            && c->height == t->height && c->pitch == t->pitch
-            && c->palette == t->palette && c->cube == cube && c->levels == t->levels
+            && c->height == t->height && c->pitch == pitch
+            && c->palette == palette && c->cube == cube && c->levels == t->levels
             && c->depth == (t->depth > 1 ? t->depth : 0)) {
             e = c;
             break;
@@ -2440,7 +2440,7 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
     if (!bytes)
         return NULL;
     e->offset = t->offset; e->color = t->color; e->width = t->width;
-    e->height = t->height; e->pitch = t->pitch; e->palette = t->palette;
+    e->height = t->height; e->pitch = pitch; e->palette = palette;
     e->cube = cube;
     e->levels = t->levels;
     e->depth = t->depth > 1 ? t->depth : 0;

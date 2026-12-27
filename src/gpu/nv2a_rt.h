@@ -50,6 +50,19 @@ static inline uint32_t nv2a_rt_len(const Nv2aRtLayout *l)
     return l->h ? l->pitch * (l->h - 1) + l->w * l->bpp : 0;
 }
 
+/* What tells two cached textures at one address apart: the pitch only for a linear format, the palette only for the
+ * paletted one. The words of another texture stay in both registers, and each value made one more copy of the same
+ * texture. */
+static inline uint32_t nv2a_tex_key_pitch(const Nv2aTexture *t)
+{
+    return d3d8_format_is_swizzled(t->color) || d3d8_format_dxt_block_bytes(t->color) ? 0 : t->pitch;
+}
+
+static inline uint32_t nv2a_tex_key_palette(const Nv2aTexture *t)
+{
+    return t->color == 0x0B ? t->palette : 0;
+}
+
 /* Bytes 0 and 2 change places. Turning the halves round first is one instruction a vector on arm64 (rev32). */
 static inline uint32_t nv2a_rt_swap_rb(uint32_t c)
 {

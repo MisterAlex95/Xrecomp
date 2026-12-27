@@ -1,5 +1,6 @@
 /* See nv2a_vk_tex.h. */
 #include "nv2a_vk_tex.h"
+#include "nv2a_rt.h"
 #include "platform/host_hash.h"
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_measure.h"
@@ -210,6 +211,7 @@ static int upload(NvVkTex *e, const Nv2aTexture *t)
 static NvVkTex *entry_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_t frame)
 {
     uint32_t slot = bucket(t, cube), depth = t->depth > 1 ? t->depth : 0, bytes, serial = 0;
+    uint32_t pitch = nv2a_tex_key_pitch(t), palette = nv2a_tex_key_palette(t);
     Nv2aTexture q = *t;
     NvVkTex *e = NULL;
     uint64_t h;
@@ -220,7 +222,7 @@ static NvVkTex *entry_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_
     for (i = s_bucket[slot]; i >= 0; i = s_tex[i].next) {
         NvVkTex *c = &s_tex[i];
         if (c->offset == t->offset && c->color == t->color && c->width == t->width && c->height == t->height
-            && c->pitch == t->pitch && c->palette == t->palette && c->cube == cube && c->levels == t->levels
+            && c->pitch == pitch && c->palette == palette && c->cube == cube && c->levels == t->levels
             && c->depth == depth) {
             e = c;
             break;
@@ -265,8 +267,8 @@ static NvVkTex *entry_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_
     e->color = t->color;
     e->width = t->width;
     e->height = t->height;
-    e->pitch = t->pitch;
-    e->palette = t->palette;
+    e->pitch = pitch;
+    e->palette = palette;
     e->cube = cube;
     e->levels = t->levels;
     e->depth = depth;

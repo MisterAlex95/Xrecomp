@@ -1535,8 +1535,8 @@ uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex)
     t.levels = tex->levels;
     if (!tex_size_from_format(t.color))
         return t.pitch * t.height;
-    if (tex->depth > 1) {                   /* a volume: every level, w*h*d */
-        uint32_t lv, w = t.width, h = t.height, d = tex->depth, total = 0;
+    if (tex->depth > 1 || !tex->cube) {     /* every level, w*h*d */
+        uint32_t lv, w = t.width, h = t.height, d = tex->depth > 1 ? tex->depth : 1, total = 0;
         uint32_t block = d3d8_format_dxt_block_bytes(t.color);
         for (lv = 0; lv < (t.levels ? t.levels : 1); lv++) {
             total += (block ? ((w + 3) / 4) * ((h + 3) / 4) * block
@@ -1547,7 +1547,7 @@ uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex)
         }
         return total;
     }
-    return tex_face_stride(&t) * (tex->cube ? 6u : 1u);
+    return tex_face_stride(&t) * 6u;
 }
 
 int nv2a_backend_texture_level(const Nv2aTexture *tex, uint32_t level, Nv2aTexture *out)

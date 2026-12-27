@@ -609,9 +609,11 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
 int nv2a_backend_texture_level(const Nv2aTexture *tex, uint32_t level, Nv2aTexture *out);
 
 /* Bytes of guest memory a texture occupies: every mip level it declares
- * (rounded to the NV2A's 128-byte face alignment) times six for a cube map,
- * or pitch * height for a linear one. What a back end hashes to notice that
- * a texture changed. 0 if the format is unknown. */
+ * (times six for a cube map, each face rounded to the NV2A's 128-byte
+ * alignment), or pitch * height for a linear one. What a back end hashes to
+ * notice that a texture changed, so not a byte more: titles keep heap words
+ * right after the last level, and Crimson Skies writes one there for every
+ * draw. 0 if the format is unknown. */
 uint32_t nv2a_backend_texture_bytes(const Nv2aTexture *tex);
 
 /* Where BACK_END_WRITE_SEMAPHORE_RELEASE (0x1D70) values land: the guest VA
