@@ -2456,6 +2456,14 @@ void recomp_divide_error(uint32_t va, uint32_t divisor)
             " eax=%08X edx=%08X divisor=%08X esp=%08X -- %s, stopping\n",
             va, divisor ? "quotient overflow" : "divide by zero", code,
             g_eax, g_edx, divisor, g_esp, why);
+    /* Who called: a compiler's helper (__alldiv) divides for the whole title. */
+    if (g_fs_base) {
+        uint32_t base = *(volatile uint32_t *)((uintptr_t)(g_fs_base + 4) + g_xbox_mem_offset), at = g_esp, i;
+        fprintf(stderr, "[#DE] stack:");
+        for (i = 0; i < 32 && at < base && base - at <= 0x100000; i++, at += 4)
+            fprintf(stderr, " %08X", *(volatile uint32_t *)((uintptr_t)at + g_xbox_mem_offset));
+        fprintf(stderr, "\n");
+    }
     fflush(stderr);
     recomp_discovery_exception(va, code, divisor ? "quotient overflow" : "divide by zero");   /* XBA-129 */
     xbox_KeBugCheckEx(0x1E, code, va, 0, 0);
