@@ -124,6 +124,23 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *key, uint32_t flags, uint64_t form
 /* The transform feedback varyings of NV2A_GL_VSH_CAPTURE, 8 vec4s. */
 extern const char *const nv2a_gl_vsh_capture_names[8];
 
+/* The depths a program's vertices are clamped to: z[0] is u_vp.w, z[1] is
+ * u_xf.w (0: none). SET_CLIP_MAX past what the zeta format holds, as a title
+ * leaves it for a 16-bit surface, cuts nothing there: such a vertex is brought
+ * back to the far plane, which GLES and Vulkan clip at. */
+static inline void nv2a_gl_vsh_depth_clamp(const Nv2aRenderState *rs, float zmax, float z[2])
+{
+    if (rs->depth_clamp) {
+        z[0] = rs->depth_min;
+        z[1] = rs->depth_max;
+    } else if (rs->depth_max > zmax) {
+        z[0] = -1e30f;
+        z[1] = rs->depth_max;
+    } else {
+        z[0] = z[1] = 0.0f;
+    }
+}
+
 /* u_fog from the executor's fog registers: x the curve (0 linear, 1 exp,
  * 2 exp2), y, z the two FOG_PARAMs, w 0 off, 1 on, 2 on with abs (the _ABS
  * modes and 0x804). Mirrors fog_factor() in nv2a_pb_exec.c. */

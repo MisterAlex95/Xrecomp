@@ -1343,6 +1343,7 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             imm[i][k] = rndf(-1, 1);
     for (i = 0; i < n * (uint32_t)s_times; i++) {
         uint32_t at = rnd(MESHES), pr = rnd(3) ? at : rnd(MESHES), rows = 0;
+        float deep;
         Mesh *m = &s_mesh[at];
         Nv2aProgramBatch pb;
         uint16_t index[36];
@@ -1357,6 +1358,9 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             s_rs.depth_min = rndf(0, 0.5f) * zmax;
         s_rs.depth_clamp = i % 5 == 2;  /* no draw of the generator: the other batches stay as they were */
         s_rs.depth_max = zmax;
+        deep = zmax < 65536.0f && i % 5 == 3 ? 8.0f : 1.0f;     /* 24-bit depths on a 16-bit surface: not cut */
+        if (deep > 1.0f)
+            s_rs.depth_max = 16777215.0f;
         memset(&pb, 0, sizeof pb);
         memset(&b, 0, sizeof b);
         if (ffp) {
@@ -1379,8 +1383,8 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             pb.ins = (const uint32_t (*)[4])ins[pr];
             pb.ins_count = len[pr];
             pb.hash = host_hash4((const uint8_t *)ins[pr], len[pr] * 16) | 2;
-            set_con(0, m->scale[0], m->scale[1], m->scale[2] * zmax / 16777215.0f, m->scale[3]);
-            set_con(1, m->add[0], m->add[1], m->add[2] * zmax / 16777215.0f, 0);
+            set_con(0, m->scale[0], m->scale[1], deep * m->scale[2] * zmax / 16777215.0f, m->scale[3]);
+            set_con(1, m->add[0], m->add[1], deep * m->add[2] * zmax / 16777215.0f, 0);
             set_con(48, 0.2f, 0.25f, 0.3f, 0.25f);
             set_con(49, 0.5f, 0.4f, 0.5f, 0.6f);
         }

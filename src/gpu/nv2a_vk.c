@@ -1715,7 +1715,7 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     Program prog;
     Stage g[4];
     int32_t box[4], base = 0;
-    float sc, line = 1.0f, psize = 1.0f;
+    float sc, line = 1.0f, psize = 1.0f, zc[2];
     Depth *d;
     Rt *rt;
     void *p;
@@ -1812,8 +1812,9 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
         push.xf[0] = pb->aa_sx;
         push.xf[1] = pb->aa_sy;
         push.xf[2] = zmin;
-        push.vp[3] = rs->depth_min;             /* the program's clamp: unused without xf[3] */
-        push.xf[3] = rs->depth_clamp ? rs->depth_max : 0.0f;
+        nv2a_gl_vsh_depth_clamp(rs, zmax, zc);
+        push.vp[3] = zc[0];
+        push.xf[3] = zc[1];
         nv2a_gl_vsh_fog_uniform(pb->fog_enable, pb->fog_mode, pb->fog_param[0], pb->fog_param[1], push.fog);
     }
     if (!s_on.push_ok || memcmp(&s_on.push, &push, sizeof push) != 0) {

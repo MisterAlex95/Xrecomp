@@ -884,6 +884,21 @@ int main(int argc, char **argv)
             printf("5. program quad on the far plane: %u of 512 pixels\n", count(0x00FF00u, 0, 0, W, H));
             CHECK(s_st.vsh_draws == draws0 + 1);
             CHECK(count(0x00FF00u, 0, 0, W, H) == 512);
+
+            /* On a 16-bit zeta surface with the far limit left at 24 bits: past
+             * 65535 is not past SET_CLIP_MAX. */
+            m(0x0208, 0x0018);
+            mf(0x0398, 16777215.0f);
+            clear_black();
+            for (w = 0; w < 6; w++)
+                vtx(w, at[w][0], at[w][1], 100000.0f, 0xFF00FF00u, 0, 0);
+            draws0 = s_st.vsh_draws;
+            draw(5, 0, 6);
+            readback();
+            printf("5. program quad past 16 bits of depth: %u of 512 pixels\n", count(0x00FF00u, 0, 0, W, H));
+            CHECK(s_st.vsh_draws == draws0 + 1);
+            CHECK(count(0x00FF00u, 0, 0, W, H) == 512);
+            m(0x0208, 0x0008);
         }
         m(0x1E94, 0);
     }

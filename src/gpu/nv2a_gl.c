@@ -5541,7 +5541,7 @@ static int gl_draw_program(const Nv2aSurface *s, const Nv2aBatch *b)
     const Nv2aPixelState *ps = b->pixel;
     const Nv2aRenderState *rs = b->state;
     uint32_t kind[4], a, k, nstream = 0;
-    float tscale[16], v[4], zmax, zmin;
+    float tscale[16], v[4], zc[2], zmax, zmin;
     Nv2aGlShaderKey key;
     GlVsh *vsh;
     GlProg *p;
@@ -5583,13 +5583,14 @@ static int gl_draw_program(const Nv2aSurface *s, const Nv2aBatch *b)
     v[0] = 2.0f / (float)t.w;
     v[1] = 2.0f / (float)t.h;
     v[2] = 2.0f / (zmax - zmin);
-    v[3] = rs->depth_clamp ? rs->depth_min : 0.0f; /* else GL clips near and far itself (set_near_mode) */
+    nv2a_gl_vsh_depth_clamp(rs, zmax, zc);  /* else GL clips near and far itself (set_near_mode) */
+    v[3] = zc[0];
     if (!us_same(p, NV_GL_U_VP, v))
         glUniform4fv(p->u_vp, 1, v);
     v[0] = pb->aa_sx;
     v[1] = pb->aa_sy;
     v[2] = zmin;
-    v[3] = rs->depth_clamp ? rs->depth_max : 0.0f;
+    v[3] = zc[1];
     if (!us_same(p, NV_GL_U_XF, v))
         glUniform4fv(p->u_xf, 1, v);
     nv2a_gl_vsh_fog_uniform(pb->fog_enable, pb->fog_mode, pb->fog_param[0],
