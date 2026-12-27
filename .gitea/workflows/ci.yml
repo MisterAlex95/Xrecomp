@@ -51,7 +51,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     env:
       # per-run tag: runs share the host's Docker, so a run's cleanup never removes another run's image
       TEST_TAG: xba-tests:${{ github.run_id }}
@@ -86,7 +86,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     env:
       IMAGE_TAG: xba-android-pr:${{ github.run_id }}
     steps:
@@ -204,7 +204,7 @@ jobs:
     if: ${{ !cancelled() && needs.tests.result == 'success' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     steps:
       - name: Checkout
         env:
@@ -372,7 +372,7 @@ jobs:
     if: ${{ !cancelled() && needs.tests.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     steps:
       - name: Checkout
         env:
@@ -400,7 +400,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     env:
       IMAGE_TAG: xba-android:${{ github.run_id }}
     steps:
@@ -509,7 +509,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     steps:
       - name: Checkout
         env:
@@ -613,7 +613,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     steps:
       - name: Checkout
         env:
@@ -756,7 +756,7 @@ jobs:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.device_tests == 'true')
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     env:
       IMAGE_TAG: xba-device-tests:${{ github.run_id }}
     steps:

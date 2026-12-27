@@ -20,7 +20,7 @@ jobs:
   release-pr:
     runs-on: ubuntu-latest
     container:
-      image: docker:29.8.1-cli
+      image: docker:29.10.2-cli
     steps:
       - name: Update the release PR
         env:
