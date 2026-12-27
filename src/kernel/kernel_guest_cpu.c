@@ -425,10 +425,39 @@ void xbox_GuestCpuBlocked(void)
  * it still waits. Queued for the CPU the thread runs no guest code: a park
  * point for save states (XBA-251), left after the acquire like a kernel call,
  * so a freeze holds it there. */
+void xbox_GuestThreadStopPoint(void)
+{
+#ifndef _WIN32
+    recomp_thread_stop_point();
+#endif
+}
+
+void xbox_GuestCpuAskStop(void)
+{
+#ifndef _WIN32
+    if (xbox_GuestCpuOn())
+        preempt_set(1);
+#endif
+}
+
 void xbox_GuestCpuPreempt(uint32_t va)
 {
     if (!t_held)
         return;
+#ifndef _WIN32
+    {
+        const int *w = recomp_thread_suspend_word();
+        if (w && __atomic_load_n(w, __ATOMIC_RELAXED) > 0 && !xbox_IrqlThisThreadBlocksDpcs()) {
+            do {
+                xbox_ParkHostWaitEnter(XBOX_PARK_SITE_PREEMPT, va);
+                guest_cpu_handoff(XBOX_GUEST_CPU_PREEMPT, va);
+                recomp_thread_stop_point();
+                guest_cpu_acquire(0);
+            } while (xbox_ParkHostWaitLeave());
+            return;
+        }
+    }
+#endif
     if (!s_waiting || xbox_IrqlThisThreadBlocksDpcs() || xbox_GuestPriorityMine()) {
         preempt_set(0);
         return;

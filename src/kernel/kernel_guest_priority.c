@@ -36,6 +36,7 @@
 typedef struct {
     volatile LONG used, obj, priority;
     volatile LONG out;                  /* in a kernel call: runs no guest code */
+    const int *volatile stopped;        /* above 0: suspended, on its way to a stop */
 } Slot;
 
 static Slot s_slot[SLOTS];
@@ -46,6 +47,11 @@ static int s_off = -1;
 static XBOX_THREAD_LOCAL int t_slot;    /* 1 + the thread's slot, 0: no guest thread */
 static XBOX_THREAD_LOCAL LONG t_alone;  /* what it put in s_alone */
 
+#ifndef _WIN32
+static int suspended(int i) { const int *w = s_slot[i].stopped; return w && __atomic_load_n(w, __ATOMIC_RELAXED) > 0; }
+#else
+static int suspended(int i) { (void)i; return 0; }      /* the host stops it where it is */
+#endif
 static LONG get(volatile LONG *v) { return InterlockedCompareExchange(v, 0, 0); }
 static LONG stamp(void) { return (LONG)((uint32_t)(xbox_HostNowNs() / 1000u) << SLOT_BITS | (uint32_t)t_slot); }
 static int past(LONG since) { return (((uint32_t)stamp() >> SLOT_BITS) - ((uint32_t)since >> SLOT_BITS) & 0x1FFFFFFu) > GIVE_UP_US; }
@@ -66,6 +72,9 @@ void xbox_GuestPriorityJoin(uint32_t obj)
         if (InterlockedCompareExchange(&s_slot[i].used, 1, 0) == 0) {
             InterlockedExchange(&s_slot[i].obj, (LONG)obj);
             InterlockedExchange(&s_slot[i].out, 0);
+#ifndef _WIN32
+            s_slot[i].stopped = recomp_thread_suspend_word();
+#endif
             InterlockedExchange(&s_slot[i].priority, xbox_KeQueryBasePriorityThread(GetCurrentThread()));
             t_slot = i + 1;
         }
@@ -81,6 +90,8 @@ static void alone_end(void)
 void xbox_GuestPriorityPart(void)
 {
     alone_end();
+    if (t_slot)
+        s_slot[t_slot - 1].stopped = NULL;
     if (t_slot)
         InterlockedExchange(&s_slot[t_slot - 1].used, 0);
     t_slot = 0;
@@ -142,7 +153,7 @@ void xbox_GuestPrioritySet(uint32_t obj, int self, int32_t priority)
     do {
         for (i = busy = 0; i < SLOTS; i++)
             busy |= i != t_slot - 1 && get(&s_slot[i].used) && !get(&s_slot[i].out)
-                 && get(&s_slot[i].priority) > was;
+                 && get(&s_slot[i].priority) > was && !suspended(i);
         if (busy) {
             xbox_GuestCpuBlocked();
             xbox_HostSleepNs(LOOK_NS);

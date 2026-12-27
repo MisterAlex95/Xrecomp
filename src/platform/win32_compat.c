@@ -1716,7 +1716,9 @@ static void thread_nice_apply(w32_object *o)
 {
 #if defined(__linux__)
     static int on = -1;
-    int want = o->priority >= THREAD_PRIORITY_NORMAL ? 0
+    int stopped = __atomic_load_n(&o->suspend_count, __ATOMIC_RELAXED) > 0;   /* and not there yet */
+    int want = stopped ? 19
+             : o->priority >= THREAD_PRIORITY_NORMAL ? 0
              : o->priority == THREAD_PRIORITY_BELOW_NORMAL ? 5
              : o->priority > THREAD_PRIORITY_IDLE ? 10 : 19;
 
@@ -1734,7 +1736,7 @@ static void thread_nice_apply(w32_object *o)
             return;
         /* Back up again later needs RLIMIT_NICE (Android's apps have it): a
          * thread that could not come back is left alone, but for an idle one. */
-        if (want != 19 && (getrlimit(RLIMIT_NICE, &rl) != 0
+        if ((want != 19 || stopped) && (getrlimit(RLIMIT_NICE, &rl) != 0
                            || (rl.rlim_cur != RLIM_INFINITY && (long)rl.rlim_cur < 20 - o->nice0)))
             return;
     }
@@ -1870,17 +1872,22 @@ DWORD ResumeThread(HANDLE h)
     if (!o || o->kind != K_THREAD) return (DWORD)-1;
     pthread_mutex_lock(&o->lock);
     DWORD prev = (DWORD)o->suspend_count;
-    if (o->suspend_count > 0 && --o->suspend_count == 0)
+    if (prev && __atomic_sub_fetch(&o->suspend_count, 1, __ATOMIC_RELEASE) == 0) {
+        thread_nice_apply(o);
         pthread_cond_broadcast(&o->gate);
+    }
     pthread_mutex_unlock(&o->lock);
     return prev;
 }
 
 DWORD SuspendThread(HANDLE h)
 {
-    /* POSIX cannot stop another thread at an arbitrary point, so suspending
-     * one only counts, for ResumeThread. A thread suspending *itself* is a
-     * different matter: it is at a known point, and it parks on the same gate
+    /* POSIX cannot stop another thread at an arbitrary point: it is counted,
+     * the thread stops where it next asks (recomp_thread_stop_point), and one
+     * that never does, spinning in a loop, runs at the lowest level until it
+     * is resumed. CRI's sound library times such a loop, then suspends it for
+     * good: it took half of the core the title's threads share. A thread
+     * suspending *itself* is at a known point, and parks on the same gate
      * CREATE_SUSPENDED uses until a ResumeThread brings the count to zero.
      * Worker pools idle that way; returning at once turned one title's pool
      * into a suspend/check spin of millions of calls a second. */
@@ -1890,12 +1897,31 @@ DWORD SuspendThread(HANDLE h)
         return (DWORD)-1;
     pthread_mutex_lock(&o->lock);
     DWORD prev = (DWORD)o->suspend_count;
-    o->suspend_count++;
+    __atomic_add_fetch(&o->suspend_count, 1, __ATOMIC_RELEASE);
     if (o == self)
         while (o->suspend_count > 0)
             pthread_cond_wait(&o->gate, &o->lock);
+    else if (!prev)
+        thread_nice_apply(o);
     pthread_mutex_unlock(&o->lock);
     return prev;
+}
+
+const int *recomp_thread_suspend_word(void)
+{
+    w32_object *o = self_thread_obj();
+    return o ? &o->suspend_count : NULL;
+}
+
+void recomp_thread_stop_point(void)
+{
+    w32_object *o = self_thread_obj();
+    if (!o || !__atomic_load_n(&o->suspend_count, __ATOMIC_ACQUIRE))
+        return;
+    pthread_mutex_lock(&o->lock);
+    while (o->suspend_count > 0)
+        pthread_cond_wait(&o->gate, &o->lock);
+    pthread_mutex_unlock(&o->lock);
 }
 
 BOOL TerminateThread(HANDLE h, DWORD exitCode)

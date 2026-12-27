@@ -6,6 +6,7 @@
  * and Win32 parks it there until a ResumeThread. Worker pools idle that way
  * (NtSuspendThread on the current thread, resumed when work is queued); a
  * SuspendThread that returns at once turns the idle loop into a busy spin.
+ * One suspended by another thread stops where it next asks.
  *
  *   1. SuspendThread(own handle) does not return until ResumeThread
  *   2. the same through the current-thread pseudo-handle
@@ -70,6 +71,47 @@ static void run(int pseudo, const char *what)
     CloseHandle(h);
 }
 
+static volatile LONG g_turns, g_quit;
+
+static DWORD WINAPI asks_each_turn(LPVOID unused)
+{
+    const int *word = recomp_thread_suspend_word();
+    (void)unused;
+    while (!InterlockedCompareExchange(&g_quit, 0, 0)) {
+        recomp_thread_stop_point();
+        if (word && *word > 1)          /* never past the stop point with two */
+            InterlockedExchange(&g_quit, 2);
+        InterlockedIncrement(&g_turns);
+        sleep_ms(1);
+    }
+    return 0;
+}
+
+/* Suspended by another thread, twice: it stops, and goes on after the second resume. */
+static void stopped_by_another(void)
+{
+    HANDLE h = CreateThread(NULL, 0, asks_each_turn, NULL, 0, NULL);
+    LONG a, b;
+
+    sleep_ms(50);
+    check(g_turns > 0, "a thread nobody suspended passes its stop points", NULL);
+    check(SuspendThread(h) == 0 && SuspendThread(h) == 1, "SuspendThread on another thread counts", NULL);
+    sleep_ms(50);
+    a = g_turns;
+    sleep_ms(100);
+    b = g_turns;
+    check(a == b, "it stops at its next stop point", "it went on");
+    check(ResumeThread(h) == 2, "the first resume reports 2", NULL);
+    sleep_ms(50);
+    check(g_turns == b, "one resume of two leaves it stopped", NULL);
+    ResumeThread(h);
+    sleep_ms(100);
+    check(g_turns > b, "the second lets it go on", NULL);
+    InterlockedExchange(&g_quit, 1);
+    check(WaitForSingleObject(h, 5000) == WAIT_OBJECT_0, "and end", NULL);
+    CloseHandle(h);
+}
+
 static HANDLE g_main_apc;
 static volatile DWORD g_apc_tid;
 
@@ -111,6 +153,7 @@ static void apc_wake(int sleep)
 int main(void)
 {
     printf("win32 thread shim (POSIX)\n");
+    stopped_by_another();
     run(0, "SuspendThread(own handle) parks the thread");
     run(1, "SuspendThread(pseudo-handle) parks the thread");
     g_main_apc = w32_thread_apc_handle();

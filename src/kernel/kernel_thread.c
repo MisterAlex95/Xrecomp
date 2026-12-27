@@ -393,6 +393,8 @@ NTSTATUS __stdcall xbox_NtSuspendThread(
         return STATUS_UNSUCCESSFUL;
     }
 
+    xbox_GuestCpuAskStop();
+
     if (PreviousSuspendCount)
         *PreviousSuspendCount = (ULONG)prev;
 

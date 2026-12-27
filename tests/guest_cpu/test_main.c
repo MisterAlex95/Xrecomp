@@ -769,6 +769,53 @@ static LONG priority_run(const char *lock, const char *on, int32_t raised, int r
     return s_met;
 }
 
+#ifndef _WIN32
+static DWORD WINAPI spins(LPVOID p)
+{
+    (void)p;
+    xbox_GuestPriorityJoin(0x3000);
+    InterlockedExchange(&s_in_server, 1);
+    while (!InterlockedCompareExchange(&s_stop, 0, 0))
+        ;
+    xbox_GuestPriorityPart();
+    return 0;
+}
+
+/* One above, in a loop without a kernel call: waited for while it runs, not once it is suspended
+ * (CRI's timing thread, for good: every raise in Soulcalibur II took the 2 ms). */
+static void priority_suspended(void)
+{
+    HANDLE t;
+    uint64_t took[2], t0;
+    int i, k;
+
+    set_lock("0");
+    s_in_server = s_stop = 0;
+    xbox_GuestPriorityJoin(0x1000);
+    t = CreateThread(NULL, 0, spins, NULL, 0, NULL);
+    while (!InterlockedCompareExchange(&s_in_server, 0, 0))
+        xbox_HostSleepNs(100000);
+    xbox_GuestPrioritySet(0x3000, 0, 2);
+    for (k = 0; k < 2; k++) {
+        t0 = xbox_HostNowNs();
+        for (i = 0; i < 20; i++) {
+            set_priority(0x1000, 15);
+            set_priority(0x1000, 0);
+        }
+        took[k] = (xbox_HostNowNs() - t0) / 20000u;
+        SuspendThread(t);
+    }
+    printf("  priority: a raise takes %llu us with a busy thread above, %llu us once that one is suspended\n",
+           (unsigned long long)took[0], (unsigned long long)took[1]);
+    check(took[0] >= 1000, "priority: a busy thread above is waited for");
+    check(took[1] < 500, "priority: a suspended one is not");
+    ResumeThread(t);
+    InterlockedExchange(&s_stop, 1);
+    join(t);
+    xbox_GuestPriorityPart();
+}
+#endif
+
 static void priority_lock(void)
 {
     static const char *const lock[2] = { "0", "1" };
@@ -818,6 +865,9 @@ int main(void)
     wake();
     callback();
     priority_lock();
+#ifndef _WIN32
+    priority_suspended();
+#endif
     set_lock("1");
     dispatch_call();
 

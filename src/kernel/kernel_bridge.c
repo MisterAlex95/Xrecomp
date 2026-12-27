@@ -14474,6 +14474,8 @@ static void kernel_thunk_dispatch(void)
         xbox_SehRuntimeLeave();
         ks_thread_kernel_leave();
         xbox_ParkKernelReturned();   /* back from the bridge, maybe queued for the guest CPU next */
+        if (!xbox_IrqlThisThreadBlocksDpcs())
+            xbox_GuestThreadStopPoint();    /* another thread suspended it */
         xbox_GuestPriorityLeave(held);
         xbox_ParkKernelLeave();
         /* A same-run state load (XBA-294) whose state has this thread at another call chain: it leaves these
