@@ -898,9 +898,9 @@ static void capture_room(XboxStateWriter *w)
 {
     size_t need = xbox_state_ram_prepare() + (s_other_bytes ? s_other_bytes : OTHER_BYTES), at;
 
-    need += need >> 4;
     if (need <= w->cap)
         return;
+    need += need >> 4;      /* a game's memory grows by a few pages between two captures */
     free(w->buf);
     w->buf = (uint8_t *)malloc(need);
     w->cap = w->buf ? need : 0;
