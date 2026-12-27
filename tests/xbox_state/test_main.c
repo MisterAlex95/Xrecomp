@@ -1333,6 +1333,56 @@ static void phase_measure(void)
     check(ok, "every capture succeeds", NULL);
 }
 
+/* Rewind's way: one buffer, captured into again and again. The pages come from several threads and the hashes are made
+ * after the thaw: a page in each part of a few MB is found where it was. */
+static void phase_into(void)
+{
+    enum { MB = 5 };
+    XboxStateStats st;
+    XboxStateInfo info;
+    uint8_t *b = NULL, *first;
+    size_t cap = 0, n = 0;
+    uint32_t va = xbox_HeapAlloc(MB << 20, 4096), i, bad = 0;
+    int rc, k;
+    char d[256];
+
+    printf("Captures into one buffer\n");
+    check(va != 0, "a few MB of guest memory", NULL);
+    if (!va)
+        return;
+    for (i = 0; i < (MB << 20) / 4096; i++)
+        if (i % 3)                      /* one page in three stays all zero */
+            G32(va + i * 4096 + (i * 52) % 4096 / 4 * 4) = 0xA5000000u | i;
+    rc = xbox_StateCaptureInto(200, &b, &cap, &n, &st);
+    snprintf(d, sizeof d, "%s: %s", xbox_StateError(rc), st.reason);
+    check(rc == XBOX_STATE_OK && b && n <= cap, "the first makes the buffer", d);
+    first = b;
+    for (k = 0; k < 3 && rc == XBOX_STATE_OK; k++) {
+        G32(va + 4096 * 1) = 0x11110000u + (uint32_t)k;
+        rc = xbox_StateCaptureInto(200, &b, &cap, &n, &st);
+    }
+    snprintf(d, sizeof d, "%s: %s", xbox_StateError(rc), st.reason);
+    check(rc == XBOX_STATE_OK && b == first, "the next ones use it again", d);
+    if (rc == XBOX_STATE_OK) {
+        const uint8_t *p, *page;
+        size_t len;
+        rc = xbox_StateCheck(b, n, &info);
+        snprintf(d, sizeof d, "%s: %s", xbox_StateError(rc), info.reason);
+        check(rc == XBOX_STATE_OK, "the last one reads back, every hash right", d);
+        xbox_StateSection(b, n, XBOX_STATE_TAG_RAM, &p, &len, NULL);
+        for (i = 0; i < (MB << 20) / 4096; i++) {
+            page = NULL;
+            if (xbox_StateRamPage(p, len, va + i * 4096, &page) != 1)
+                bad++;
+            else if (page ? memcmp(page, GPTR(va + i * 4096), 4096) != 0 : i % 3 != 0)
+                bad++;
+        }
+        snprintf(d, sizeof d, "%u wrong", bad);
+        check(bad == 0, "each page of it is the guest's", d);
+    }
+    free(b);
+}
+
 static void phase_stall(void)
 {
     XboxStateStats st;
@@ -1440,6 +1490,7 @@ int main(int argc, char **argv)
     phase_load(tmpl);
     phase_refusals();
     phase_measure();
+    phase_into();
     phase_stall();
     phase_probe(tmpl);
 

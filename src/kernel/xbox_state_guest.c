@@ -31,6 +31,7 @@
 #include "xbox_dev_state.h"
 #include "xbox_resume.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -500,77 +501,180 @@ static const PageHashes *prev_range(uint32_t kind, uint32_t va)
     return NULL;
 }
 
+/* The guest is frozen while its pages are copied, so that is all a capture does then: which pages are not all zero,
+ * and a copy of those, spread over a few host threads. What is computed from the copies (the page hashes, the
+ * sections' hashes) waits for the thaw (xbox_state_ram_hash). */
+#define RAM_HELPERS 2
+#define RAM_CHUNK 256u   /* pages a thread takes at a time; whole bitmap bytes */
+
+typedef struct {
+    const uint8_t *host;
+    uint32_t pages;
+    uint8_t *bits;
+    uint8_t *data;       /* NULL: the pass that fills bits and at[]; then the pass that copies */
+    uint32_t *at;        /* per chunk: its pages stored, then the first one's index in data */
+} RamJob;
+
+static pthread_mutex_t s_ram_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_ram_go = PTHREAD_COND_INITIALIZER, s_ram_done = PTHREAD_COND_INITIALIZER;
+static RamJob s_job;                      /* under s_ram_mu */
+static uint32_t s_job_next, s_job_chunks; /* the same: the next chunk to take, how many there are */
+static uint32_t s_job_left;               /* chunks not finished */
+static int s_helpers = -1;                /* threads running; -1: not started */
+
+static void ram_chunk(const RamJob *job, uint32_t c)
+{
+    uint32_t pg = c * RAM_CHUNK, end = pg + RAM_CHUNK < job->pages ? pg + RAM_CHUNK : job->pages, n = 0;
+
+    if (!job->data) {
+        for (; pg < end; pg++)
+            if (page_nonzero(job->host + (size_t)pg * PAGE)) {
+                job->bits[pg >> 3] |= (uint8_t)(1u << (pg & 7));
+                n++;
+            }
+        job->at[c] = n;
+        return;
+    }
+    while (pg < end) {
+        uint32_t run = pg;
+        while (run < end && (job->bits[run >> 3] >> (run & 7) & 1u))
+            run++;
+        if (run > pg) {
+            memcpy(job->data + (size_t)(job->at[c] + n) * PAGE, job->host + (size_t)pg * PAGE,
+                   (size_t)(run - pg) * PAGE);
+            n += run - pg;
+        }
+        pg = run + 1;
+    }
+}
+
+/* Takes chunks until none is left; s_ram_mu held on entry and on return. */
+static void ram_chunks(void)
+{
+    while (s_job_next < s_job_chunks) {
+        RamJob job = s_job;
+        uint32_t c = s_job_next++;
+        pthread_mutex_unlock(&s_ram_mu);
+        ram_chunk(&job, c);
+        pthread_mutex_lock(&s_ram_mu);
+        if (--s_job_left == 0)
+            pthread_cond_signal(&s_ram_done);
+    }
+}
+
+static void *ram_helper(void *arg)
+{
+    (void)arg;
+    pthread_mutex_lock(&s_ram_mu);
+    for (;;) {
+        ram_chunks();
+        pthread_cond_wait(&s_ram_go, &s_ram_mu);
+    }
+    return NULL;
+}
+
+static void ram_run(const RamJob *job, uint32_t chunks)
+{
+    pthread_mutex_lock(&s_ram_mu);
+    s_job = *job;
+    s_job_next = 0;
+    s_job_chunks = s_job_left = chunks;
+    if (s_helpers > 0 && chunks > 1)
+        pthread_cond_broadcast(&s_ram_go);
+    ram_chunks();
+    while (s_job_left)
+        pthread_cond_wait(&s_ram_done, &s_ram_mu);
+    pthread_mutex_unlock(&s_ram_mu);
+}
+
+static int ram_ranges(XboxGuestRange *stack_ranges, int cap, XboxGuestRange **out)
+{
+    int nr = xbox_StateGuestRanges(stack_ranges, cap);
+
+    *out = stack_ranges;
+    if (nr > cap) {
+        *out = (XboxGuestRange *)malloc((size_t)nr * sizeof **out);
+        if (!*out)
+            return -1;
+        nr = xbox_StateGuestRanges(*out, nr);
+    }
+    return nr;
+}
+
+/* Before the freeze: the helper threads, and the bytes the pages need now (about: the guest runs). */
+size_t xbox_state_ram_prepare(void)
+{
+    XboxGuestRange stack_ranges[16], *ranges;
+    int nr = ram_ranges(stack_ranges, 16, &ranges), i;
+    size_t bytes = 0;
+
+    if (s_helpers < 0) {
+        pthread_t t;
+        s_helpers = 0;
+        for (i = 0; i < RAM_HELPERS; i++)
+            if (pthread_create(&t, NULL, ram_helper, NULL) == 0) {
+                pthread_detach(t);
+                s_helpers++;
+            }
+    }
+    for (i = 0; i < nr; i++) {
+        uint32_t pages = ranges[i].size / PAGE, pg;
+        bytes += 12 + (pages + 7) / 8;
+        for (pg = 0; pg < pages; pg++)
+            if (page_nonzero(ranges[i].host + (size_t)pg * PAGE))
+                bytes += PAGE;
+    }
+    if (ranges != stack_ranges)
+        free(ranges);
+    return bytes;
+}
+
 int xbox_state_ram_save(XboxStateWriter *w, const XboxStateContext *ctx, void *user)
 {
-    XboxGuestRange stack_ranges[16], *ranges = stack_ranges;
-    int nr, i;
+    XboxGuestRange stack_ranges[16], *ranges;
+    int nr = ram_ranges(stack_ranges, 16, &ranges), i;
     (void)ctx; (void)user;
 
-    nr = xbox_StateGuestRanges(ranges, 16);
-    if (nr > 16) {
-        ranges = (XboxGuestRange *)malloc((size_t)nr * sizeof *ranges);
-        if (!ranges)
-            return XBOX_STATE_ENOMEM;
-        nr = xbox_StateGuestRanges(ranges, nr);
-    }
+    if (nr < 0)
+        return XBOX_STATE_ENOMEM;
     xbox_StatePut32(w, (uint32_t)nr);
-    for (i = 0; i < nr; i++) {
+    for (i = 0; i < nr && !w->failed; i++) {
         const XboxGuestRange *g = &ranges[i];
-        uint32_t pages = g->size / PAGE, pg;
+        uint32_t pages = g->size / PAGE, chunks = (pages + RAM_CHUNK - 1) / RAM_CHUNK, c, stored = 0;
         size_t bits_at;
-        uint8_t *bits;
-        const PageHashes *prev = prev_range(g->kind, g->va);
-        PageHashes *cur = NULL;
+        RamJob job;
 
-        if (s_ncur < MAX_HASHED) {
-            cur = &s_cur[s_ncur];
-            cur->hash = (uint64_t *)calloc(pages ? pages : 1, sizeof(uint64_t));
-            if (cur->hash) {
-                cur->kind = g->kind;
-                cur->va = g->va;
-                cur->pages = pages;
-                s_ncur++;
-            } else {
-                cur = NULL;
-            }
-        }
         xbox_StatePut32(w, g->kind);
         xbox_StatePut32(w, g->va);
         xbox_StatePut32(w, pages);
         bits_at = w->n;
-        bits = xbox_StateReserve(w, (pages + 7) / 8);
-        if (!bits)
+        if (!xbox_StateReserve(w, (pages + 7) / 8))
             break;
-        memset(bits, 0, (pages + 7) / 8);
-        s_ranges++;
-        s_pages += pages;
-        for (pg = 0; pg < pages; pg++) {
-            const uint8_t *src = g->host + (size_t)pg * PAGE;
-            uint64_t h = 0;
-            uint8_t *dst;
-            int nz = page_nonzero(src);
-            /* A page that is not all zero is copied and then hashed from the copy: what is stored and what
-             * is hashed are the same bytes even if a host thread writes the page meanwhile. */
-            if (nz) {
-                dst = xbox_StateReserve(w, PAGE);
-                if (!dst)
-                    break;
-                memcpy(dst, src, PAGE);
-                nz = page_scan(dst, &h);
-                if (!nz)
-                    w->n -= PAGE;
-            }
-            if (cur)
-                cur->hash[pg] = h;
-            if (!s_have_prev || !prev || pg >= prev->pages ? nz : prev->hash[pg] != h)
-                s_changed++;
-            if (!nz)
-                continue;
-            w->buf[bits_at + (pg >> 3)] |= (uint8_t)(1u << (pg & 7));
-            s_stored++;
+        if (!pages)
+            continue;
+        memset(w->buf + bits_at, 0, (pages + 7) / 8);
+        job.host = g->host;
+        job.pages = pages;
+        job.bits = w->buf + bits_at;
+        job.data = NULL;
+        job.at = (uint32_t *)malloc(chunks * sizeof *job.at);
+        if (!job.at) {
+            w->failed = 1;
+            break;
         }
-        if (w->failed)
-            break;
+        ram_run(&job, chunks);
+        for (c = 0; c < chunks; c++) {
+            uint32_t n = job.at[c];
+            job.at[c] = stored;
+            stored += n;
+        }
+        if (stored) {
+            job.data = xbox_StateReserve(w, (size_t)stored * PAGE);
+            job.bits = w->buf + bits_at;      /* the buffer may have moved */
+            if (job.data)
+                ram_run(&job, chunks);
+        }
+        free(job.at);
     }
     if (ranges != stack_ranges)
         free(ranges);
@@ -619,6 +723,48 @@ static int ram_walk(const uint8_t *p, size_t n, range_fn fn, void *user, XboxSta
     if (info)
         *info = d;
     return 0;
+}
+
+static int hash_cb(uint32_t kind, uint32_t va, uint32_t pages, const uint8_t *bits, const uint8_t *data, void *user)
+{
+    const PageHashes *prev = s_have_prev ? prev_range(kind, va) : NULL;
+    PageHashes *cur = NULL;
+    uint32_t pg;
+    (void)user;
+
+    if (s_ncur < MAX_HASHED) {
+        cur = &s_cur[s_ncur];
+        cur->hash = (uint64_t *)calloc(pages ? pages : 1, sizeof(uint64_t));
+        if (cur->hash) {
+            cur->kind = kind;
+            cur->va = va;
+            cur->pages = pages;
+            s_ncur++;
+        } else {
+            cur = NULL;
+        }
+    }
+    s_ranges++;
+    s_pages += pages;
+    for (pg = 0; pg < pages; pg++) {
+        uint64_t h = 0;
+        if (bits[pg >> 3] >> (pg & 7) & 1u) {
+            page_scan(data, &h);
+            data += PAGE;
+            s_stored++;
+        }
+        if (cur)
+            cur->hash[pg] = h;
+        if (!prev || pg >= prev->pages ? h != 0 : prev->hash[pg] != h)
+            s_changed++;
+    }
+    return 0;
+}
+
+/* The page hashes of a captured RAM payload, from the copies: the guest may run. */
+void xbox_state_ram_hash(const uint8_t *p, size_t n)
+{
+    ram_walk(p, n, hash_cb, NULL, NULL);
 }
 
 int xbox_StateRamInfo(const uint8_t *p, size_t n, XboxStateRamInfo *info)

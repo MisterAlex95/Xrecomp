@@ -208,6 +208,7 @@ typedef struct XboxStateStats {
     double freeze_ms;        /* until every guest thread was parked */
     double settle_ms;        /* until the non-blocking calls in progress had returned */
     double capture_ms;       /* the sections, all attempts */
+    double finish_ms;        /* the hashes, after the thaw */
     int attempts;            /* 1 when no call returned during the first */
     int threads;
     uint32_t ram_ranges, ram_pages, ram_stored, ram_changed;   /* changed: since the previous capture */
@@ -218,7 +219,10 @@ typedef struct XboxStateStats {
 /* Freezes every guest thread (xbox_ParkFreeze, timeout_ms), captures, thaws. *blob is malloc'ed (free()).
  * Logs one line ("[STATE] capture: ..."). Not from a guest thread. XBOX_STATE_*. */
 int xbox_StateCapture(uint32_t timeout_ms, uint8_t **blob, size_t *blob_n, XboxStateStats *st);
-/* The same with the freeze already held by the caller (xbox_ParkFreeze returned 1; it stays held). */
+/* The same into the caller's buffer (malloc'ed, *cap bytes; NULL / 0: none yet), which is replaced when too small and
+ * stays the caller's whatever is returned: a buffer used again costs the frozen game no fresh memory. */
+int xbox_StateCaptureInto(uint32_t timeout_ms, uint8_t **buf, size_t *cap, size_t *blob_n, XboxStateStats *st);
+/* xbox_StateCapture with the freeze already held by the caller (xbox_ParkFreeze returned 1; it stays held). */
 int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st);
 
 /* A parked thread's guest call chain (XBA-247), from its frame shadow stack (kernel_park.h

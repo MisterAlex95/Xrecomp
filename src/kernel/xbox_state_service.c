@@ -322,6 +322,9 @@ int xbox_StateResumeAtBoot(void)
 
 /* ---- Rewind ---------------------------------------------------------------------------------------------- */
 
+static uint8_t *s_buf;     /* the next capture's buffer: the ring's previous newest (recomp_rewind_push_swap) */
+static size_t s_buf_cap;   /* the service's thread only */
+
 static void rw_off(const char *fmt, const char *a, double b)
 {
     pthread_mutex_lock(&s_mu);
@@ -332,6 +335,9 @@ static void rw_off(const char *fmt, const char *a, double b)
         s_ring = NULL;
     }
     pthread_mutex_unlock(&s_mu);
+    free(s_buf);
+    s_buf = NULL;
+    s_buf_cap = 0;
     fprintf(stderr, "  [STATE] rewind off: %s\n", s_rw.off_reason);
     fflush(stderr);
 }
@@ -341,14 +347,13 @@ static int s_fails;
 static void rw_capture(void)
 {
     XboxStateStats st;
-    uint8_t *blob = NULL;
     size_t n = 0;
     uint64_t t0 = xbox_HostNowNs();
     int rc;
 
     if (recomp_lifecycle_reasons())
         return;                       /* held by the menu or the background: nothing moves */
-    rc = xbox_StateCapture(RW_TIMEOUT_MS, &blob, &n, &st);
+    rc = xbox_StateCaptureInto(RW_TIMEOUT_MS, &s_buf, &s_buf_cap, &n, &st);
     if (rc == XBOX_STATE_EBUSY && strstr(st.reason, "already running"))
         return;                       /* a slot save or load: not a failure */
     if (rc != XBOX_STATE_OK) {
@@ -363,12 +368,11 @@ static void rw_capture(void)
     pthread_mutex_lock(&s_mu);
     if (s_ring && n > recomp_rewind_budget(s_ring) / 2) {
         pthread_mutex_unlock(&s_mu);
-        free(blob);
         rw_off("a state of %s%.1f MB does not fit half the ring (RECOMP_REWIND_MB raises it)", "",
                n / 1048576.0);
         return;
     }
-    if (s_ring && recomp_rewind_push(s_ring, blob, n) == 0) {
+    if (s_ring && recomp_rewind_push_swap(s_ring, &s_buf, &s_buf_cap, n) == 0) {
         double ms = (double)(xbox_HostNowNs() - t0) / 1e6;
         s_rw.captures++;
         s_cap_ms_sum += ms;
@@ -380,7 +384,6 @@ static void rw_capture(void)
         s_rw.ring_count = recomp_rewind_count(s_ring);
     }
     pthread_mutex_unlock(&s_mu);
-    free(blob);
 }
 
 /* One capture back: the newest is loaded, then dropped unless it is the last (as recomp_rewinder_step). */

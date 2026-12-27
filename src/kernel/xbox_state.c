@@ -56,6 +56,8 @@ int xbox_state_mem_check(const uint8_t *p, size_t n, uint32_t version, void *use
 int xbox_state_ram_save(XboxStateWriter *w, const XboxStateContext *ctx, void *user);
 int xbox_state_ram_check(const uint8_t *p, size_t n, uint32_t version, void *user);
 void xbox_state_ram_begin(void);
+size_t xbox_state_ram_prepare(void);
+void xbox_state_ram_hash(const uint8_t *p, size_t n);
 void xbox_state_ram_commit(XboxStateStats *st);
 void xbox_state_ram_reset(void);
 /* XBA-249: the loads, the pre-checks, the kernel object and device wrappers. */
@@ -672,9 +674,9 @@ int xbox_StateContextThread(const XboxStateContext *ctx, int i, XboxStateThread 
 }
 
 /* One attempt: every section into w (the header first). */
+/* The sections' payloads, tags, versions and lengths; the hashes and the header are capture_finish's. */
 static int capture_once(XboxStateWriter *w, const XboxStateContext *ctx, XboxStateStats *st)
 {
-    XboxStateIdentity id;
     XboxStateSection secs[XBOX_STATE_MAX_SECTIONS];
     int n, i;
 
@@ -683,12 +685,11 @@ static int capture_once(XboxStateWriter *w, const XboxStateContext *ctx, XboxSta
     memcpy(secs, s_sections, (size_t)n * sizeof secs[0]);
     ReleaseSRWLockShared(&s_reg_lock);
 
-    xbox_StateIdentityGet(&id);
     w->n = 0;
     w->failed = 0;
     if (!xbox_StateReserve(w, XBOX_STATE_HEADER_BYTES))
         return XBOX_STATE_ENOMEM;
-    xbox_state_ram_begin();
+    le32(w->buf + H_COUNT, (uint32_t)n);
     for (i = 0; i < n; i++) {
         size_t head = w->n, len;
         int rc;
@@ -710,16 +711,39 @@ static int capture_once(XboxStateWriter *w, const XboxStateContext *ctx, XboxSta
         le32(w->buf + head, secs[i].tag);
         le32(w->buf + head + 4, secs[i].version);
         le64(w->buf + head + 8, (uint64_t)len);
-        le64(w->buf + head + 16, xbox_StateHash(w->buf + head + XBOX_STATE_SECTION_HEAD, len));
         if (secs[i].tag == XBOX_STATE_TAG_RAM) st->ram_bytes = len;
         else if (secs[i].tag == XBOX_STATE_TAG_MEM) st->mem_bytes = len;
         else if (secs[i].tag == XBOX_STATE_TAG_CPU) st->cpu_bytes = len;
     }
-    header_write(w->buf, &id, (uint32_t)n, unix_ms());
     return XBOX_STATE_OK;
 }
 
-static size_t s_last_blob;   /* the previous capture's size: the next one's first allocation */
+/* What needs only the copies: the page hashes, each section's hash, the header. The guest may run again. */
+static void capture_finish(XboxStateWriter *w, XboxStateStats *st, int64_t taken_ms)
+{
+    uint64_t t0 = xbox_HostNowNs();
+    uint32_t count = rd32(w->buf + H_COUNT), i;
+    size_t at = XBOX_STATE_HEADER_BYTES;
+    XboxStateIdentity id;
+
+    xbox_state_ram_begin();
+    for (i = 0; i < count; i++) {
+        uint8_t *head = w->buf + at;
+        size_t len = (size_t)rd64(head + 8);
+        le64(head + 16, xbox_StateHash(head + XBOX_STATE_SECTION_HEAD, len));
+        if (rd32(head) == XBOX_STATE_TAG_RAM)
+            xbox_state_ram_hash(head + XBOX_STATE_SECTION_HEAD, len);
+        at += XBOX_STATE_SECTION_HEAD + len;
+    }
+    xbox_StateIdentityGet(&id);
+    header_write(w->buf, &id, count, taken_ms);
+    xbox_state_ram_commit(st);
+    st->blob_bytes = w->n;
+    st->finish_ms = ms_since(t0);
+}
+
+#define OTHER_BYTES (1u << 20)
+static size_t s_other_bytes;   /* the previous capture without its RAM section */
 static volatile int32_t s_loading; /* a load is in progress (its backup capture is one of its steps) */
 
 /* RECOMP_STATE_CAPTURE_STALL_MS=N (bring-up, docs/runtime/environment-variables.md): each capture sleeps N ms
@@ -737,24 +761,18 @@ static void capture_stall(void)
         Sleep((DWORD)(ms > 10000 ? 10000 : ms));
 }
 
-int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st)
+static int capture_frozen(XboxStateWriter *w, XboxStateStats *st)
 {
     static XboxParkRecord recs[XBOX_PARK_MAX_THREADS];   /* one capture at a time (s_capturing) */
-    XboxStateStats local;
     XboxStateContext ctx;
-    XboxStateWriter w;
     uint64_t t0;
     int n = 0, i, rc = XBOX_STATE_OK, attempt, gate;
 
-    if (!st)
-        st = &local;
     {   /* keep what xbox_StateCapture measured before */
         double fz = st->freeze_ms;
         memset(st, 0, sizeof *st);
         st->freeze_ms = fz;
     }
-    *blob = NULL;
-    *blob_n = 0;
     ensure_builtin();
 
     /* 1. Settle: calls in progress in a bridge that does not block return and are held at their end. */
@@ -823,9 +841,6 @@ int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st)
     }
 
     /* 3. Capture until no record changed meanwhile. */
-    memset(&w, 0, sizeof w);
-    if (s_last_blob)
-        xbox_StateReserve(&w, s_last_blob + (s_last_blob >> 4)), w.n = 0;
     t0 = xbox_HostNowNs();
     for (attempt = 1; attempt <= n + 1 + EXTRA_ATTEMPTS; attempt++) {
         n = xbox_ParkRecords(recs, XBOX_PARK_MAX_THREADS);
@@ -835,7 +850,7 @@ int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st)
         st->threads = n;
         if (attempt == 1)
             capture_stall();            /* as if the sections took that long: between the records and their check */
-        rc = capture_once(&w, &ctx, st);
+        rc = capture_once(w, &ctx, st);
         if (rc != XBOX_STATE_OK)
             break;
         if (!xbox_ParkRecordsChanged(recs, n))
@@ -849,17 +864,48 @@ int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st)
     if (rc == XBOX_STATE_EUNSTABLE)
         REASON(st->reason, "a kernel call returned during each of %d attempts", st->attempts);
     else if (rc == XBOX_STATE_ENOMEM)
-        REASON(st->reason, "out of memory at %zu bytes", w.n);
+        REASON(st->reason, "out of memory at %zu bytes", w->n);
+    return rc;
+}
+
+int xbox_StateCaptureFrozen(uint8_t **blob, size_t *blob_n, XboxStateStats *st)
+{
+    XboxStateStats local;
+    XboxStateWriter w;
+    int rc;
+
+    if (!st) {
+        memset(&local, 0, sizeof local);
+        st = &local;
+    }
+    *blob = NULL;
+    *blob_n = 0;
+    memset(&w, 0, sizeof w);
+    rc = capture_frozen(&w, st);
     if (rc != XBOX_STATE_OK) {
         free(w.buf);
         return rc;
     }
-    xbox_state_ram_commit(st);
-    st->blob_bytes = w.n;
-    s_last_blob = w.n;
+    capture_finish(&w, st, unix_ms());
     *blob = w.buf;
     *blob_n = w.n;
     return XBOX_STATE_OK;
+}
+
+/* A buffer large enough for the capture about to be taken, its pages there: made during the freeze, tens of MB of
+ * fresh memory cost as much as the copy into it. */
+static void capture_room(XboxStateWriter *w)
+{
+    size_t need = xbox_state_ram_prepare() + (s_other_bytes ? s_other_bytes : OTHER_BYTES), at;
+
+    need += need >> 4;
+    if (need <= w->cap)
+        return;
+    free(w->buf);
+    w->buf = (uint8_t *)malloc(need);
+    w->cap = w->buf ? need : 0;
+    for (at = 0; at < w->cap; at += 4096)
+        ((volatile uint8_t *)w->buf)[at] = 0;
 }
 
 static void log_capture(int rc, const XboxStateStats *st)
@@ -867,28 +913,29 @@ static void log_capture(int rc, const XboxStateStats *st)
     if (rc == XBOX_STATE_OK)
         fprintf(stderr, "  [STATE] capture: %d guest thread%s, RAM %u of %u pages stored (%.1f MB, %u changed"
                         " since the last capture) in %u range%s, blob %.2f MB; %.2f ms (freeze %.2f, settle %.2f,"
-                        " sections %.2f, %d attempt%s)\n",
+                        " sections %.2f, %d attempt%s); hashes %.2f ms after\n",
                 st->threads, st->threads == 1 ? "" : "s", st->ram_stored, st->ram_pages,
                 st->ram_stored / 256.0, st->ram_changed, st->ram_ranges, st->ram_ranges == 1 ? "" : "s",
                 st->blob_bytes / 1048576.0, st->freeze_ms + st->settle_ms + st->capture_ms, st->freeze_ms,
-                st->settle_ms, st->capture_ms, st->attempts, st->attempts == 1 ? "" : "s");
+                st->settle_ms, st->capture_ms, st->attempts, st->attempts == 1 ? "" : "s", st->finish_ms);
     else
         fprintf(stderr, "  [STATE] capture refused: %s (%s)\n", xbox_StateError(rc),
                 st->reason[0] ? st->reason : "-");
     fflush(stderr);
 }
 
-int xbox_StateCapture(uint32_t timeout_ms, uint8_t **blob, size_t *blob_n, XboxStateStats *st)
+int xbox_StateCaptureInto(uint32_t timeout_ms, uint8_t **buf, size_t *cap, size_t *blob_n, XboxStateStats *st)
 {
     XboxStateStats local;
+    XboxStateWriter w;
     XboxParkStats ps;
     uint64_t t0;
+    int64_t taken;
     int rc, k;
 
     if (!st)
         st = &local;
     memset(st, 0, sizeof *st);
-    *blob = NULL;
     *blob_n = 0;
     if (xbox_ParkThisThreadIsGuest()) {
         REASON(st->reason, "called from a guest thread");
@@ -900,6 +947,12 @@ int xbox_StateCapture(uint32_t timeout_ms, uint8_t **blob, size_t *blob_n, XboxS
         rc = XBOX_STATE_EBUSY;
         goto out;
     }
+    memset(&w, 0, sizeof w);
+    w.buf = *buf;
+    w.cap = *cap;
+    capture_room(&w);
+    *buf = w.buf;
+    *cap = w.cap;
     t0 = xbox_HostNowNs();
     if (!xbox_ParkFreeze(timeout_ms, &ps)) {
         st->freeze_ms = ms_since(t0);
@@ -920,11 +973,33 @@ int xbox_StateCapture(uint32_t timeout_ms, uint8_t **blob, size_t *blob_n, XboxS
         goto out;
     }
     st->freeze_ms = ms_since(t0);
-    rc = xbox_StateCaptureFrozen(blob, blob_n, st);
+    rc = capture_frozen(&w, st);
+    taken = unix_ms();
     xbox_ParkThaw();
+    *buf = w.buf;
+    *cap = w.cap;
+    if (rc == XBOX_STATE_OK) {
+        capture_finish(&w, st, taken);
+        s_other_bytes = w.n - st->ram_bytes;
+        *blob_n = w.n;
+    }
     InterlockedExchange((volatile LONG *)&s_capturing, 0);
 out:
     log_capture(rc, st);
+    return rc;
+}
+
+int xbox_StateCapture(uint32_t timeout_ms, uint8_t **blob, size_t *blob_n, XboxStateStats *st)
+{
+    size_t cap = 0;
+    int rc;
+
+    *blob = NULL;
+    rc = xbox_StateCaptureInto(timeout_ms, blob, &cap, blob_n, st);
+    if (rc != XBOX_STATE_OK) {
+        free(*blob);
+        *blob = NULL;
+    }
     return rc;
 }
 
@@ -2042,5 +2117,5 @@ void xbox_StateReset(void)
     builtin_locked();
     ReleaseSRWLockExclusive(&s_reg_lock);
     xbox_state_ram_reset();
-    s_last_blob = 0;
+    s_other_bytes = 0;
 }

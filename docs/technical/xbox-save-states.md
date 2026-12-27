@@ -458,6 +458,13 @@ frames are part of the chain signatures. A rebuilt title (a new prepare) cannot 
    completes during the capture rewrites its record (and maybe guest memory), so the capture is taken again; that
    thread is held now, so at most one attempt per thread: threads + 3 attempts at most.
 5. Thaw.
+6. **After the thaw**, from the copies: the page hashes, each section's hash, the header.
+
+What the guest waits for is therefore the copy alone. The non-zero pages are found and copied by three host threads
+(the caller and two helpers), into a buffer whose memory is already there: `xbox_StateCapture` makes it before the
+freeze, and rewind captures into the buffer the ring hands back (`xbox_StateCaptureInto`, `recomp_rewind_push_swap`).
+On the AYN Thor, with 45 MB in use, the hold went from 29.5 ms to 6.5 ms, the first one of a run from 60 ms or more to
+7.5 ms (2026-12-28). Before, each rewind capture was a frame shown late in a game with 40 MB in use.
 
 **Frozen time does not count against a guest timeout.** The device threads are held during the sections
 (« Device sections » below), so the guest's machine stands still, but a thread parked inside a timed wait is in a
