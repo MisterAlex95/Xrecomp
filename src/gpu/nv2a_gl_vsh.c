@@ -380,7 +380,7 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
     uint32_t st, ch, i, has_col = (k->streams >> k->col) & 1;
     uint32_t has_n = (k->streams >> k->nrm) & 1, has_s = (k->streams >> k->spc) & 1;
     uint32_t has_w = (k->streams >> k->wgt) & 1, eye = 0, refl = 0;
-    int lit = k->lit && has_n;
+    int lit = k->lit != 0;
 
     memset(&info, 0, sizeof info);
     if (!cap)
@@ -398,7 +398,7 @@ size_t nv2a_gl_vsh_ffp_body(const Nv2aFfpKey *k, uint32_t flags, uint64_t format
     if (has_n)
         sb(&body, "  vec4 N = v%u;\n", k->nrm);
     else
-        sb(&body, "  vec4 N = vec4(0.0, 0.0, 0.0, 1.0);\n");
+        sb(&body, "  vec4 N = c[148];\n");
     /* ffp_batch_eye: the eye-space position and unit normal. */
     sb(&body, "  vec4 e = vec4(0.0, 0.0, 0.0, 1.0);\n  vec3 n = vec3(0.0);\n");
     if (k->skin) {

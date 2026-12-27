@@ -266,6 +266,23 @@ int main(void)
     m(0x03BC, 1 | 2u << 4 | 2u << 6 | 1u << 10);
     m(0x0298, 0);                            /* colour material off */
     CHECK(same_three_ways(0, "lit, no colour material"));
+    /* No normal and no colour array, as a stencil shadow volume: still lit, so
+     * the scene ambient and the material's alpha, which hides it. By the
+     * normal's current value once one was set (light 0 is behind it at 0). */
+    m(0x1768, 2); m(0x176C, 2);
+    m(0x03BC, 0);
+    mf(0x03B4, 0.0f);
+    CHECK(same_three_ways(0, "lit, no normal array, no light"));
+    CHECK(s_ngot > 0 && s_got[0].d0[3] == 0.0f && fabsf(s_got[0].d0[0] - 0.05f) < 1e-6f);
+    m(0x03BC, 1);
+    CHECK(same_three_ways(0, "lit, no normal array"));
+    CHECK(s_ngot > 0 && fabsf(s_got[0].d0[0] - 0.07f) < 1e-5f);     /* + ambient only */
+    mf(0x1A20, 0.0f); mf(0x1A24, 0.0f); mf(0x1A28, 1.0f); mf(0x1A2C, 1.0f);
+    CHECK(same_three_ways(0, "lit, the normal's current value"));
+    CHECK(s_ngot > 0 && s_got[0].d0[0] > 0.08f);                    /* + diffuse */
+    mf(0x03B4, 0.75f);
+    m(0x1768, 2 | (3 << 4) | (12 << 8)); m(0x176C, 0 | (4 << 4) | (4 << 8));
+    m(0x03BC, 1 | 2u << 4 | 2u << 6 | 1u << 10);
     m(0x0314, 0);
     CHECK(same_three_ways(0, "unlit, indexed"));
 

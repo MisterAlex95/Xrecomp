@@ -316,16 +316,17 @@ typedef struct {
  *   c[114 + 4 s + k] stage s's texgen plane k (S, T, R, Q)
  *   c[130 + 4 s + r] stage s's texture matrix, row r
  *   c[146], c[147] SET_MATERIAL_EMISSION front, back, with amb_vc
+ *   c[148]    the normal's current value, for a batch with no normal array
  * Inputs: v0 the position; v[nrm] the normal, v[col] the colour (D3DCOLOR
  * as r, g, b, a), v[spc] the specular colour, v[wgt] the blend weights,
  * v[tex[s]] stage s's coordinates, each only when its bit is in
- * Nv2aProgramBatch.streams (else: no normal -- unlit --, white, 0,0,0,1).
+ * Nv2aProgramBatch.streams (else: the normal c[148], white, 0,0,0,1).
  * The position comes out as a vertex program's oPos would: (clip.xyz /
  * clip.w + c[4].xyz, clip.w), logical pixels. */
 typedef struct {
     uint32_t streams;               /* = Nv2aProgramBatch.streams: inputs present */
     uint32_t nrm, col, tex[4];      /* input slots */
-    uint32_t lit;                   /* SET_LIGHTING_ENABLE with a normal array */
+    uint32_t lit;                   /* SET_LIGHTING_ENABLE */
     uint32_t flip;                  /* RECOMP_FFP_FLIP_NORMALS */
     uint32_t amb_vc, dif_vc;        /* SET_COLOR_MATERIAL: ambient / diffuse from v[col] */
     uint32_t nlights;

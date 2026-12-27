@@ -3055,11 +3055,10 @@ static int lit_color(uint32_t index, float out[4])
     uint32_t mask = s_reg[0x03BC / 4], colmat = s_reg[0x0298 / 4];
     int i, have_vc;
 
-    if (!s_reg[0x0314 / 4] || !s_gpu.attr[2].size)
+    if (!s_reg[0x0314 / 4] || !fetch_attr(&s_gpu.attr[0], index, pos))
         return 0;
-    if (!fetch_attr(&s_gpu.attr[0], index, pos)
-     || !fetch_attr(&s_gpu.attr[2], index, nrm))
-        return 0;
+    if (!fetch_attr(&s_gpu.attr[2], index, nrm))
+        memcpy(nrm, s_gpu.imm_attr[2], sizeof nrm);
     have_vc = fetch_attr(color_attr(), index, vc);
 
     for (i = 0; i < 3; i++) {
@@ -3210,6 +3209,7 @@ static struct {
     FfpAttr pos, nrm, col, spc, wgt, tex[4];
     float   m[16], off[3], aa_sx, aa_sy;
     int     lit, flip, emi_vc, amb_vc, dif_vc, nlights;
+    float   nrm_cur[4];     /* the normal's current value: with no normal array */
     float   mv[12], scene[3], alpha, emis[3], bemis[3];   /* SET_(BACK_)MATERIAL_EMISSION */
     FfpLight light[NV_LIGHTS];
     /* XBA-306. eye: an eye-space position and normal are needed (lighting,
@@ -3357,7 +3357,11 @@ static void ffp_batch_begin(void)
             memcpy(s_ffp.tmat[st], &s_reg[(0x06C0u + 64u * st) / 4], sizeof s_ffp.tmat[st]);
     }
 
-    s_ffp.lit = s_reg[0x0314 / 4] && s_gpu.attr[2].size;
+    /* Lit with no normal array too, by the normal's current value: a shadow
+     * volume has a position only, and is invisible by the material's alpha
+     * (Morrowind; unlit and white it hid what is behind the characters). */
+    s_ffp.lit = s_reg[0x0314 / 4] != 0;
+    memcpy(s_ffp.nrm_cur, s_gpu.imm_attr[2], sizeof s_ffp.nrm_cur);
     s_ffp.specular = s_reg[0x03B8 / 4] != 0;            /* SET_SPECULAR_ENABLE */
     s_ffp.eye = s_ffp.lit || tg_eye;
     s_ffp.nlights = 0;
@@ -3433,12 +3437,14 @@ static void ffp_unit(float v[3])
  * of a vertex whose position `pos` is fetched: by SET_MODEL_VIEW_MATRIX0,
  * or with vertex blending by the weighted sum over the skinning matrices
  * (weights v1; xemu's vsh-ff.c). Normals go through the model-view matrices
- * themselves (see lit_color). Returns whether the normal was read. */
-static int ffp_batch_eye(uint32_t index, const float pos[4], float e[4], float n[3])
+ * themselves (see lit_color); no normal array: its current value. */
+static void ffp_batch_eye(uint32_t index, const float pos[4], float e[4], float n[3])
 {
     float nrm[4];
-    int i, have_n = ffp_fetch(&s_ffp.nrm, index, nrm);
+    int i;
 
+    if (!ffp_fetch(&s_ffp.nrm, index, nrm))
+        memcpy(nrm, s_ffp.nrm_cur, sizeof nrm);
     if (!s_ffp.skin_n) {
         const float *mv = s_ffp.mvs[0];
         for (i = 0; i < 3; i++) {
@@ -3472,7 +3478,6 @@ static int ffp_batch_eye(uint32_t index, const float pos[4], float e[4], float n
         }
     }
     ffp_unit(n);
-    return have_n;
 }
 
 /* lit_color with the batch's state, for a vertex whose eye-space position e
@@ -3670,13 +3675,13 @@ static int ffp_batch_vertex(uint32_t index, Nv2aVshOutput *out)
     float in[4], e[4] = { 0.0f, 0.0f, 0.0f, 1.0f }, n[3] = { 0.0f, 0.0f, 0.0f };
     float clip[4], c[4], sp[3] = { 0.0f, 0.0f, 0.0f }, w;
     uint32_t st;
-    int i, have_n = 0, lit;
+    int i, lit;
 
     if (!ffp_fetch(&s_ffp.pos, index, in))
         return 0;
     src = in;
     if (s_ffp.eye || s_ffp.skin_n) {
-        have_n = ffp_batch_eye(index, in, e, n);
+        ffp_batch_eye(index, in, e, n);
         if (s_ffp.skin_n)
             src = e;                    /* blended in eye space: composite = projection */
     }
@@ -3693,7 +3698,7 @@ static int ffp_batch_vertex(uint32_t index, Nv2aVshOutput *out)
     out->pos[2] = clip[2] / w + off[2];
     out->pos[3] = w;
 
-    lit = s_ffp.lit && have_n && ffp_batch_lit(index, e, n, c, sp);
+    lit = s_ffp.lit && ffp_batch_lit(index, e, n, c, sp);
     if (!lit && !ffp_fetch(&s_ffp.col, index, c))
         c[0] = c[1] = c[2] = c[3] = 1.0f;
     for (i = 0; i < 4; i++)
@@ -5942,7 +5947,7 @@ static const char *ffp_gpu_unmodelled(void)
 
 /* The fixed-function state as constants (Nv2aFfpKey's layout), with change
  * stamps for the back end's sync. */
-#define NV_FFPC 148
+#define NV_FFPC 149
 static float s_ffpc[NV2A_VSH_CONSTANTS][4];
 static uint64_t s_ffpc_stamp[NV2A_VSH_CONSTANTS], s_ffpc_serial;
 static Nv2aFfpKey s_ffpk;
@@ -6003,6 +6008,7 @@ static uint32_t ffp_program_state(void)
             ffpc_set4(5 + i, s_ffp.mvs[0] + 4 * i);
         ffpc_set4(41, s_ffp.mvs[0] + 12);
     }
+    ffpc_set4(148, s_ffp.nrm_cur);
     s_ffpk.texgen_inf = (uint32_t)(s_ffp.tg_refl && s_ffp.tg_inf);
     for (st = 0; st < 4; st++) {
         for (k = 0; k < 4; k++) {
