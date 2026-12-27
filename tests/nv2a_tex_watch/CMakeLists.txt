@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(nv2a_tex_watch_test C)
+enable_testing()
+set(CMAKE_C_STANDARD 11)
+add_executable(nv2a-tex-watch-test nv2a_tex_watch_test.c)
+target_include_directories(nv2a-tex-watch-test PRIVATE ../../src ../../src/gpu)
+add_test(NAME nv2a-tex-watch COMMAND nv2a-tex-watch-test)

@@ -1,6 +1,7 @@
 /* See nv2a_vk_tex.h. */
 #include "nv2a_vk_tex.h"
 #include "nv2a_rt.h"
+#include "nv2a_tex_watch.h"
 #include "platform/host_hash.h"
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_measure.h"
@@ -22,6 +23,7 @@ struct NvVkTex {
     int failed;                         /* a format nobody decodes: no texture until its bytes change */
     uint64_t cmd;                       /* the last command buffer that samples it */
     int next;                           /* in its bucket, -1 the last */
+    Nv2aTexWatch watch;
 };
 
 #define MAX_TEX 2048
@@ -32,7 +34,7 @@ static NvVkTex s_tex[MAX_TEX];
 static int s_bucket[BUCKETS], s_ntex, s_started;
 static const NvVkTex *s_bound[4];       /* what each unit sampled last */
 static HostVkImg s_white;
-static int s_bilinear, s_mips, s_recheck_frame;
+static int s_bilinear, s_mips, s_recheck_frame, s_recheck_full;
 static uint32_t s_uploads, s_kb;
 
 typedef struct {
@@ -64,6 +66,7 @@ void nv_vk_tex_start(void)
     s_bilinear = env_is("RECOMP_TEX_BILINEAR", 0) || (a && (strcmp(a, "8") == 0 || strcmp(a, "16") == 0));
     s_mips = env_is("RECOMP_GPU_MIPS", 1);
     s_recheck_frame = r && strcmp(r, "frame") == 0;
+    s_recheck_full = r && strcmp(r, "full") == 0;
     for (i = 0; i < BUCKETS; i++)
         s_bucket[i] = -1;
     s_started = 1;
@@ -121,6 +124,19 @@ static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
     if (t->color == 0x0B && t->palette)          /* the palette is content too */
         h ^= host_hash4(guest(t->palette), 1024) * 31u;
     return h;
+}
+
+/* This frame's look at a texture long unchanged (nv2a_tex_watch.h): 1 when it still is. */
+static int watched(NvVkTex *e, uint32_t frame)
+{
+    if (s_recheck_full || e->bytes < NV2A_TEX_WATCH_BYTES || e->palette || frame - e->changed < NV2A_TEX_WATCH_AFTER)
+        return 0;
+    if (!e->watch.on) {
+        nv2a_tex_watch_start(&e->watch, guest(e->offset), e->bytes);
+        return 0;
+    }
+    host_tally(HOST_COUNT_HASHED_BYTES, e->bytes / NV2A_TEX_WATCH_PARTS);
+    return nv2a_tex_watch_same(&e->watch, guest(e->offset), e->bytes);
 }
 
 /* The levels of one face (or of a volume): as many as RECOMP_GPU_MIPS allows and the texture has. */
@@ -253,10 +269,13 @@ static NvVkTex *entry_get(const Nv2aTexture *t, uint32_t cube, int unit, uint32_
             return e;
         nv_vk_readback_overlapping(t->offset, e->bytes);
         e->checked = frame;
+        if (watched(e, frame))
+            return e;
         h = tex_hash(t, e->bytes);
         if (h == e->hash)
             return e;
         e->hash = h;
+        e->watch.on = 0;
         e->changed = frame;
         e->changes = 1;
         e->serial = nv_vk_write_serial();

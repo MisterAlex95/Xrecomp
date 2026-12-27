@@ -1102,6 +1102,10 @@ nothing); one overlapping a colour target drawn in the last two frames is not
 hashed either but read back and re-uploaded when a target it overlaps was
 written since its upload (render to texture). In-world on Fable that took
 hashing from 14.9 % of the executor's samples to 0.5 %.
+A texture of 32 KB or more that has not changed for 120 frames is looked at an
+eighth a frame (`nv2a_tex_watch.h`), so a change of a few texels in one may
+show up to seven frames late: Forza Motorsport hashed 15 MB a frame of bytes
+that never change. `RECOMP_GPU_TEX_RECHECK=full` turns that off.
 `RECOMP_GPU_TEX_RECHECK=frame` hashes once per frame only, `=switch` keeps
 the old policy (every frame and every unit switch, no target rule). DXT
 goes up compressed when S3TC exists (`RECOMP_GPU_S3TC=0` turns it off);

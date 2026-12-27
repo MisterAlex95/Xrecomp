@@ -66,6 +66,7 @@
 #include "d3d/d3d8_swizzle.h"
 #include "platform/host_hash.h"         /* host_hash4 */
 #include "nv2a_shader_dir.h"
+#include "nv2a_tex_watch.h"
 #include "nv2a_rt.h"           /* guest surface <-> RGBA pixels, shared with nv2a_vk.c */
 #include "host_shader_progress.h"   /* the window's shader badge (XBA-314) */
 #include "host_measure.h"          /* what the Benchmark compares and counts */
@@ -93,6 +94,7 @@ static int s_s3tc, s_depth_clamp, s_verbose;
 static int s_border_clamp;         /* GL_CLAMP_TO_BORDER usable */
 static int s_bilinear;             /* RECOMP_TEX_BILINEAR / _ANISO, as the CPU path */
 static int s_recheck_frame;        /* RECOMP_GPU_TEX_RECHECK=frame */
+static int s_recheck_full;         /* RECOMP_GPU_TEX_RECHECK=full: no nv2a_tex_watch.h */
 static int s_recheck_switch;       /* RECOMP_GPU_TEX_RECHECK=switch: the old policy */
 static int s_cull = 1;             /* RECOMP_GPU_CULL (default on) */
 static int s_cpu_writes = 1;       /* RECOMP_GPU_CPU_WRITES (default on): rt_cpu_check */
@@ -631,6 +633,7 @@ static int ensure_init(void)
         a = getenv("RECOMP_GPU_TEX_RECHECK");
         s_recheck_frame = a && strcmp(a, "frame") == 0;
         s_recheck_switch = a && strcmp(a, "switch") == 0;
+        s_recheck_full = s_recheck_switch || (a && strcmp(a, "full") == 0);
     }
     fprintf(stderr, "  [GPUGL] S3TC %s, depth clamp %s, border clamp %s, invalidate %s\n",
             s_s3tc ? "on" : "off (DXT decoded on the CPU)",
@@ -2097,6 +2100,7 @@ typedef struct {
     GLint min_cur, min_seen;
     float lod_lo, lod_hi;
     GLint wrap_r;                   /* a volume's GL_TEXTURE_WRAP_R as last set */
+    Nv2aTexWatch watch;
 } GlTex;
 
 #define NV_GL_MAX_TEX 2048          /* power of two */
@@ -2192,6 +2196,23 @@ static uint64_t tex_hash(const Nv2aTexture *t, uint32_t bytes)
         s_st.hash_tex_b += 1024;
     }
     return h;
+}
+
+/* This frame's look at a texture long unchanged (nv2a_tex_watch.h): 1 when it still is. */
+static int tex_watched(GlTex *e)
+{
+    uint32_t n = e->bytes / NV2A_TEX_WATCH_PARTS;
+
+    if (s_recheck_full || e->bytes < NV2A_TEX_WATCH_BYTES || e->palette || s_frame - e->changed < NV2A_TEX_WATCH_AFTER)
+        return 0;
+    if (!e->watch.on) {
+        nv2a_tex_watch_start(&e->watch, guest(e->offset), e->bytes);
+        return 0;
+    }
+    s_st.hashes_kb += n >> 10;
+    s_st.hash_tex_b += n;
+    host_tally(HOST_COUNT_HASHED_BYTES, n);
+    return nv2a_tex_watch_same(&e->watch, guest(e->offset), e->bytes);
 }
 
 /* Upload one 2D image (a texture, or one cube face at `target`) as mip
@@ -2459,12 +2480,15 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
             return e->failed ? NULL : e;
         readback_overlapping(t->offset, e->bytes);
         e->checked = s_frame;
+        if (tex_watched(e))
+            return e->failed ? NULL : e;
         {
             uint64_t h = tex_hash(t, e->bytes);
             if (h == e->hash)
                 return e->failed ? NULL : e;
             e->hash = h;
         }
+        e->watch.on = 0;
         e->changed = s_frame;
         e->changes = 1;
         e->serial = s_rt_serial;
@@ -2491,6 +2515,7 @@ static GlTex *tex_get(const Nv2aTexture *t, uint32_t cube, int unit)
                 ? 0 : tex_hash(t, bytes);
     }
     e->checked = s_frame;
+    e->watch.on = 0;
     e->changed = s_frame;
     e->changes = 0;
     e->serial = s_rt_serial;
