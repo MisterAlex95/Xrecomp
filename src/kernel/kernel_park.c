@@ -328,6 +328,8 @@ static void park_enter(uint32_t site, uint32_t ordinal, uint32_t ret_va)
 {
     int was = t_slot >= 0 && parked_now();
 
+    if (site != XBOX_PARK_SITE_KERNEL || ordinal == 277 /* RtlEnterCriticalSection */ || xbox_ParkOrdinalBlocks(ordinal))
+        xbox_WaitLoopBlocked();
     t_depth++;
     if (t_slot < 0 || was || !parked_now())
         return;

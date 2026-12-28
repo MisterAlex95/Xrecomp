@@ -4862,6 +4862,7 @@ static void kernel_timer_loop_ns(void)
          * until fast-forward first runs); the waits to them are host time. */
         kernel_vblank_tick_ns(xbox_GuestNowNs(), &vbl_next);
         busy = kernel_drain_dpcs(&ran);   /* deferred work, before due timers */
+        xbox_WaitLoopWake();
         now_ms = kernel_timer_clock_ms();
         kernel_fire_timers(now_ms, &timer_due);
         if (g_dpc_head != g_dpc_tail)     /* a timer DPC queued on a busy gate */
@@ -4930,6 +4931,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
             xbox_FastForwardPoll();
             kernel_vblank_tick();  /* the GPU's frame clock */
             kernel_drain_dpcs(&ran);
+            xbox_WaitLoopWake();
             kernel_fire_timers(kernel_timer_clock_ms(), &timer_due);
         }
     }

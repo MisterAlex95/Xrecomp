@@ -920,9 +920,9 @@ def desktop(a):
     from tools.xmv import find_api
     xmv_bind = find_api.prepare_bind(xbe, an, log=note)
     xmv_key = find_api.bind_key(xmv_bind)
-    # The guest CPU lock's preemption points (kernel_guest_cpu.c): macOS cannot pin the title's threads to one core.
-    yields = os.environ.get("RECOMP_GUEST_LOCK", "") == "1" or (
-        sys.platform == "darwin" and os.environ.get("RECOMP_GUEST_LOCK", "") != "0")
+    # The check at each loop's back edge: the guest CPU lock's preemption points (kernel_guest_cpu.c; macOS cannot pin the
+    # title's threads to one core) and, on every host, the loops that only wait put to sleep (kernel_wait_loop.c).
+    yields = os.environ.get("RECOMP_GUEST_LOCK", "") != "0"
     if (same and stamp.get("lift") and os.listdir(gen) and stamp.get("xmv_bind", "") == xmv_key
             and bool(stamp.get("back_edge_yield")) == yields):
         note("up to date", 100)

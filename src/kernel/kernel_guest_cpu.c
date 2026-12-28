@@ -73,15 +73,36 @@ int32_t g_xbox_guest_cpu_yields;
 #define GUEST_LOCK_DEFAULT 0
 #endif
 
+#define FLAG_PREEMPT 1                  /* a waiter wants the CPU */
+#define FLAG_LOOK 2                     /* the waiting loops are looked for (kernel_wait_loop.c) */
+
+static void flag_set(int32_t bit, int on)
+{
+    volatile LONG *f = (volatile LONG *)&g_xbox_guest_cpu_preempt;
+    LONG was = InterlockedCompareExchange(f, 0, 0), now;
+
+    while ((now = on ? was | bit : was & ~bit) != was) {
+        LONG seen = InterlockedCompareExchange(f, now, was);
+        if (seen == was)
+            break;
+        was = seen;
+    }
+}
+
 static int32_t preempt_get(void)
 {
     return (int32_t)InterlockedCompareExchange(
-        (volatile LONG *)&g_xbox_guest_cpu_preempt, 0, 0);
+        (volatile LONG *)&g_xbox_guest_cpu_preempt, 0, 0) & FLAG_PREEMPT;
 }
 
 static void preempt_set(int32_t v)
 {
-    InterlockedExchange((volatile LONG *)&g_xbox_guest_cpu_preempt, (LONG)v);
+    flag_set(FLAG_PREEMPT, v != 0);
+}
+
+void xbox_GuestCpuLook(int on)
+{
+    flag_set(FLAG_LOOK, on);
 }
 
 #define GUEST_CPU_POLL_MS 2             /* a waiter's own look at a free CPU */
@@ -350,6 +371,7 @@ int xbox_GuestCpuMayBlock(uint32_t ordinal)
 void xbox_GuestCpuJoin(void)
 {
     t_guest = 1;
+    xbox_WaitLoopStart();
     if (xbox_GuestCpuOn() && !t_held)
         guest_cpu_acquire(0);
 }
@@ -358,6 +380,7 @@ void xbox_GuestCpuPart(void)
 {
     if (t_held)
         guest_cpu_handoff(XBOX_GUEST_CPU_EXIT, 0);
+    xbox_WaitLoopThreadEnd();
     t_guest = 0;
 }
 
@@ -441,9 +464,33 @@ void xbox_GuestCpuAskStop(void)
 #endif
 }
 
+/* A loop that only waits: asleep for WL_NAP_US, a park point like the hand-over below. */
+static void wait_loop_nap(uint32_t va)
+{
+    uint64_t t0 = xbox_HostNowNs();
+
+    do {
+        int held = t_held;
+        xbox_ParkHostWaitEnter(XBOX_PARK_SITE_PREEMPT, va);
+        if (held)
+            guest_cpu_handoff(XBOX_GUEST_CPU_PREEMPT, va);
+        xbox_WaitLoopNap();
+        if (held)
+            guest_cpu_acquire(1);               /* as out of any wait: past the queue */
+    } while (xbox_ParkHostWaitLeave());
+    xbox_WaitLoopSlept(va, xbox_HostNowNs() - t0);
+}
+
 void xbox_GuestCpuPreempt(uint32_t va)
 {
-    if (!t_held)
+    if (!t_guest || (!t_held && s_on))
+        return;
+    if ((InterlockedCompareExchange((volatile LONG *)&g_xbox_guest_cpu_preempt, 0, 0) & FLAG_LOOK)
+        && !xbox_IrqlThisThreadBlocksDpcs() && !xbox_GuestPriorityMine() && xbox_WaitLoopEdge(va)) {
+        wait_loop_nap(va);
+        return;
+    }
+    if (!t_held || !preempt_get())
         return;
 #ifndef _WIN32
     {
@@ -537,7 +584,14 @@ void xbox_GuestCpuReport(void)
 {
     XboxGuestCpuStats s;
     char w[32];
+    long naps, slept;
+    uint32_t va;
 
+    xbox_WaitLoopStats(&naps, &slept, &va);
+    if (naps) {
+        fprintf(stderr, "  [GUEST] waiting loops: asleep %ld ms in %ld naps, the last at 0x%08X\n", slept / 1000, naps, va);
+        fflush(stderr);
+    }
     if (!xbox_GuestCpuOn())
         return;
     xbox_GuestCpuStatsGet(&s, 1);

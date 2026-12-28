@@ -887,6 +887,18 @@ int      xbox_GuestCpuIsGuestThread(void);
 int      xbox_GuestCpuRelease(int kind, uint32_t where);   /* 1 if it was held */
 void     xbox_GuestCpuAcquire(void);
 void     xbox_GuestCpuBlocked(void);   /* a bridge blocks inside a non-blocking ordinal */
+void     xbox_GuestCpuLook(int on);     /* every thread calls xbox_GuestCpuPreempt at its back edges (kernel_wait_loop.c) */
+/* Waiting loops put to sleep (kernel_wait_loop.c). Edge: a back edge with the flag up; 1: the loop only waits, sleep now,
+ * then call Slept with the time it took. */
+#define WL_NAP_US 200u
+void     xbox_WaitLoopStart(void);
+int      xbox_WaitLoopEdge(uint32_t va);
+void     xbox_WaitLoopSlept(uint32_t va, uint64_t ns);
+void     xbox_WaitLoopNap(void);
+void     xbox_WaitLoopWake(void);         /* the timer thread: a vblank or a timer has run */
+void     xbox_WaitLoopBlocked(void);      /* a wait of another kind begins */
+void     xbox_WaitLoopThreadEnd(void);
+void     xbox_WaitLoopStats(long *naps, long *slept_us, uint32_t *va);     /* since the last call */
 void     xbox_GuestCpuPreempt(uint32_t va); /* RECOMP_BACK_EDGE with the flag set */
 int      xbox_GuestCpuEnterCallback(void);      /* 1 when it took the CPU */
 void     xbox_GuestCpuLeaveCallback(int took);
