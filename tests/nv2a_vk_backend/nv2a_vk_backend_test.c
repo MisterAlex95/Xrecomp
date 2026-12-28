@@ -518,7 +518,23 @@ static uint32_t rnd(uint32_t n)
 }
 
 static float rndf(float lo, float hi) { return lo + (hi - lo) * (float)rnd(4097) / 4096.0f; }
-static uint32_t rnd32(void) { return rnd(0x10000) << 16 | rnd(0x10000); }
+/* C leaves the order of an expression's operands, and of a call's arguments, to the compiler (clang and gcc differ), so
+ * two numbers drawn in one make another scene of the same seed: one statement each. */
+static uint32_t rnd32(void)
+{
+    uint32_t high = rnd(0x10000);
+
+    return high << 16 | rnd(0x10000);
+}
+/* n numbers below `below`, `step` bits apart, the first one lowest. */
+static uint32_t rnd_fields(uint32_t n, uint32_t below, uint32_t step)
+{
+    uint32_t i, v = 0;
+
+    for (i = 0; i < n; i++)
+        v |= rnd(below) << i * step;
+    return v;
+}
 #define PICK(a) ((a)[rnd(sizeof(a) / sizeof(a)[0])])
 
 /* What a batch may have. */
@@ -620,7 +636,7 @@ static void rnd_combiners(Nv2aCombiner *rc, int any)
     uint32_t i, n = any ? 1 + rnd(8) : 1;
 
     memset(rc, 0, sizeof *rc);
-    rc->control = n | (rnd(2) | rnd(2) << 4 | rnd(2) << 8) << 8;
+    rc->control = n | rnd_fields(3, 2, 4) << 8;
     if (!any) {                                     /* diffuse times the textures that are on */
         rc->color_icw[0] = 0x08040000u | 0x00000000u;
         rc->alpha_icw[0] = 0x18140000u;
@@ -734,8 +750,9 @@ static void rnd_pixel(Nv2aPixelState *p, uint32_t flags)
     }
     p->clip_plane_mode = rnd32();
     p->shadow_func = rnd(8);
-    p->other_stage_input = rnd(2) << 16 | rnd(3) << 20;
-    p->dot_mapping = rnd(8) | rnd(8) << 4 | rnd(8) << 8;
+    p->other_stage_input = rnd(2) << 16;
+    p->other_stage_input |= rnd(3) << 20;
+    p->dot_mapping = rnd_fields(3, 8, 4);
     for (i = 0; i < 3; i++)
         p->eye[i] = rndf(-1, 1);
 }
@@ -1127,7 +1144,7 @@ static void scene_aside(void)
     Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), t[3], *into;
     Nv2aVertexFull v[6];
     Nv2aPixelState p;
-    uint32_t round, i, k, from, all;
+    uint32_t round, i, k, from, all, whole, at, flags;
 
     for (i = 0; i < 3; i++)
         t[i] = surf(0x200000 + i * 0x20000, 64, 64, 256, 4, 0x0128);
@@ -1146,14 +1163,18 @@ static void scene_aside(void)
             s_rs.color_mask = 0x01010101u;
             switch (rnd(8)) {
             case 0:                     /* a small one is cleared, whole or in part */
-                clear(!all || rnd(3) ? t[k] : clip(t[k], 8, 8, 20, 30), 0xF0, 0xFF000000u | rnd32(), 0);
+                whole = !all || rnd(3);
+                clear(whole ? t[k] : clip(t[k], 8, 8, 20, 30), 0xF0, 0xFF000000u | rnd32(), 0);
                 break;
             case 1: case 2:             /* into a small one: a texture of the title's */
-                batches(NULL, t[k], rnd(2) ? R_BLEND : 0, 1 + rnd(3), 1000000);
+                flags = rnd(2) ? R_BLEND : 0;
+                batches(NULL, t[k], flags, 1 + rnd(3), 1000000);
                 break;
             case 3:                     /* the guest CPU writes in one, seen a frame later */
-                if (all)
-                    put32(t[k].color_va + 4 * rnd(64 * 64), rnd32());
+                if (all) {
+                    at = t[k].color_va + 4 * rnd(64 * 64);
+                    put32(at, rnd32());
+                }
                 break;
             default:                    /* one target, the frame included, into another or into itself */
                 from = rnd(9);
