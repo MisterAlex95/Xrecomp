@@ -11,7 +11,7 @@
 <a href="#what-works-today">What works</a> ·
 <a href="#will-it-run-on-my-device">Devices</a> ·
 <a href="#questions">Questions</a> ·
-<a href="docs/DEVELOPMENT.md">Development</a> ·
+<a href="#build-test-publish">Development</a> ·
 <a href="README.fr.md">Français</a>
 </p>
 
@@ -49,9 +49,8 @@ which prepares in under a minute; a real game takes much longer. The other title
 
 </details>
 
-> **These pictures show the new interface.** The [test
-> build](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) opens with it; release 0.19.11 and older do
-> not have it. To go back to the old one: **Settings › General › New interface**.
+> **These pictures show the new interface**, the default since release 0.19.12. It was tried in an emulator; its full
+> trial on a real handheld is still to come. To go back to the old one: **Settings › General › New interface**.
 
 ## Install and play
 
@@ -68,6 +67,9 @@ from your own disc: a disc image (`.iso`, `.xiso`) or the disc's extracted folde
    done once per game, and again after some updates.
 4. **Play**, with the device's buttons, a controller or the touch controls.
 
+Each release's notes say what changed and what is known to fail: [releases](https://github.com/MisterAlex95/Xrecomp/releases).
+The [test build](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) follows every change: newer, less tested.
+
 Something fails? **Check my library**, in the library's options, tries every game you own and says how far each one gets.
 Then [tell us](https://github.com/MisterAlex95/Xrecomp/issues/new?template=game-report.yml): that report holds no game
 data.
@@ -80,8 +82,9 @@ data.
 | **Prepare on the device** | Works, without a computer |
 | **Picture** | Higher resolution (2×, 3×…), widescreen, screen shaders. OpenGL ES by default, a Vulkan renderer as an experiment |
 | **Controls** | Built-in buttons, controllers, touch controls you can move and resize |
-| **Comfort** | Settings per game, cheats, mods, fast-forward, copies of your saves, a panel on the second screen of dual-screen handhelds |
-| **Save states, resume, rewind** | For some games only: the app says when a game cannot |
+| **Comfort** | Settings per game, cheats, mods, fast-forward, copies of your saves |
+| **Second screen** | On dual-screen handhelds: tools (save, load, sound, speed) and panels you choose, such as filters or enlarged parts of the picture. Tried in an emulator only: their effect on speed and heat is not known |
+| **Save states, resume, rewind** | For some games only: the app says when a game cannot. A saved state shows a picture of the game (since 0.19.14) and loads **only in the version of the app that made it** |
 
 <!-- checked games: begin -->
 ### Games we checked
@@ -89,7 +92,8 @@ data.
 On 2026-12-27, on an AYN Thor (Snapdragon 8 Gen 2), the app's own **Check my library** prepared each of these 23 games
 on the device, then ran it for three minutes with a scripted controller. **All 23 start and show a picture; 21 get the
 best grade**: at the end they still ran, drew and read the controller. Star Wars: Knights of the Old Republic and Star
-Wars: Knights of the Old Republic II are one grade below.
+Wars: Knights of the Old Republic II are one grade below. These were test builds: some of their fixes came after release
+0.19.14, which may do less well.
 
 The figures are frames per second at 4 times the console's resolution. Many Xbox games aim for 30.
 
@@ -203,13 +207,38 @@ game leaves your device when it is prepared.
 **Do I need a BIOS or files from the console?** No.
 
 **Will an update delete my games or saves?** No. Install the new version over the old one. Some updates ask to prepare
-a game again.
+a game again. But saved states of original Xbox games do not load in another version: **save inside the game before you
+update**.
 
 **Is there a version for computers?** The releases are for Android only. The macOS, Linux and Windows code is still in the
 repository, [to build yourself](docs/DEVELOPMENT.md#on-a-computer).
 
 **I want to help.** Trying the games you own and reporting the result is the most useful thing. For code, start with
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Build, test, publish
+
+No game file is needed. With Docker, from the root of the repository:
+
+```bash
+docker build -f tools/docker/linux.Dockerfile --target test .      # the tests, as CI runs them
+docker build -f tools/docker/android.Dockerfile --target prepare-apk-out --output type=local,dest=out .   # the APK
+```
+
+| Path | What |
+|---|---|
+| `android/` | The app |
+| `tools/` | What Prepare runs: reads the game's code and translates it to C (Python) |
+| `src/`, `include/` | What stands in for the console: kernel, graphics, sound, controllers (C) |
+| `consoles/` | The work on other consoles |
+| `tests/` | The C tests |
+| `docs/` | Everything else: [index](docs/INDEX.md) |
+
+- Without Docker, how it works, the full map: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). The app's build and signing:
+  [docs/android/toolchain.md](docs/android/toolchain.md).
+- To try the app without a game: [our small test program](tools/demo_title/README.md).
+- A release is published by merging its release pull request, on the maintainers' side:
+  [docs/releases/README.md](docs/releases/README.md#making-a-release-maintainers).
 
 ## Credits and licence
 

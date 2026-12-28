@@ -5,6 +5,7 @@
 <a href="#ce-qui-marche-aujourdhui">Ce qui marche</a> ·
 <a href="#mon-appareil-suffit-il-">Appareils</a> ·
 <a href="#questions">Questions</a> ·
+<a href="#compiler-tester-publier">Développement</a> ·
 <a href="README.md">English</a>
 </p>
 
@@ -34,9 +35,9 @@ vérifions démarrent tous sur notre appareil de test, mais aucun n'a encore ét
 test](tools/demo_title/README.md), préparé en moins d'une minute ; un vrai jeu demande bien plus longtemps. Les autres titres
 et jaquettes sont inventés. L'application existe aussi en français.</sub>
 
-> **Ces images montrent la nouvelle interface.** La [version de
-> test](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) s'ouvre avec elle ; la 0.19.11 et les versions
-> d'avant ne l'ont pas. Pour revenir à l'ancienne : **Réglages › Général › Nouvelle interface**.
+> **Ces images montrent la nouvelle interface**, celle par défaut depuis la 0.19.12. Elle a été essayée dans un
+> émulateur ; son essai complet sur une vraie console portable reste à faire. Pour revenir à l'ancienne : **Réglages ›
+> Général › Nouvelle interface**.
 
 ## Installer et jouer
 
@@ -53,6 +54,11 @@ votre propre disque : une image (`.iso`, `.xiso`) ou le dossier du disque (celui
    pendant ce temps. C'est à faire une fois par jeu, et de nouveau après certaines mises à jour.
 4. **Jouer**, avec les boutons de l'appareil, une manette ou les commandes tactiles.
 
+Les notes de chaque version disent ce qui change et ce qui échoue encore :
+[versions](https://github.com/MisterAlex95/Xrecomp/releases). La [version de
+test](https://github.com/MisterAlex95/Xrecomp/releases/tag/xrecomp-latest) suit chaque changement : plus récente, moins
+essayée.
+
 Quelque chose échoue ? **Vérifier ma bibliothèque**, dans les options de la bibliothèque, essaie chacun de vos jeux et dit
 jusqu'où il va. Ensuite, [dites-le-nous](https://github.com/MisterAlex95/Xrecomp/issues/new?template=game-report.yml) (en
 anglais si possible) : ce rapport ne contient aucune donnée de jeu.
@@ -65,8 +71,9 @@ anglais si possible) : ce rapport ne contient aucune donnée de jeu.
 | **Préparation sur l'appareil** | Marche, sans ordinateur |
 | **Image** | Résolution supérieure (2×, 3×…), écran large, filtres d'image. OpenGL ES par défaut, Vulkan à titre d'essai |
 | **Commandes** | Boutons intégrés, manettes, commandes tactiles à déplacer et redimensionner |
-| **Confort** | Réglages par jeu, codes de triche, mods, avance rapide, copies de vos sauvegardes, panneau sur le second écran des consoles qui en ont deux |
-| **États sauvegardés, reprise, retour en arrière** | Pour certains jeux seulement : l'application dit quand un jeu ne le permet pas |
+| **Confort** | Réglages par jeu, codes de triche, mods, avance rapide, copies de vos sauvegardes |
+| **Second écran** | Sur les consoles qui en ont deux : des outils (sauver, charger, son, vitesse) et des panneaux au choix, comme les filtres ou des parties de l'image en grand. Essayé dans un émulateur seulement : l'effet sur la vitesse et la chaleur n'est pas connu |
+| **États sauvegardés, reprise, retour en arrière** | Pour certains jeux seulement : l'application dit quand un jeu ne le permet pas. Un état sauvegardé montre une image du jeu (depuis la 0.19.14) et ne se charge **que dans la version de l'application qui l'a fait** |
 
 <!-- checked games: begin -->
 ### Jeux vérifiés
@@ -74,7 +81,8 @@ anglais si possible) : ce rapport ne contient aucune donnée de jeu.
 Le 27 décembre 2026, sur une AYN Thor (Snapdragon 8 Gen 2), **Vérifier ma bibliothèque** a préparé chacun de ces 23
 jeux sur l'appareil, puis l'a fait tourner trois minutes avec une manette automatique. **Les 23 démarrent et affichent
 une image ; 21 ont la meilleure note** : à la fin, ils tournaient, dessinaient et lisaient toujours la manette. Star
-Wars: Knights of the Old Republic et Star Wars: Knights of the Old Republic II sont une note en dessous.
+Wars: Knights of the Old Republic et Star Wars: Knights of the Old Republic II sont une note en dessous. C'étaient des
+versions de test : certaines de leurs corrections sont venues après la 0.19.14, qui peut faire moins bien.
 
 Les chiffres sont des images par seconde, à 4 fois la résolution de la console. Beaucoup de jeux Xbox visent 30.
 
@@ -188,13 +196,38 @@ Rien du jeu ne quitte votre appareil pendant la préparation.
 **Faut-il un BIOS ou des fichiers de la console ?** Non.
 
 **Une mise à jour efface-t-elle mes jeux ou mes sauvegardes ?** Non. Installez la nouvelle version par-dessus l'ancienne.
-Certaines mises à jour demandent de préparer un jeu à nouveau.
+Certaines mises à jour demandent de préparer un jeu à nouveau. Mais les états sauvegardés des jeux de la première Xbox ne
+se chargent pas dans une autre version : **sauvez à l'intérieur du jeu avant de mettre à jour**.
 
 **Y a-t-il une version pour ordinateur ?** Les versions publiées sont pour Android seulement. Le code pour macOS, Linux et
 Windows reste dans le dépôt, [à compiler soi-même](docs/DEVELOPMENT.md#on-a-computer) (en anglais).
 
 **Je veux aider.** Essayer les jeux que vous possédez et dire ce que cela donne est le plus utile. Pour le code :
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) et [CONTRIBUTING.md](CONTRIBUTING.md) (en anglais).
+
+## Compiler, tester, publier
+
+Aucun fichier de jeu n'est nécessaire. Avec Docker, depuis la racine du dépôt :
+
+```bash
+docker build -f tools/docker/linux.Dockerfile --target test .      # les tests, comme en CI
+docker build -f tools/docker/android.Dockerfile --target prepare-apk-out --output type=local,dest=out .   # l'APK
+```
+
+| Chemin | Contenu |
+|---|---|
+| `android/` | L'application |
+| `tools/` | Ce que lance Préparer : lit le code du jeu et le traduit en C (Python) |
+| `src/`, `include/` | Ce qui remplace la console : noyau, graphismes, son, manettes (C) |
+| `consoles/` | Le travail sur les autres consoles |
+| `tests/` | Les tests en C |
+| `docs/` | Tout le reste, en anglais : [index](docs/INDEX.md) |
+
+- Sans Docker, le fonctionnement, le plan complet : [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). La compilation et la
+  signature de l'application : [docs/android/toolchain.md](docs/android/toolchain.md).
+- Pour essayer l'application sans jeu : [notre petit programme de test](tools/demo_title/README.md).
+- Une version est publiée en fusionnant sa demande de fusion, côté mainteneurs :
+  [docs/releases/README.md](docs/releases/README.md#making-a-release-maintainers).
 
 ## Remerciements et licence
 
