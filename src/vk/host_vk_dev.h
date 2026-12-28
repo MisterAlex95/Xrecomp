@@ -88,6 +88,10 @@ int host_vk_errors(void);
 VkCommandBuffer host_vk_cmd(void);
 /* A second one the GPU runs before that one, whole: uploads go there and leave the render pass alone. */
 VkCommandBuffer host_vk_pre(void);
+/* A render pass may stay open in that second one between two batches: `end` closes it, called before host_vk_pre gives
+ * the buffer to anybody else and before a submit. host_vk_pre_pass gives it to the one whose pass it is. */
+void host_vk_pre_pass_end(void (*end)(void));
+VkCommandBuffer host_vk_pre_pass(void);
 /* The serial the open command buffer will have. */
 uint64_t host_vk_now(void);
 /* Submits both; returns its serial (the last one's when nothing was recorded). */
@@ -155,7 +159,10 @@ typedef struct {
     uint32_t w, h, d;                   /* d: slices of a volume, 0 for a 2D image or a cube map */
     uint32_t levels, layers;            /* layers: 6 for a cube map */
     VkImageLayout layout;
+    uint64_t put_in, read_in;           /* host_vk_now of the last barrier in host_vk_cmd's buffer, of a read there without one */
 } HostVkImg;
+/* The open command buffer has not used it: what host_vk_pre's does to it comes in order. */
+#define host_vk_img_unused(i) ((i)->put_in != host_vk_now() && (i)->read_in != host_vk_now())
 /* A 2D image of one level. */
 int host_vk_img_make(HostVkImg *i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
 /* A texture: 2D, a volume (d) or a cube map (cube), with mip levels. */

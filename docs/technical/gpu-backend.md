@@ -1769,6 +1769,16 @@ through a copy when the batch draws into it too. Without
 `VK_EXT_custom_border_color` a border colour becomes the nearest of transparent
 black, black and white.
 
+**Side passes.** Titles leave the frame half drawn for a small target and come back
+to it, dozens of times a frame in some. On a GPU that draws in tiles every return
+loads the frame and its depth and every leave stores them. So a target at most a
+quarter of the open pass's size, without depth, is drawn in the command buffer that
+runs before the open one, whose pass stays open. In order as long as the open one
+has neither drawn that target nor what its batches sample (`side_ok`,
+`HostVkImg.put_in`); one it has only sampled keeps its image, and the target goes
+on in another with the same pixels (`side_fresh`). Everything else ends the pass as
+before. In one title a frame went from about 40 passes on the frame's own size to 8.
+
 **Where the picture differs from OpenGL's.** Culling, blending, depth, stencil,
 filters and shaders are the same. A corner can round to the next 1/256 of a
 pixel, because OpenGL maps depth and rows to -1..1 and back: the odd edge pixel

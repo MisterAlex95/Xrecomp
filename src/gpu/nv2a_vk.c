@@ -92,6 +92,19 @@ static struct {
     uint32_t w, h;
 } s_pass;
 
+/* The side pass: a small target drawn while a pass is open, in the command buffer that runs before (side_ok). */
+static struct {
+    int open, on;                       /* on: not turned off */
+    Rt *rt;
+} s_side;
+/* Images side passes left to batches that sample them (side_fresh), to be drawn into again once those are done. */
+#define MAX_SPARE 64
+static struct {
+    HostVkImg img;
+    VkImageView alpha[2];
+    uint64_t serial;
+} s_spare[MAX_SPARE];
+
 /* Render passes by kind and load operations (0 load, 1 clear, 2 don't care); any two of a kind are compatible, so a
  * pipeline serves them all. */
 static VkRenderPass s_rp[4][3][3][3];
@@ -126,7 +139,8 @@ typedef struct {
     VkImageView view;
     VkSampler samp;
 } Stage;
-/* What the open command buffer (cmd) has bound: set again only when it changes. */
+/* What the open command buffer (cmd) has bound: set again only when it changes. [1]: the one before it, for a
+ * side pass. */
 static struct {
     uint64_t cmd;
     VkPipeline pipe;
@@ -155,11 +169,12 @@ static struct {
     VkRect2D scissor;
     float line, bias[2], blend[4];
     uint32_t st_mask, st_write, st_ref;
-} s_on;
+} s_ons[2], *s_onp = s_ons;
+#define s_on (*s_onp)
 
 static struct {
     uint32_t frames, clears, passes, submits, readbacks, seeds, seeds_skipped, merges, resolves, draws, tris, left_out,
-             programs, later, rt_direct, rt_copies, shadows, shared, gpu_us;
+             programs, later, rt_direct, rt_copies, shadows, shared, gpu_us, sides;
 } s_st;
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -460,6 +475,11 @@ static void rt_settle(Rt *r)
         return;
     r->cleared = 0;
     memcpy(v.float32, r->color, sizeof v.float32);
+    if (s_side.on && s_pass.open && host_vk_img_unused(&r->img)) {      /* the open pass goes on */
+        host_vk_img_pre(&r->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vk.CmdClearColorImage(host_vk_pre(), r->img.img, r->img.layout, &v, 1, &all);
+        return;
+    }
     (void)cmd_out();
     host_vk_img_to(&r->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vk.CmdClearColorImage(host_vk_cmd(), r->img.img, r->img.layout, &v, 1, &all);
@@ -519,6 +539,102 @@ static int pass_begin(Rt *rt, Depth *d)
     s_pass.rt = rt;
     s_pass.d = d;
     s_st.passes++;
+    return 1;
+}
+
+/* ---- side passes --------------------------------------------------------- */
+
+/* Titles leave the frame half drawn to draw a small target (a shadow, a glow) and come back to it, many times a frame.
+ * On a GPU that draws in tiles each return loads the frame and its depth from memory, and each leave writes them there.
+ * So the small target is drawn by the command buffer that runs before the open one, and the frame's pass stays open.
+ * That is in order as long as the open one has not touched the target nor what its batches sample (side_ok). One it has
+ * only sampled keeps its picture: the target goes on in another image (side_fresh). */
+static void side_end(void)
+{
+    if (!s_side.open)
+        return;
+    s_side.open = 0;
+    vk.CmdEndRenderPass(host_vk_pre_pass());
+}
+
+static void spare_free(int i)
+{
+    if (!s_spare[i].img.img)
+        return;
+    framebuffers_drop(s_spare[i].img.view);
+    if (s_spare[i].alpha[0])
+        host_vk_view_free(s_spare[i].alpha[0]);
+    if (s_spare[i].alpha[1])
+        host_vk_view_free(s_spare[i].alpha[1]);
+    host_vk_img_free(&s_spare[i].img);
+    memset(&s_spare[i], 0, sizeof s_spare[i]);
+}
+
+/* r's image is left as it is to the batches that sample it, and r goes on in another with the same pixels. */
+static int side_fresh(Rt *r)
+{
+    HostVkImg img, old = r->img;
+    VkImageView alpha[2] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
+    int i, at = 0, got = -1;
+
+    for (i = 0; i < MAX_SPARE; i++) {
+        if (got < 0 && s_spare[i].img.img && s_spare[i].img.w == old.w && s_spare[i].img.h == old.h
+            && host_vk_done(s_spare[i].serial))
+            got = i;
+        if (s_spare[at].img.img && (!s_spare[i].img.img || s_spare[i].serial < s_spare[at].serial))
+            at = i;
+    }
+    if (got >= 0) {
+        at = got;
+        img = s_spare[at].img;
+        memcpy(alpha, s_spare[at].alpha, sizeof alpha);
+    } else {
+        if (!host_vk_img_make(&img, old.w, old.h, COLOR_FORMAT, COLOR_USAGE))
+            return 0;
+        spare_free(at);
+    }
+    if (!r->cleared) {
+        VkImageCopy cp = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 },
+                           { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { old.w, old.h, 1 } };
+        host_vk_img_pre(&old, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        host_vk_img_pre(&img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vk.CmdCopyImage(host_vk_pre(), old.img, old.layout, img.img, img.layout, 1, &cp);
+        host_vk_img_pre(&old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    s_spare[at].img = old;
+    memcpy(s_spare[at].alpha, r->alpha[0], sizeof alpha);
+    s_spare[at].serial = host_vk_now();
+    r->img = img;
+    memcpy(r->alpha[0], alpha, sizeof alpha);
+    return 1;
+}
+
+/* A side pass into r is open on return. */
+static int side_begin(Rt *r)
+{
+    VkClearValue cv;
+    VkRenderPassBeginInfo bi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                 { { 0, 0 }, { r->img.w, r->img.h } }, 1, &cv };
+    int lc;
+
+    if (s_side.open && s_side.rt == r && !r->cleared && r->img.read_in != host_vk_now())
+        return 1;
+    side_end();
+    if (host_vk_dead() || (r->img.read_in == host_vk_now() && !side_fresh(r)))
+        return 0;
+    lc = r->cleared ? 1 : r->img.layout == VK_IMAGE_LAYOUT_UNDEFINED ? 2 : 0;
+    memset(&cv, 0, sizeof cv);
+    memcpy(cv.color.float32, r->color, sizeof r->color);
+    bi.renderPass = render_pass(NV_VK_COLOR, lc, 0, 0);
+    bi.framebuffer = bi.renderPass ? framebuffer(bi.renderPass, r, NULL, r->img.w, r->img.h) : VK_NULL_HANDLE;
+    if (!bi.framebuffer)
+        return 0;
+    r->cleared = 0;
+    host_vk_img_pre(&r->img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    vk.CmdBeginRenderPass(host_vk_pre_pass(), &bi, VK_SUBPASS_CONTENTS_INLINE);
+    s_side.open = 1;
+    s_side.rt = r;
+    s_st.sides++;
     return 1;
 }
 
@@ -774,6 +890,8 @@ static void rt_readback(Rt *r)
 static void rt_free(Rt *r)
 {
     rt_readback(r);
+    if (s_side.rt == r)
+        side_end();
     if (s_pass.open && s_pass.rt == r)
         pass_end();
     framebuffers_drop(r->img.view);
@@ -1123,7 +1241,7 @@ static void vk_clear(const Nv2aSurface *s, const Nv2aRenderState *rs, uint32_t f
             vk.CmdPushConstants(cb, s_clear_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof color, color);
             vis_end();                  /* a clear is not seen */
             vk.CmdDraw(cb, 3, 1, 0, 0);
-            s_on.cmd = 0;               /* a batch binds everything again */
+            s_ons[0].cmd = 0;           /* a batch binds everything again */
         }
     }
     if (n)
@@ -1270,7 +1388,7 @@ static int in_texels(const Nv2aPixelState *ps, const Nv2aTexture *t)
 /* Stage st samples colour target r, which the batch draws into when it is `into`: it then reads a copy of it taken
  * before the batch. sc: the scale the batch draws at; one at the guest's size reads as many texels as the guest has. */
 static int stage_rt(Stage *g, Rt *r, const Nv2aPixelState *ps, const Nv2aTexture *t, VkComponentSwizzle alpha,
-                    const Rt *into, float sc, float scale[4])
+                    const Rt *into, float sc, int side, float scale[4])
 {
     HostVkImg *img = &r->img;
     int res = 0;
@@ -1297,9 +1415,15 @@ static int stage_rt(Stage *g, Rt *r, const Nv2aPixelState *ps, const Nv2aTexture
         s_st.rt_copies++;
     }
     if (img->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-        (void)cmd_out();
-        host_vk_img_to(img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (s_side.on && host_vk_img_unused(img)) {
+            host_vk_img_pre(img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);     /* the open pass goes on */
+        } else {
+            (void)cmd_out();
+            host_vk_img_to(img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
     }
+    if (!side)
+        img->read_in = host_vk_now();
     if (img == &r->copy) {              /* its views last a batch */
         g->view = alpha == VK_COMPONENT_SWIZZLE_IDENTITY ? img->view
                                                          : host_vk_view(img, VK_IMAGE_ASPECT_COLOR_BIT, alpha);
@@ -1356,10 +1480,47 @@ static int stage_shadow(Stage *g, const Nv2aPixelState *ps, const Nv2aTexture *t
     return g->view && g->samp;
 }
 
+/* Stage st samples a texture. Combiners: 2D, 3D, cube, and from stage 1 on the modes that read another and sample. */
+static int stage_reads(const Nv2aPixelState *ps, int st)
+{
+    uint32_t mode = ps->stage[st].mode;
+
+    if (ps->shade == NV2A_SHADE_COMBINERS
+            ? !((mode >= 1 && mode <= 3) || (st && nv2a_stage_mode_reads_stage(mode) && mode != 0x0A && mode != 0x11))
+            : (st || !mode))
+        return 0;
+    return ps->stage[st].valid;
+}
+
+/* The batch into rt goes into a side pass: rt is small beside the open pass, and neither it nor what the batch samples
+ * was drawn since the last submit but by side passes. */
+static int side_ok(const Rt *rt, const Depth *d, const Nv2aPixelState *ps, const Nv2aRenderState *rs)
+{
+    VkComponentSwizzle alpha;
+    int st;
+
+    if (!s_side.on || !s_pass.open || !s_pass.rt || !rt || d || s_pass.rt == rt || rs->zpass_enable
+        || (uint64_t)rt->img.w * rt->img.h * 4 > (uint64_t)s_pass.w * s_pass.h)
+        return 0;
+    for (st = 0; st < 4; st++) {
+        const Nv2aTexture *t = &ps->stage[st].tex;
+        const Rt *r;
+        if (!stage_reads(ps, st))
+            continue;
+        if (t->cube || shadow_kind(t->color))
+            return 0;
+        if (t->depth <= 1 && (r = rt_for_texture(t, 0, &alpha)) != NULL
+            && (r == rt || r->seed || r->cleared || (r->sc != 1.0f && rt->sc == 1.0f)
+                || r->img.put_in == host_vk_now()))
+            return 0;
+    }
+    return s_pass.open && !rt->seed && rt->img.put_in != host_vk_now();
+}
+
 /* What each stage of the batch samples, ready to be: its kind for the shader, view, sampler, coordinate scale and LOD
  * bias (nv2a_gl.c's bind_stage_textures). Ends the open pass only when a target has to be read. */
-static void stages(const Nv2aPixelState *ps, const Rt *rt, const Depth *d, float sc, Stage g[4], uint32_t kind[4],
-                   Nv2aVkUniforms *u)
+static void stages(const Nv2aPixelState *ps, const Rt *rt, const Depth *d, float sc, int side, Stage g[4],
+                   uint32_t kind[4], Nv2aVkUniforms *u)
 {
     int st;
 
@@ -1375,12 +1536,7 @@ static void stages(const Nv2aPixelState *ps, const Rt *rt, const Depth *d, float
         kind[st] = NV2A_GL_TEX_NONE;
         u->tscale[st][0] = u->tscale[st][1] = 1.0f;
         nv2a_gl_tex_edge(NULL, 0, 0, 1.0f, u->tscale[st]);
-        /* Combiners: 2D, 3D, cube, and from stage 1 on the modes that read another stage and sample. */
-        if (rc ? !((mode >= 1 && mode <= 3)
-                   || (st && nv2a_stage_mode_reads_stage(mode) && mode != 0x0A && mode != 0x11))
-               : (st || !mode))
-            continue;
-        if (!ts->valid)
+        if (!stage_reads(ps, st))
             continue;
         cube = rc && t->cube && (mode == 3 || mode == 0x0B || mode == 0x0C || mode == 0x0E || mode == 0x12);
         if (rc && (mode == 1 || mode == 2) && shadow_kind(t->color)) {
@@ -1395,7 +1551,7 @@ static void stages(const Nv2aPixelState *ps, const Rt *rt, const Depth *d, float
             if (nv_vk_tex_get(t, 0, st, s_frame, &g[st].view, &levels))
                 kind[st] = NV2A_GL_TEX_3D;
         } else if ((r = rt_for_texture(t, cube, &alpha)) != NULL) {
-            if (stage_rt(&g[st], r, ps, t, alpha, rt, sc, u->tscale[st]))
+            if (stage_rt(&g[st], r, ps, t, alpha, rt, sc, side, u->tscale[st]))
                 kind[st] = NV2A_GL_TEX_2D;
             nv_vk_tex_unbound(st);
             continue;
@@ -1740,7 +1896,7 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     const Nv2aProgramBatch *pb = b->program;
     const Nv2aPixelState *ps = b->pixel;
     const Nv2aRenderState *rs = b->state;
-    int z16 = (s->format >> 4 & 0xF) == 1, kind, st;
+    int z16 = (s->format >> 4 & 0xF) == 1, kind, st, side;
     uint32_t tex[4], gw, gh, w, h, count = pb ? pb->index_count : b->count, first = 0;
     float zmax = z16 ? 65535.0f : 16777215.0f, zmin = 0.0f;
     Nv2aGlShaderKey key;
@@ -1781,7 +1937,8 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     if (box[3] > (int32_t)h - box[1]) box[3] = (int32_t)h - box[1];
 
     memset(&u, 0, sizeof u);
-    stages(ps, rt, d, sc, g, tex, &u);
+    side = side_ok(rt, d, ps, rs);
+    stages(ps, rt, d, sc, side, g, tex, &u);
     uniforms(ps, rs, &u);
     for (st = 0; st < 4; st++)
         if (tex[st] == NV2A_GL_TEX_NONE) {      /* the shader reads nothing there */
@@ -1808,9 +1965,10 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
         host_tally(HOST_COUNT_SENT_BYTES, (size_t)count * sizeof *b->full);
         first = (uint32_t)(off / sizeof *b->full);
     }
-    if (!pass_begin(rt, d))
+    if (!(side ? side_begin(rt) : pass_begin(rt, d)))
         return 1;
-    c = host_vk_cmd();
+    s_onp = &s_ons[side];
+    c = side ? host_vk_pre_pass() : host_vk_cmd();
     if (s_on.cmd != host_vk_now()) {
         memset(&s_on, 0, sizeof s_on);
         s_on.cmd = host_vk_now();
@@ -1864,7 +2022,8 @@ static int batch(const Nv2aSurface *s, const Nv2aBatch *b)
     }
     if (!batch_sets(g, &u))
         return 1;
-    vis_batch(rs->zpass_enable != 0, sc);
+    if (!side)                          /* a count under way in the open pass goes on */
+        vis_batch(rs->zpass_enable != 0, sc);
     if (pb) {
         if (!bind_program(c, pb, &prog, &first, &base))
             return 1;
@@ -2133,6 +2292,8 @@ static void targets_drop(void)
     for (i = 0; i < MAX_DEPTH; i++)
         if (s_depth[i].img.img)
             depth_free(&s_depth[i]);
+    for (i = 0; i < MAX_SPARE; i++)
+        spare_free(i);
     s_pend.pending = 0;
     s_zc.r = NULL;
 }
@@ -2172,12 +2333,12 @@ static void vk_flip(void)
         uint32_t up, kb, vn, vkb, vh, held, hkb;
         nv_vk_geom_stats(&vn, &vkb, &vh, &held, &hkb);
         nv_vk_tex_stats(&up, &kb);
-        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn, %u waiting for their pipeline), %u triangles, %u clears, %u passes, %u submits,"
+        fprintf(stderr, "  [GPUVK] frame %u: %u batches (%u by the GPU's vertex programs, %u not drawn, %u waiting for their pipeline), %u triangles, %u clears, %u passes (%u more ahead of them), %u submits,"
                         " %u read-backs, %u seeds (%u skipped), %u CPU writes merged, %u resolves,"
                         " %u frames shown without a copy, %u textures sent (%u KB), %u targets sampled (%u copied), %u shadow maps,"
                         " %u shaders compiled (%u from disk), %u pipelines made (%u ahead), %u us waited, %u vertex ranges sent (%u KB, %u KB hashed;"
                         " %u held, %u KB), %u us of the GPU a frame\n",
-                s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.later, s_st.tris, s_st.clears, s_st.passes, s_st.submits,
+                s_frame, s_st.draws, s_st.programs, s_st.left_out, s_st.later, s_st.tris, s_st.clears, s_st.passes, s_st.sides, s_st.submits,
                 s_st.readbacks, s_st.seeds, s_st.seeds_skipped, s_st.merges, s_st.resolves, s_st.shared, up, kb, s_st.rt_direct,
                 s_st.rt_copies, s_st.shadows, p.compiled - was.compiled, p.loaded - was.loaded,
                 p.made - was.made, p.ahead - was.ahead, p.waited_us - was.waited_us, vn, vkb, vh, held, hkb, s_st.gpu_us / s_st.frames);
@@ -2311,6 +2472,8 @@ int nv2a_vk_install(void (*on_lost)(void))
     s_verbose = env_on("RECOMP_GPU_VERBOSE");
     s_cpu_writes = !(getenv("RECOMP_GPU_CPU_WRITES") && !env_on("RECOMP_GPU_CPU_WRITES"));
     s_rt_direct = !(getenv("RECOMP_GPU_RT_DIRECT") && !env_on("RECOMP_GPU_RT_DIRECT"));
+    s_side.on = !(getenv("RECOMP_GPU_VK_SIDE") && !env_on("RECOMP_GPU_VK_SIDE"));
+    host_vk_pre_pass_end(side_end);
     e = getenv("RECOMP_GPU_PRESENT");
     s_present_sync = e && strcmp(e, "sync") == 0;
 #ifdef XBOXRECOMP_LSFG
@@ -2375,7 +2538,7 @@ void nv2a_vk_uninstall(void)
     memset(s_rp, 0, sizeof s_rp);
     memset(s_clear_pipe, 0, sizeof s_clear_pipe);
     memset(&s_pass, 0, sizeof s_pass);
-    memset(&s_on, 0, sizeof s_on);
+    memset(s_ons, 0, sizeof s_ons);
     memset(&s_st, 0, sizeof s_st);
     memset(&s_tight, 0, sizeof s_tight);
     s_clear_layout = VK_NULL_HANDLE;

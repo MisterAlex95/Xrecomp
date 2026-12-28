@@ -1112,6 +1112,78 @@ static void scene_targets(void)
     keep("a target that samples itself", &s);
 }
 
+/* Small targets drawn while the frame is half done, cleared, sampled by it and by each other, and drawn again, in any
+ * order: Vulkan draws them ahead of the frame when it can (nv2a_vk.c, side passes), and the pictures are the same. */
+static uint32_t s_ahead;                /* passes begun in the command buffer that runs first */
+static PFN_vkCmdBeginRenderPass s_begin_pass;
+static VKAPI_ATTR void VKAPI_CALL begin_pass(VkCommandBuffer c, const VkRenderPassBeginInfo *i, VkSubpassContents how)
+{
+    s_ahead += c == host_vk_pre_pass();
+    s_begin_pass(c, i, how);
+}
+
+static void scene_aside(void)
+{
+    Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), t[3], *into;
+    Nv2aVertexFull v[6];
+    Nv2aPixelState p;
+    uint32_t round, i, k, from, all;
+
+    for (i = 0; i < 3; i++)
+        t[i] = surf(0x200000 + i * 0x20000, 64, 64, 256, 4, 0x0128);
+    s_ahead = 0;
+    if (s_side) {
+        s_begin_pass = vk.CmdBeginRenderPass;
+        vk.CmdBeginRenderPass = begin_pass;
+    }
+    for (round = 0; round < 12; round++) {
+        ground(s);
+        batches(NULL, s, 0, 1, 1000000);
+        all = round % 3 == 2;           /* a small one reads the frame, or itself: it is then drawn in its place */
+        for (i = 0; i < 40; i++) {
+            k = rnd(3);
+            memset(&s_rs, 0, sizeof s_rs);
+            s_rs.color_mask = 0x01010101u;
+            switch (rnd(8)) {
+            case 0:                     /* a small one is cleared, whole or in part */
+                clear(!all || rnd(3) ? t[k] : clip(t[k], 8, 8, 20, 30), 0xF0, 0xFF000000u | rnd32(), 0);
+                break;
+            case 1: case 2:             /* into a small one: a texture of the title's */
+                batches(NULL, t[k], rnd(2) ? R_BLEND : 0, 1 + rnd(3), 1000000);
+                break;
+            case 3:                     /* the guest CPU writes in one, seen a frame later */
+                if (all)
+                    put32(t[k].color_va + 4 * rnd(64 * 64), rnd32());
+                break;
+            default:                    /* one target, the frame included, into another or into itself */
+                from = rnd(9);
+                into = rnd(3) ? &s : &t[k];
+                if (!all)
+                    from = into == &s ? from % 3 : (k + 1 + from % 2) % 3;
+                p = plain(from < 8 ? &t[from % 3] : &s, 0x12, 0);
+                if (rnd(4) == 0) {
+                    s_rs.blend_enable = 1;
+                    s_rs.blend_src = 1;
+                    s_rs.blend_dst = 1;
+                    s_rs.blend_eq = 0x8006;
+                }
+                {
+                    float x = (float)rnd(into->width / 2) + 0.3f, y = (float)rnd(into->height / 2) + 0.2f;
+                    rect(v, x, y, x + 40.0f, y + 40.0f, 0, 40, 40);
+                }
+                send(into, &p, v, 6, 0, 1, 0);
+            }
+        }
+        keep("small targets and the frame", &s);
+        keep("a small target", &t[round % 3]);
+    }
+    if (s_side) {
+        vk.CmdBeginRenderPass = s_begin_pass;
+        printf("    %u passes ahead of the frame\n", s_ahead);
+        CHECK((s_ahead > 50) == !(getenv("RECOMP_GPU_VK_SIDE") && !atoi(getenv("RECOMP_GPU_VK_SIDE"))));
+    }
+}
+
 static void scene_shadow(void)
 {
     Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128), z = surf(0, 128, 128, 512, 4, 0x0128);
@@ -1643,7 +1715,8 @@ static const struct { const char *name; void (*run)(void); uint32_t plain; } sce
     { "targets as textures", scene_targets, 0 }, { "shadow maps", scene_shadow, 4 },
     { "textures rewritten", scene_changing, 0 }, { "vertex programs", scene_programs, 0 },
     { "fixed function", scene_ffp, 0 }, { "visibility counts", scene_visible, 0 },
-    { "cube faces as targets", scene_cube, 0 } };
+    { "cube faces as targets", scene_cube, 0 },
+    { "small targets mid-frame", scene_aside, 1 } };
 #define SCENES (sizeof scenes / sizeof scenes[0])
 
 static void run_scene(uint32_t i)

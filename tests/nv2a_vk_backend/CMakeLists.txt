@@ -66,6 +66,10 @@ vk_test(nv2a-vk-fixed TEST_SCENE=21)
 vk_test(nv2a-vk-visible TEST_SCENE=22)
 vk_test(nv2a-vk-cube TEST_SCENE=23)
 vk_test(nv2a-vk-cube-2x TEST_SCENE=23 RECOMP_GPU_SCALE=2)
+# Small targets drawn while a frame is half done, ahead of it and in its place.
+vk_test(nv2a-vk-aside TEST_SCENE=24)
+vk_test(nv2a-vk-aside-2x TEST_SCENE=24 RECOMP_GPU_SCALE=2)
+vk_test(nv2a-vk-aside-off TEST_SCENE=24 RECOMP_GPU_VK_SIDE=0)
 # The comparison itself: white pictures from Vulkan, then from both, are refused in every scene.
 vk_test(nv2a-vk-blank-one TEST_SCENE=0-8,17-19,22 TEST_BLANK=1)
 vk_test(nv2a-vk-blank-both TEST_SCENE=0-8,17-19,22 TEST_BLANK=2)

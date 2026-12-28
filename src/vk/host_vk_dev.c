@@ -172,7 +172,17 @@ VkCommandBuffer host_vk_cmd(void)
     return s->cmd;
 }
 
+static void (*s_pre_end)(void);
+void host_vk_pre_pass_end(void (*end)(void)) { s_pre_end = end; }
+
 VkCommandBuffer host_vk_pre(void)
+{
+    if (s_pre_end)
+        s_pre_end();
+    return host_vk_pre_pass();
+}
+
+VkCommandBuffer host_vk_pre_pass(void)
 {
     Slot *s = &s_slot[s_at];
 
@@ -209,6 +219,8 @@ uint64_t host_vk_submit(void)
 
     if (!s_recording && !s_pre)
         return s_serial;
+    if (s_pre_end)
+        s_pre_end();
     if (s_clock && s_recording)
         vk.CmdWriteTimestamp(s->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s_clock, s_at * 3 + 2);
     s->timed = s_clock && s_recording ? 1 + s_pre : 0;
@@ -753,8 +765,11 @@ static void img_to(VkCommandBuffer c, HostVkImg *i, VkImageLayout layout)
 void host_vk_img_to(HostVkImg *i, VkImageLayout layout)
 {
     if (layout == i->layout && (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-                                || layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+                                || layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)) {
+        i->read_in = host_vk_now();
         return;                         /* reads do not wait for reads */
+    }
+    i->put_in = host_vk_now();
     img_to(host_vk_cmd(), i, layout);
 }
 
