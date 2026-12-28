@@ -519,7 +519,8 @@ static uint32_t rnd(uint32_t n)
 
 static float rndf(float lo, float hi) { return lo + (hi - lo) * (float)rnd(4097) / 4096.0f; }
 /* C leaves the order of an expression's operands, and of a call's arguments, to the compiler (clang and gcc differ), so
- * two numbers drawn in one make another scene of the same seed: one statement each. */
+ * two numbers drawn in one make another scene of the same seed: one statement each. Where a call's arguments were drawn
+ * the last goes first, as gcc did: the scenes are those the counts of one-colour pictures were made for. */
 static uint32_t rnd32(void)
 {
     uint32_t high = rnd(0x10000);
@@ -584,12 +585,14 @@ static Nv2aTexture rnd_texture(uint32_t va, uint32_t flags)
         t.height = 5 + rnd(60);
         t.pitch = 256 + 64 * rnd(3);
     }
-    t.filter = (1 + rnd(2)) << 24 | (1 + rnd(flags & R_MIPS ? 6 : 2)) << 16;
+    t.filter = (1 + rnd(2)) << 24;
+    t.filter |= (1 + rnd(flags & R_MIPS ? 6 : 2)) << 16;
     if (flags & R_NEAREST)
         t.filter = 1u << 24 | 1u << 16;
     if (flags & R_MIPS) {
         t.filter |= (rnd(0x400) - 0x200u) & 0x1FFF;
-        t.control0 = rnd(3) << 26 | (3 + rnd(5)) << 14;
+        t.control0 = rnd(3) << 26;
+        t.control0 |= (3 + rnd(5)) << 14;
     }
     if (rnd(4) == 0)
         t.filter |= rnd(16) << 28;                  /* signed channels */
@@ -617,18 +620,32 @@ static void rnd_textures(uint32_t flags)
 static uint32_t rc_in(void)                         /* a combiner input: a register and a mapping */
 {
     static const uint8_t reg[] = { 0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13 };
-    return (uint32_t)PICK(reg) | rnd(2) << 4 | rnd(8) << 5;
+    uint32_t v = PICK(reg);
+
+    v |= rnd(2) << 4;
+    return v | rnd(8) << 5;
 }
-static uint32_t rc_ins(void) { return rc_in() << 24 | rc_in() << 16 | rc_in() << 8 | rc_in(); }
+static uint32_t rc_ins(void)
+{
+    uint32_t i, v = 0;
+
+    for (i = 0; i < 4; i++)
+        v = v << 8 | rc_in();
+    return v;
+}
 static uint32_t rc_out(int rgb)
 {
     static const uint8_t reg[] = { 0, 4, 5, 8, 9, 10, 11, 12, 13 };
     static const uint8_t map[] = { 0, 8, 0x10, 0x18, 0x20, 0x30 };
-    uint32_t a = PICK(reg), b = PICK(reg), c = PICK(reg);
+    uint32_t a = PICK(reg), b = PICK(reg), c = PICK(reg), op = PICK(map);
     if (b == a) b = 0;                              /* two writes to one register: the last wins, not tested */
     if (c == a || c == b) c = 0;
-    return a << 4 | b | c << 8 | (uint32_t)(PICK(map) | rnd(2) << 2) << 12
-         | (rgb ? (rnd(2) | rnd(2) << 1 | rnd(2) << 6 | rnd(2) << 7) << 12 : 0);
+    op |= rnd(2) << 2;
+    if (rgb) {
+        op |= rnd_fields(2, 2, 1);
+        op |= rnd_fields(2, 2, 1) << 6;
+    }
+    return a << 4 | b | c << 8 | op << 12;
 }
 
 static void rnd_combiners(Nv2aCombiner *rc, int any)
@@ -679,7 +696,7 @@ static void rnd_state(Nv2aRenderState *r, uint32_t flags)
     r->zeta_va = zeta;
     r->color_mask = 0x01010101u;
     if ((flags & R_MASK) && rnd(3) == 0)
-        r->color_mask = rnd(2) | rnd(2) << 8 | rnd(2) << 16 | rnd(2) << 24;
+        r->color_mask = rnd_fields(4, 2, 8);
     if (flags & R_BLEND && rnd(4)) {
         r->blend_enable = 1;
         r->blend_src = PICK(factors);
@@ -826,6 +843,14 @@ static void ground(Nv2aSurface s)
     clear(s, 0xF3, 0xFF305070u, (s.format >> 4 & 0xF) == 1 ? 0xC000 : 0xC0000010u);
 }
 
+/* A part of s. */
+static Nv2aSurface rnd_clip(Nv2aSurface s)
+{
+    uint32_t h = 1 + rnd(s.height / 2), w = 1 + rnd(s.width / 2), y = rnd(s.height / 2), x = rnd(s.width / 2);
+
+    return clip(s, x, y, w, h);
+}
+
 /* n batches of `flags` on surface s, a picture every `every`. */
 static void batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, uint32_t every)
 {
@@ -852,8 +877,7 @@ static void batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n,
             v[k] = rnd_vertex(&s, &p, zmax, p.shade == NV2A_SHADE_REPLACE || prim != NV2A_PRIM_TRIANGLES);
         s = whole;
         if (flags & R_CLIP && rnd(2))
-            s = clip(whole, rnd(whole.width / 2), rnd(whole.height / 2), 1 + rnd(whole.width / 2),
-                     1 + rnd(whole.height / 2));
+            s = rnd_clip(whole);
         say(&p, prim);
         send(&s, &p, v, count, prim, size, sprite);
         s_batches++;
@@ -1249,7 +1273,7 @@ static void scene_changing(void)
 {
     /* Textures the title rewrites between batches, some used just before, many frames long. */
     Nv2aSurface s = surf(0x100000, 160, 120, 640, 4, 0x0128);
-    uint32_t i, k;
+    uint32_t i, k, va;
 
     /* A glyph cache: the same texture rewritten and drawn again within a frame, each batch with the bytes of its time. */
     ground(s);
@@ -1274,7 +1298,9 @@ static void scene_changing(void)
     ground(s);
     for (i = 0; i < 30 * (uint32_t)s_times; i++) {
         batches("rewritten textures", s, R_TEX | R_RC, 2, 1000000);
-        s_texs[rnd(TEXS)] = rnd_texture(TEX_VA + rnd(TEXS) * TEX_STEP, 0);
+        va = TEX_VA + rnd(TEXS) * TEX_STEP;
+        k = rnd(TEXS);
+        s_texs[k] = rnd_texture(va, 0);
         pattern(TEX_VA + rnd(TEXS) * TEX_STEP, 256);
         if (i % 5 == 4)
             keep("rewritten textures", &s);
@@ -1426,15 +1452,33 @@ static uint32_t rnd_program(uint32_t ins[PROG_MAX][4], int relative)
         uint32_t *w = ins[i];
         uint32_t mac = PICK(macs);
         w[0] = 0;
-        w[1] = PICK(ilus) << 25 | mac << 21 | (2 + rnd(30)) << 13 | rnd(16) << 9 | rnd(0x200);
-        w[2] = rnd(8) << 28 | (1 + rnd(3)) << 26 | rnd(2) << 25 | rnd(256) << 17 | rnd(8) << 13 | (1 + rnd(3)) << 11
-             | rnd(2) << 10 | rnd(256) << 2 | rnd(2);
-        w[3] = rnd(4) << 30 | (1 + rnd(3)) << 28 | rnd(16) << 24 | rnd(8) << 20 | rnd(16) << 16 | rnd(16) << 12
-             | 1u << 11 | PICK(outs) << 3 | rnd(2) << 2 | (relative && rnd(3) == 0 ? 2u : 0u);
+        w[1] = PICK(ilus) << 25 | mac << 21;
+        w[1] |= (2 + rnd(30)) << 13;
+        w[1] |= rnd(16) << 9;
+        w[1] |= rnd(0x200);
+        w[2] = rnd(8) << 28;
+        w[2] |= (1 + rnd(3)) << 26;
+        w[2] |= rnd(2) << 25;
+        w[2] |= rnd(256) << 17;
+        w[2] |= rnd(8) << 13;
+        w[2] |= (1 + rnd(3)) << 11;
+        w[2] |= rnd(2) << 10;
+        w[2] |= rnd(256) << 2;
+        w[2] |= rnd(2);
+        w[3] = 1u << 11 | rnd(4) << 30;
+        w[3] |= (1 + rnd(3)) << 28;
+        w[3] |= rnd(16) << 24;
+        w[3] |= rnd(8) << 20;
+        w[3] |= rnd(16) << 16;
+        w[3] |= rnd(16) << 12;
+        w[3] |= PICK(outs) << 3;
+        w[3] |= rnd(2) << 2;
+        w[3] |= relative && rnd(3) == 0 ? 2u : 0u;
     }
     /* A colour that shows what was read: R5 = an input * a constant + a register, oD0 = R5 * c[48] + c[49]. */
     ins[n][0] = ins[n + 1][0] = ins[n + 2][0] = ins[n + 3][0] = 0;
-    ins[n][1] = 4u << 21 | (2 + rnd(46)) << 13 | (1 + rnd(15)) << 9 | 0x1Bu;
+    ins[n][1] = 4u << 21 | (2 + rnd(46)) << 13 | 0x1Bu;
+    ins[n][1] |= (1 + rnd(15)) << 9;
     ins[n][2] = 2u << 26 | 0x1Bu << 17 | 3u << 11 | 0x1Bu << 2;
     ins[n][3] = rnd(4) << 30 | 1u << 28 | 0xFu << 24 | 5u << 20;
     ins[n + 1][1] = 2u << 21 | 48u << 13 | 0x1Bu;
@@ -1490,6 +1534,14 @@ static void rnd_ffp(Nv2aFfpKey *k, uint32_t streams)
     k->texgen_inf = rnd(2);
 }
 
+/* One of n constants from `first` on. */
+static void rnd_con(uint32_t first, uint32_t n)
+{
+    float w = rndf(-1, 1), z = rndf(-1, 1), y = rndf(-1, 1), x = rndf(-1, 1);
+
+    set_con(first + (n > 1 ? rnd(n) : 0), x, y, z, w);
+}
+
 /* flat: triangles coloured by one vertex, the first index here; OpenGL takes the last (NV2A_BACKEND_CAP_FLAT_*), so
  * its triangles are turned, as the executor turns them. */
 static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uint32_t n, int ffp, int flat)
@@ -1507,7 +1559,7 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
         rnd_ffp(&key[i], s_mesh[i].streams);
     }
     for (i = 0; i < 192; i++)
-        set_con(i, rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
+        rnd_con(i, 1);
     for (i = 0; i < 16; i++)
         for (k = 0; k < 4; k++)
             imm[i][k] = rndf(-1, 1);
@@ -1547,9 +1599,12 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             set_con(4, 0, 0, 0, 0);
             for (k = 0; k < 4; k++) {
                 static const uint32_t r0[4] = { 5, 42, 46, 50 };
-                for (j = 0; j < 4; j++)
-                    set_con(k || j < 3 ? r0[k] + j : 41, (j == 0) + rndf(-0.1f, 0.1f), (j == 1) + rndf(-0.1f, 0.1f),
-                            (j == 2) + rndf(-0.1f, 0.1f), j == 3 ? 1 : rndf(-0.1f, 0.1f));
+                for (j = 0; j < 4; j++) {
+                    float c[4];
+                    for (a = 4; a-- > 0; )
+                        c[a] = a == 3 && j == 3 ? 1 : (a == j) + rndf(-0.1f, 0.1f);
+                    set_con(k || j < 3 ? r0[k] + j : 41, c[0], c[1], c[2], c[3]);
+                }
             }
         } else {
             pb.ins = (const uint32_t (*)[4])ins[pr];
@@ -1561,11 +1616,14 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             set_con(49, 0.5f, 0.4f, 0.5f, 0.6f);
         }
         for (k = rnd(4); k; k--)
-            set_con(60 + rnd(100), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
+            rnd_con(60, 100);
         if (rnd(4) == 0)
-            set_con(2 + rnd(30), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1), rndf(-1, 1));
-        if (rnd(4) == 0)
-            imm[rnd(16)][rnd(4)] = rndf(-1, 1);
+            rnd_con(2, 30);
+        if (rnd(4) == 0) {
+            a = rnd(16);
+            k = rnd(4);
+            imm[a][k] = rndf(-1, 1);
+        }
         pb.constants = (const float (*)[4])s_con;
         pb.const_stamp = s_stamp;
         pb.const_serial = s_con_serial;
@@ -1613,8 +1671,7 @@ static void program_batches(const char *name, Nv2aSurface s, uint32_t flags, uin
             pb.attrs = packed;
         s = whole;
         if (flags & R_CLIP && rnd(2))
-            s = clip(whole, rnd(whole.width / 2), rnd(whole.height / 2), 1 + rnd(whole.width / 2),
-                     1 + rnd(whole.height / 2));
+            s = rnd_clip(whole);
         say(&p, b.prim);
         if (!s_be->draw_program(&s, &b)) {      /* as the executor: gathered instead */
             CHECK(pb.raw != NULL);
@@ -1883,9 +1940,14 @@ static int switched(void)
             for (k = 0; k < 4; k++) {   /* no ground between: each frame on the last one's */
                 Nv2aPixelState p;
                 Nv2aVertexFull v[6];
+                uint32_t x0, y0, x1, y1;
                 rnd_state(&s_rs, R_BLEND);
                 rnd_pixel(&p, R_TEX | R_NEAREST);
-                rect(v, (float)rnd(100), (float)rnd(80), (float)(110 + rnd(50)), (float)(85 + rnd(35)), 0, 1.01f, 1.01f);
+                y1 = 85 + rnd(35);
+                x1 = 110 + rnd(50);
+                y0 = rnd(80);
+                x0 = rnd(100);
+                rect(v, (float)x0, (float)y0, (float)x1, (float)y1, 0, 1.01f, 1.01f);
                 send(&s, &p, v, 6, 0, 1, 0);
             }
         }
