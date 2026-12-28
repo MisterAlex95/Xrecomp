@@ -1,12 +1,21 @@
 # Other consoles
 
-XRecomp plays **Game Boy Advance**, **PlayStation** and **Nintendo 64** games, statically recompiled the same way as
-Xbox discs, on the shared host layer and in the Android app. **GameCube** has its runtime in the app too (homebrew
-DOLs and disc images, « GameCube runtime » below). **Xbox 360** runs in a window on Linux (`x360_play`) and in the
-app, prepared on the device with the player's own key (XBA-280, XBA-282, « Xbox 360 » below); no retail title has
-been run on it yet. **Nintendo DS**, **PSP**, **Dreamcast**,
-**Nintendo 3DS** and **PlayStation 2** are spikes: tools, headers or a headless Linux runtime, nothing a player can
-use yet. Goal, order, rules (legal), layout, pipeline and milestones are in the Plane spec:
+**The app shows the original Xbox only for now** (since release 0.19.12). The consoles below are hidden, not deleted: their
+code stays here, the runtimes the app had are still in the APK, and the games, prepared data and saves a player already
+has stay on the device. Where this page says « in the app », it means that hidden code. How it is hidden, and how a build
+shows them again: [app-shell.md « Xbox only »](../docs/android/app-shell.md#xbox-only). There is no promise about when, or
+whether, they come back.
+
+How far each one is, statically recompiled the same way as Xbox discs, on the shared host layer:
+
+- **Game Boy Advance**, **PlayStation** and **Nintendo 64** play games.
+- **GameCube** has its runtime (homebrew DOLs and disc images, « GameCube runtime » below).
+- **Xbox 360** runs in a window on Linux (`x360_play`), and its app code prepares a game on the device with the player's
+  own key (XBA-280, XBA-282, « Xbox 360 » below); no retail title has been run on it yet.
+- **Nintendo DS**, **PSP**, **Dreamcast**, **Nintendo 3DS** and **PlayStation 2** are spikes: tools, headers or a headless
+  Linux runtime, nothing a player can use yet.
+
+Goal, order, rules (legal), layout, pipeline and milestones are in the Plane spec:
 `plane page show -p XBA "Spec · Other consoles"` (epics C0, G, P, N).
 
 | Directory | Console | CPU |
