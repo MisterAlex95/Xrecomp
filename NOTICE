@@ -216,6 +216,8 @@ libchdr — vendored for PlayStation .chd disc images
     zstd 1.5.7       BSD 3-Clause (dual BSD / GPLv2, used under BSD),
                      Copyright Meta Platforms, Inc. and affiliates
                      (deps/zstd-1.5.7/LICENSE)
+                     modified: the fix of CVE-2026-124851 is backported to
+                     zstddeclib.c (upstream commit 0c9d29753, in 1.6.0)
 
 
 paraLLEl-RDP — vendored for the Nintendo 64 Vulkan RDP
