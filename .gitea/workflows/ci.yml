@@ -78,6 +78,16 @@ jobs:
         if: always()
         run: docker rmi "$TEST_TAG" >/dev/null 2>&1 || true
 
+      # XBA-343: device-tests, which reports the weekly run, is skipped when this job fails: report the error from here,
+      # or Rustrak sees a missed run three hours later and not a failed one.
+      - name: Rustrak check-in (weekly run failed)
+        if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.device_tests == 'true' && github.ref == 'refs/heads/main'))
+        env:
+          XBA_INFRA_DSN: ${{ secrets.XBA_INFRA_DSN }}
+        run: |
+          apk add --no-cache curl >/dev/null 2>&1 || true
+          sh tools/ci/rustrak_checkin.sh ci-weekly error '30 2 * * 1' 180
+
   # XBA-53: a PR that breaks the NDK build goes red before the merge. The toolkit target of android.Dockerfile
   # (compile only, JOBS=4, after tests, under the heavy-job lock), only when the PR touches what it is built from;
   # other PRs pass through in seconds. The Android image layers are cached on the host: a few minutes.
@@ -792,9 +802,10 @@ jobs:
           sh tools/ci/heavy_lock.sh release || true
 
       # XBA-343: the weekly run reports to the maintainers' Rustrak (monitor ci-weekly, project Infra): a missed or
-      # failed Monday run opens an issue there. No-op without the XBA_INFRA_DSN secret.
+      # failed Monday run opens an issue there. A run by hand on main reports too: it closes the incident once fixed,
+      # without waiting for the next Monday. No-op without the XBA_INFRA_DSN secret.
       - name: Rustrak check-in
-        if: always() && github.event_name == 'schedule'
+        if: always() && (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
         env:
           XBA_INFRA_DSN: ${{ secrets.XBA_INFRA_DSN }}
           JOB_STATUS: ${{ job.status }}

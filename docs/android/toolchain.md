@@ -348,7 +348,7 @@ Sentry cron check-in and does nothing without the DSN. Monitors (Rustrak › Cro
 | Monitor | Sent by | Issue when |
 |---|---|---|
 | `ci-host-disk` | the host's `/etc/cron.d/xba-disk-checkin`, every 30 min (`tools/ci/disk_checkin.sh /`) | `/` at 85 % or more, or a missed check-in (host or cron down) |
-| `ci-weekly` | the last step of `device-tests` on the Monday schedule | the run failed, or no check-in by 05:30 UTC (also when `linux` failed and skipped it) |
+| `ci-weekly` | the last step of `device-tests` on the Monday schedule, or of `tests` when it fails (`device-tests` is then skipped); also by hand on `main` with `device_tests` ticked | the run failed, or no check-in by 05:30 UTC |
 
 The disk check sends an error before the disk is full on purpose: Rustrak lives on that disk and could not record a
 missed check-in once it is.

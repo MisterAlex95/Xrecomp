@@ -491,10 +491,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: kernel_disc_test FIXTURES_DIR\n");
         return 2;
     }
-    if (!realpath(argv[1], g_fx)) {
+    char *fx = realpath(argv[1], NULL);   /* allocated: bionic refuses a buffer under PATH_MAX at compile time */
+    if (!fx || strlen(fx) >= sizeof g_fx) {
         perror(argv[1]);
+        free(fx);
         return 2;
     }
+    strcpy(g_fx, fx);
+    free(fx);
     char tmpl[] = "/tmp/kernel_disc_save.XXXXXX";
     if (!mkdtemp(tmpl))
         return 2;
