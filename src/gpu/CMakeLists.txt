@@ -39,8 +39,9 @@ target_include_directories(xbox_gpu PUBLIC
 target_link_libraries(xbox_gpu PUBLIC xbox_kernel)
 # Vulkan (nv2a_vk.c, RECOMP_GPU=vulkan). Its shaders go through glslang, which is C++: a project with only C
 # enabled is built without, and RECOMP_GPU=vulkan then says so and picks OpenGL.
-get_property(_xbr_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
-if("CXX" IN_LIST _xbr_languages)
+# Enabled here, not anywhere: on Android SDL2's subproject enables CXX for itself, and ENABLED_LANGUAGES (global) then
+# lists it for a C project whose directories have no C++ rules (the generate step fails).
+if(DEFINED CMAKE_CXX_COMPILE_OBJECT)
     set(_xbr_vk_default ON)
 else()
     set(_xbr_vk_default OFF)
