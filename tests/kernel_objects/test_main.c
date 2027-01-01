@@ -41,6 +41,12 @@
  *      registration is refused. HalRegisterShutdownNotification (POSIX, in a
  *      forked child, since HalReturnToFirmware ends the process): the
  *      routines run in priority order, an unregistered one does not.
+ *   6. ObReferenceObjectByHandle on an event, semaphore and mutant handle:
+ *      a body with the dispatcher header, the same one for every reference,
+ *      backed by the handle's own host object. KeSetEvent on it ends a wait
+ *      on the handle (XInputSetState's completion, XRECOMP-18), also once
+ *      the handle is closed; the wrong type is refused; the last
+ *      ObfDereferenceObject frees it.
  */
 #include "kernel.h"
 #include "xbox_memory_layout.h"
@@ -97,12 +103,13 @@ enum {
     S_WALK, S_BACKTRACE, S_MAPMASK, S_NOBOOST, S_ISVALID, S_SYNCH, S_KIUNLOCK,
     S_SMCSCRATCH, S_SMBREAD, S_REFURB, S_DBGPAGES, S_SETSHARE, S_CHECKSHARE,
     S_REMOVESHARE, S_KDENABLED, S_KDNOTPRESENT, S_NOTIFY, S_PSCREATE, S_WAIT1,
-    S_SHUTREG, S_FIRMWARE, S_COUNT
+    S_SHUTREG, S_FIRMWARE, S_MKEVENT, S_MKSEM, S_MKMUTANT, S_KESET, S_KEWAIT,
+    S_KERELSEM, S_QSEM, S_COUNT
 };
 static const uint32_t ord[S_COUNT] = {
     187, 201, 208, 67, 239, 241, 242, 243, 244, 248, 246, 250, 206, 99,
     319, 266, 297, 144, 174, 130, 163, 366, 45, 25, 376, 80, 63, 78, 88, 89,
-    257, 255, 233, 47, 49,
+    257, 255, 233, 47, 49, 189, 193, 192, 145, 159, 132, 214,
 };
 
 static uint32_t call(int slot, const uint32_t *args, int n)
@@ -398,6 +405,111 @@ static void test_objects(void)
     check(deletes == 1, "the last reference deletes it", NULL);
 }
 
+/* ═══════════════════ 6. The object behind a handle ═══════════════════ */
+
+#define TYPE_OF(off) (XBOX_KERNEL_DATA_BASE + (off))
+
+static uint32_t ref_handle(uint32_t h, uint32_t type)
+{
+    G32(V(O_OUT)) = 0xCCCCCCCCu;
+    CALL(S_REFHANDLE, h, type, V(O_OUT));
+    return G32(V(O_OUT));
+}
+
+static uint32_t poll_handle(uint32_t h)     /* NtWaitForSingleObject, zero timeout */
+{
+    G32(V(O_ZERO)) = G32(V(O_ZERO) + 4) = 0;
+    CALL(S_WAIT1, h, 0, V(O_ZERO));
+    return g_eax;
+}
+
+static uint32_t poll_object(uint32_t obj)   /* KeWaitForSingleObject, zero timeout */
+{
+    G32(V(O_ZERO)) = G32(V(O_ZERO) + 4) = 0;
+    CALL(S_KEWAIT, obj, 0, 0, 0, V(O_ZERO));
+    return g_eax;
+}
+
+static void test_handle_objects(void)
+{
+    uint32_t h, obj, obj2, i, same = 1, first;
+
+    CALL(S_MKEVENT, V(O_HANDLE), 0, 1 /* synchronization */, 0);
+    h = G32(V(O_HANDLE));
+    obj = ref_handle(h, TYPE_OF(KDATA_EVENT_OBJ_TYPE));
+    snprintf(d, sizeof d, "status 0x%08X obj 0x%08X", g_eax, obj);
+    check(g_eax == 0 && obj && esp_ok(3), "an event handle leads to an object", d);
+    if (!obj || g_eax)
+        return;
+    snprintf(d, sizeof d, "header 0x%08X signal %u ptrs %u", G32(obj), G32(obj + 4), PTRS(obj));
+    check(G8(obj) == 1 && G8(obj + 2) == 4 && G32(obj + 4) == 0 && PTRS(obj) == 1
+          && G32(obj + 8) == obj + 8, "with a KEVENT header: synchronization, clear", d);
+    obj2 = ref_handle(h, 0);
+    check(obj2 == obj && PTRS(obj) == 2, "referenced again: the same object, one more reference", NULL);
+    g_ecx = obj;
+    CALL(S_DEREF, 0);
+    check(PTRS(obj) == 1, "ObfDereferenceObject drops it", NULL);
+
+    check(poll_handle(h) == STATUS_TIMEOUT, "a wait on the handle times out", NULL);
+    CALL(S_KESET, obj, 0, 0);
+    check(poll_handle(h) == 0, "KeSetEvent on the object ends a wait on the handle", NULL);
+    check(poll_object(obj) == STATUS_TIMEOUT, "  which consumed it, for the object too", NULL);
+
+    ref_handle(h, TYPE_OF(KDATA_SEMAPHORE_OBJ_TYPE));
+    check(g_eax == 0xC0000024u && G32(V(O_OUT)) == 0,
+          "asked for as a semaphore: STATUS_OBJECT_TYPE_MISMATCH", NULL);
+
+    G32(V(O_HANDLE)) = 0;
+    CALL(S_OPENPTR, obj, TYPE_OF(KDATA_EVENT_OBJ_TYPE), V(O_HANDLE));
+    obj2 = G32(V(O_HANDLE));
+    check(g_eax == 0 && obj2 && obj2 != h, "ObOpenObjectByPointer: another handle", NULL);
+    CALL(S_KESET, obj, 0, 0);
+    check(poll_handle(obj2) == 0, "  to the same event", NULL);
+    CALL(S_CLOSE, obj2);
+
+    CALL(S_CLOSE, h);
+    CALL(S_KESET, obj, 0, 0);
+    check(poll_object(obj) == 0, "the object outlives NtClose of its handle", NULL);
+    g_ecx = obj;
+    CALL(S_DEREF, 0);
+
+    CALL(S_MKSEM, V(O_HANDLE), 0, 1, 5);
+    h = G32(V(O_HANDLE));
+    obj = ref_handle(h, TYPE_OF(KDATA_SEMAPHORE_OBJ_TYPE));
+    check(g_eax == 0 && obj && G8(obj) == 5 && G32(obj + 4) == 1 && G32(obj + 16) == 5,
+          "a semaphore handle: KSEMAPHORE, 1 of 5", NULL);
+    CALL(S_KERELSEM, obj, 0, 2, 0);
+    CALL(S_QSEM, h, V(O_BUF));
+    snprintf(d, sizeof d, "count %u", G32(V(O_BUF)));
+    check(g_eax == 0 && G32(V(O_BUF)) == 3, "  KeReleaseSemaphore on it counts on the handle", d);
+    g_ecx = obj;
+    CALL(S_DEREF, 0);
+    CALL(S_CLOSE, h);
+
+    CALL(S_MKMUTANT, V(O_HANDLE), 0, 0);
+    h = G32(V(O_HANDLE));
+    obj = ref_handle(h, TYPE_OF(KDATA_MUTANT_OBJ_TYPE));
+    check(g_eax == 0 && obj && G8(obj) == 2 && G32(obj + 4) == 1, "a mutant handle: KMUTANT, free", NULL);
+    g_ecx = obj;
+    CALL(S_DEREF, 0);
+    CALL(S_CLOSE, h);
+
+    /* One reference per asynchronous call, for hours: nothing may be left. */
+    CALL(S_MKEVENT, V(O_HANDLE), 0, 0, 0);
+    h = G32(V(O_HANDLE));
+    first = 0;
+    for (i = 0; i < 2000 && same; i++) {
+        obj = ref_handle(h, TYPE_OF(KDATA_EVENT_OBJ_TYPE));
+        if (!first) first = obj;
+        same = obj && obj == first;
+        g_ecx = obj;
+        CALL(S_DEREF, 0);
+    }
+    snprintf(d, sizeof d, "round %u: 0x%08X, first 0x%08X", i, obj, first);
+    check(same, "2000 references and releases reuse the same memory", d);
+    CALL(S_CLOSE, h);
+}
+
 /* ═══════════════════ 3. NtQueueApcThread ═══════════════════ */
 
 static void test_queue_apc(void)
@@ -625,6 +737,7 @@ int main(int argc, char **argv)
 
     test_directories();
     test_objects();
+    test_handle_objects();
     test_queue_apc();
     test_misc();
     test_notify();

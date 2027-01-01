@@ -62,7 +62,8 @@ enum {
     ORD_QUERYIOC = 212, ORD_QUERYMUTANT = 213, ORD_QUERYSEM = 214, ORD_QUERYTIMER = 216,
     ORD_READFILE = 219, ORD_RELEASEMUTANT = 221, ORD_RELEASESEM = 222, ORD_REMOVEIOC = 223,
     ORD_SETEVENT = 225, ORD_SETIOC = 227, ORD_SETTIMEREX = 229, ORD_WAIT = 233,
-    ORD_CREATEEVENT = 189, ORD_PSCREATE = 255, ORD_PSTERM = 258
+    ORD_CREATEEVENT = 189, ORD_PSCREATE = 255, ORD_PSTERM = 258, ORD_REFHANDLE = 246,
+    ORD_DEREF = 250
 };
 static const uint32_t ORDS[] = {
     ORD_DELAY, ORD_KEINITEVENT, ORD_KEINITTIMER, ORD_KESETEVENT, ORD_KESETTIMER, ORD_KEWAIT,
@@ -70,7 +71,8 @@ static const uint32_t ORDS[] = {
     ORD_CREATEMUTANT, ORD_CREATESEM, ORD_CREATETIMER, ORD_DUPLICATE, ORD_QUERYEVENT,
     ORD_QUERYIOC, ORD_QUERYMUTANT, ORD_QUERYSEM, ORD_QUERYTIMER, ORD_READFILE,
     ORD_RELEASEMUTANT, ORD_RELEASESEM, ORD_REMOVEIOC, ORD_SETEVENT, ORD_SETIOC,
-    ORD_SETTIMEREX, ORD_WAIT, ORD_CREATEEVENT, ORD_PSCREATE, ORD_PSTERM
+    ORD_SETTIMEREX, ORD_WAIT, ORD_CREATEEVENT, ORD_PSCREATE, ORD_PSTERM,
+    ORD_REFHANDLE, ORD_DEREF
 };
 #define NORDS (sizeof ORDS / sizeof ORDS[0])
 
@@ -269,7 +271,7 @@ int main(int argc, char **argv)
     size_t len = 0, blob_len = 0;
     unsigned char *xbe;
     void *blob = NULL;
-    uint32_t kev, ktm, a, b, st, i;
+    uint32_t kev, ktm, evobj, a, b, st, i;
     XboxKobjRefusals why;
     char err[200];
 
@@ -310,6 +312,9 @@ int main(int argc, char **argv)
            "synchronization event, clear", TOK(H_EVS));
     checkv(GCALL(ORD_DUPLICATE, TOK(H_EVS), HVA(H_EVDUP), 2) == 0
            && TOK(H_EVDUP) != TOK(H_EVS), "a second handle to it", TOK(H_EVDUP));
+    st = GCALL(ORD_REFHANDLE, TOK(H_EVS), 0, cell(20));
+    evobj = G32(cell(20));
+    checkv(st == 0 && evobj, "the object behind it (ObReferenceObjectByHandle)", evobj);
     checkv(GCALL(ORD_CREATEEVENT, HVA(H_GO), 0, 1, 0) == 0, "the running thread's event",
            TOK(H_GO));
     checkv(GCALL(ORD_CREATESEM, HVA(H_SEM), 0, 2, 5) == 0, "semaphore 2 of 5", TOK(H_SEM));
@@ -432,6 +437,14 @@ int main(int argc, char **argv)
     GCALL(ORD_SETEVENT, TOK(H_EVDUP), 0);
     st = query2(ORD_QUERYEVENT, TOK(H_EVS), &a, &b);
     check(st == 0 && b == 1, "  and is the same object as its source", NULL);
+    GCALL(ORD_CLEAREVENT, TOK(H_EVS));
+    GCALL(ORD_KESETEVENT, evobj, 0, 0);
+    st = query2(ORD_QUERYEVENT, TOK(H_EVS), &a, &b);
+    check(st == 0 && b == 1, "  as is the object behind it: KeSetEvent sets the handle", NULL);
+    st = GCALL(ORD_REFHANDLE, TOK(H_EVS), 0, cell(20));
+    check(st == 0 && G32(cell(20)) == evobj, "  found again from the handle", NULL);
+    g_ecx = evobj;
+    GCALL(ORD_DEREF, 0);
     checkv(GCALL(ORD_QUERYEVENT, TOK(H_NEW), cell(100)) == STATUS_INVALID_HANDLE,
            "the handle made after the save is gone", TOK(H_NEW));
     check(xbox_KobjCheck(XBOX_KOBJ_IN_SESSION, NULL) == 0, "a restored kernel saves again",
