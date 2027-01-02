@@ -313,7 +313,7 @@ why. `xbox_KobjReset` empties everything, as a fresh kernel has it.
 | Handle table | Every token: its object, the guest thread object or `ObCreateObject` body behind it | Same token values; one object shared by several tokens (`NtDuplicateObject`) stays one object |
 | KE shadows | Guest KEVENT / KMUTANT / KSEMAPHORE / KTIMER / thread object -> host object, guest-built events | Same |
 | Kernel timers, DPC queue | Timer, DPC, time left on the guest clock, period; queued DPCs in order | Re-armed relative to the guest clock; queue refilled |
-| Other tables | Thread alert state, critical-section semaphores, `ObCreateObject` objects, connected interrupts, shutdown and thread notification routines, the APC pool, asynchronous file handles, inserted KAPC count | Same |
+| Other tables | Thread alert state, critical-section semaphores, `ObCreateObject` objects and the objects behind event, semaphore, mutant and timer handles (`ObReferenceObjectByHandle`), connected interrupts, shutdown and thread notification routines, the APC pool, asynchronous file handles, inserted KAPC count | Same |
 
 The guest structures (KEVENT headers, KTHREAD, APC lists, KQUEUE, device queues) are guest RAM and come with the RAM
 section. What refuses a save: a set on its way to a blocked thread (retry), a host directory search in progress, a

@@ -7134,6 +7134,8 @@ static void bridge_IoCreateSymbolicLink(void)
 }
 
 static uint32_t ob_from_token(uint32_t token);
+static int ob_sync_reference(uint32_t token, uint32_t type, uint32_t *body);
+static void ob_deref(uint32_t body);
 static int ob_type_ok(uint32_t body, uint32_t type);
 
 /* ── ObReferenceObjectByHandle (ordinal 246) ─────────────── */
@@ -7170,7 +7172,20 @@ static void bridge_ObReferenceObjectByHandle(void)
         g_eax = 0;
         return;
     }
-    /* Other objects still have no guest body. */
+    /* An event, semaphore, mutant or timer: a body backed by the handle's
+     * own host object (ob_sync_reference). */
+    {
+        uint32_t body = 0;
+        int st = ob_sync_reference(handle, obj_type, &body);
+        if (st) {
+            if (object_ptr) BRIDGE_MEM32(object_ptr) = body;
+            else if (body) ob_deref(body);
+            g_eax = body ? 0 : st < 0 ? 0xC0000024u      /* STATUS_OBJECT_TYPE_MISMATCH */
+                                      : 0xC000009Au;     /* STATUS_INSUFFICIENT_RESOURCES */
+            return;
+        }
+    }
+    /* Other objects (files) still have no guest body. */
     if (object_ptr) BRIDGE_MEM32(object_ptr) = 0;
     g_eax = 0;  /* STATUS_SUCCESS */
 }
@@ -7542,7 +7557,6 @@ static void bridge_NtResumeThread(void)
  * the stack and the arg-size entry is 0. Reading it off the stack would
  * dereference whatever the caller happened to leave there. */
 static int  ob_is(uint32_t body);
-static void ob_deref(uint32_t body);
 
 static void bridge_ObfDereferenceObject(void)
 {
@@ -12355,6 +12369,7 @@ static void bridge_NtWriteFileGather(void)
 #define OB_MAX       256
 #define OB_NAME_MAX  128
 #define OB_PERMANENT 2u
+#define OB_SYNC      0x100u     /* ours: see ob_sync_reference */
 
 static struct {
     uint32_t body, base;        /* 0: free */
@@ -12398,10 +12413,18 @@ static int ob_is(uint32_t body)
 #define OB_TYPE(body)  BRIDGE_MEM32(OB_HDR(body) + 8)
 #define OB_FLAGS(body) BRIDGE_MEM32(OB_HDR(body) + 12)
 
+/* The body ob_sync_reference made for an event, semaphore, mutant or timer
+ * handle. Its type is one of the kernel's own exports, which are bare markers
+ * here with no procedures behind them. */
+static int ob_is_sync(uint32_t body)
+{
+    return (OB_FLAGS(body) & OB_SYNC) != 0;
+}
+
 /* A type procedure (OBJECT_TYPE +8 Close, +0xC Delete), or 0. */
 static uint32_t ob_type_proc(uint32_t body, uint32_t off)
 {
-    uint32_t type = OB_TYPE(body);
+    uint32_t type = ob_is_sync(body) ? 0 : OB_TYPE(body);
     return type && bridge_va_mapped(type, 0x1C) ? BRIDGE_MEM32(type + off) : 0;
 }
 
@@ -12428,6 +12451,8 @@ static void ob_deref(uint32_t body)
 
     if (InterlockedDecrement(&OB_PTRS(body)) > 0)
         return;
+    if (ob_is_sync(body))
+        ke_shadow_remove(body);     /* its reference on the host object */
     del = ob_type_proc(body, 0xC);
     if (del) {
         uint32_t a[1] = { body };
@@ -12442,6 +12467,125 @@ static void ob_deref(uint32_t body)
     ob_unlock();
     if (base)
         xbox_HeapFree(base);
+}
+
+/* --- The object behind an NtCreateEvent / Semaphore / Mutant / Timer handle
+ *
+ * ObReferenceObjectByHandle used to answer STATUS_SUCCESS with a NULL object
+ * for these. XAPI's asynchronous calls keep that pointer and signal it at
+ * completion only when there is one: XInputSetState with an OVERLAPPED event
+ * (rumble) finished, set nothing, and a title waiting on the event without a
+ * timeout never came back (Rayman 3, a black screen after its menu loads).
+ *
+ * The body is an object like ObCreateObject's (s_ob: the header's counts,
+ * ObfReference / ObfDereference, save states), with a dispatcher header. Its
+ * KE shadow is another reference on the handle's host object, so KeSetEvent,
+ * KeWait* and KeReleaseSemaphore on the body and the Nt calls on the handle
+ * act on one object, and the body outlives NtClose as on the console. The
+ * host object is the truth; SignalState is its value when the body was made.
+ *
+ * Returns 0 when the token names none of these, -1 when it is of another
+ * type than `type` (0: any), else 1 with *out the body holding one more
+ * reference, or 0 when there is no memory for it. */
+static int ob_sync_reference(uint32_t token, uint32_t type, uint32_t *out)
+{
+    HANDLE h, dup = NULL;
+    uint32_t base, body, otype, hdr, signal, limit = 0;
+    int i, kind;
+    LONG info[3] = { 0, 0, 0 };
+
+    *out = 0;
+    if ((token & 0xFF000000u) != BRIDGE_HANDLE_TAG)
+        return 0;
+    h = bridge_resolve_handle(token);
+    if (!h)
+        return 0;
+    for (kind = W32_QUERY_EVENT; kind <= W32_QUERY_TIMER; kind++)
+        if (bridge_query_host(token, kind, info) == 0)
+            break;
+    switch (kind) {             /* the header: Type | Size << 16 */
+    case W32_QUERY_EVENT:
+        otype = KDATA_EVENT_OBJ_TYPE;
+        hdr = (uint32_t)info[0] | 4u << 16;
+        signal = (uint32_t)info[1];
+        break;
+    case W32_QUERY_SEMAPHORE:
+        otype = KDATA_SEMAPHORE_OBJ_TYPE;
+        hdr = 5u | 5u << 16;
+        signal = (uint32_t)info[0];
+        limit = (uint32_t)info[1];
+        break;
+    case W32_QUERY_MUTEX:
+        otype = KDATA_MUTANT_OBJ_TYPE;
+        hdr = 2u | 8u << 16;
+        signal = (uint32_t)info[0];
+        break;
+    case W32_QUERY_TIMER:
+        otype = KDATA_TIMER_OBJ_TYPE;
+        hdr = 8u | 10u << 16;
+        signal = (uint32_t)info[2];
+        break;
+    default:
+        return 0;
+    }
+    otype += XBOX_KERNEL_DATA_BASE;
+    if (type && type != otype)
+        return -1;
+
+    /* The object has one body however many times it is opened. One whose
+     * last reference is being dropped (count 0) is left to ob_deref. */
+    ob_lock();
+    for (i = 0; i < OB_MAX; i++) {
+        LONG n;
+        body = s_ob[i].body;
+        if (!body || !ob_is_sync(body) || ke_shadow_lookup(body) != h)
+            continue;
+        while ((n = OB_PTRS(body)) > 0)
+            if (InterlockedCompareExchange(&OB_PTRS(body), n + 1, n) == n) {
+                ob_unlock();
+                *out = body;
+                return 1;
+            }
+    }
+    ob_unlock();
+
+    if (!DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+        return 1;
+    base = xbox_HeapAlloc(0x40, 16);
+    if (!base) {
+        CloseHandle(dup);
+        return 1;
+    }
+    memset(XBOX_TO_NATIVE(base), 0, 0x40);
+    body = base + 0x10u;
+    BRIDGE_MEM32(base + 0) = 1;                 /* PointerCount: the caller's */
+    BRIDGE_MEM32(base + 8) = otype;
+    BRIDGE_MEM32(base + 12) = OB_SYNC;
+    BRIDGE_MEM32(body + 0) = hdr;
+    BRIDGE_MEM32(body + 4) = signal;
+    BRIDGE_MEM32(body + 8) = BRIDGE_MEM32(body + 12) = body + 8;    /* no waiter */
+    BRIDGE_MEM32(body + 16) = limit;
+    ke_shadow_insert(body, dup);
+    ob_lock();
+    for (i = 0; i < OB_MAX && s_ob[i].body; i++)
+        ;
+    if (i < OB_MAX) {
+        memset(&s_ob[i], 0, sizeof s_ob[i]);
+        s_ob[i].body = body;
+        s_ob[i].base = base;
+    }
+    ob_unlock();
+    if (i == OB_MAX) {
+        static int said;
+        if (!said++)
+            fprintf(stderr, "  [KERNEL] object table full (%d): a handle's object could not be given\n", OB_MAX);
+        ke_shadow_remove(body);
+        xbox_HeapFree(base);
+        return 1;
+    }
+    *out = body;
+    return 1;
 }
 
 /* A handle for the body: one more handle and pointer reference. */
@@ -12721,6 +12865,20 @@ static void bridge_ObOpenObjectByPointer(void)
     if (ob_is(body)) {
         if (!ob_type_ok(body, type)) {
             g_eax = 0xC0000024u;
+            return;
+        }
+        if (ob_is_sync(body)) {     /* another handle to the same host object */
+            HANDLE h = ke_shadow_lookup(body), dup = NULL;
+            token = h && DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0,
+                                         FALSE, DUPLICATE_SAME_ACCESS)
+                  ? bridge_handle_token_ex(dup, 1) : 0;
+            if (!token) {
+                if (dup) CloseHandle(dup);
+                g_eax = 0xC000009Au;
+                return;
+            }
+            BRIDGE_MEM32(handle_va) = token;
+            g_eax = 0;
             return;
         }
         InterlockedIncrement(&OB_PTRS(body));
